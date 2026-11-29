@@ -39,7 +39,22 @@ A 32 × 32 grid sample sequencer. Columns = time (32 steps = 2 bars at 1/16), ro
 - Set them with the **Timing** and **Chance** tools (click or drag over steps, right-click to reset),
   or Ctrl-click a step for its pop-up. The Timing tool also has *Random repeat / stretch* choices.
 
-Not in yet: saving, the Select/Move/Line/Function/Mutate/Curve tools, and MIDI. See `PLAN.md`, section 13.
+## Phase 3: editing fast and performing live
+- **Line**: drag a straight line of steps (Shift = perfectly straight or 45°). Uses the Variation.
+- **Select**: drag a rectangle (Shift adds). The options bar has **Copy, Cut, Paste, Dup** (duplicate to the
+  right) and **Repeat × N**. Drag a selected step to change volume/pan of all selected steps (Alt = pitch).
+  Shortcuts: Ctrl+C / X / V / D / A, Delete, Esc. Right-click for a menu.
+- **Move**: drag to slide the selection, or the whole grid when nothing is selected. Ctrl = one row,
+  Ctrl+Shift = one column. Everything wraps around. Arrow keys move by one step.
+- **Function**: Mirror, Flip, Rotate 90°, Shuffle rows/columns, Random switch.
+- **Mutate**: random (or fixed "Offset") changes to volume, pan, pitch, chance and timing, heard live.
+  *Mutate* rolls again, *Keep* carries on from what you hear, *Reset* = no change.
+- **Curve**: Sine, Exp, Ramp, Triangle, S&H, Noise drawn as one step per column. Flip X/Y, Period, Scale,
+  X/Y offset. Clicking S&H or Noise again re-rolls.
+- Function, Mutate and Curve work on the selection, or on the whole grid when nothing is selected.
+  Every action is one Undo step.
+
+Not in yet: saving and MIDI. See `PLAN.md`, section 13.
 
 ## For developers
 ```

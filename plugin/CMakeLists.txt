@@ -1,4 +1,4 @@
-include(FetchContent)
+﻿include(FetchContent)
 FetchContent_Declare(JUCE
   GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
   GIT_TAG 8.0.17-security
@@ -26,7 +26,7 @@ target_sources(Sourcerer PRIVATE
   GridView.cpp
   RowList.cpp
   CellEditor.cpp
-  SoundPanel.cpp)
+  SoundPanel.cpp ToolPanels.cpp)
 
 target_compile_definitions(Sourcerer PUBLIC
   JUCE_WEB_BROWSER=0

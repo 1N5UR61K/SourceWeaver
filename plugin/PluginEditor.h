@@ -4,6 +4,7 @@
 #include "GridView.h"
 #include "RowList.h"
 #include "SoundPanel.h"
+#include "ToolPanels.h"
 #include "Look.h"
 
 /** A number you drag up/down or scroll to change, or double-click to type.
@@ -53,6 +54,8 @@ public:
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void filesDropped (const juce::StringArray& files, int x, int y) override;
 
+    GridView& getGrid() { return grid; }   // for the headless test
+
 private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void timerCallback() override;
@@ -92,12 +95,23 @@ private:
     juce::TextButton sourceButton { "Source" };
     juce::Slider volume;
 
-    juce::TextButton drawButton { "Draw" }, eraseButton { "Eraser" }, timingButton { "Timing" },
-                     chanceButton { "Chance" }, monoButton { "Mono" };
-    juce::Label eraserLabel, variationLabel, timingToolLabel, chanceToolLabel;
+    juce::TextButton drawButton { "Draw" }, lineButton { "Line" }, eraseButton { "Eraser" }, selectButton { "Select" },
+                     moveButton { "Move" }, timingButton { "Timing" }, chanceButton { "Chance" }, monoButton { "Mono" };
+    juce::Label eraserLabel, variationLabel, timingToolLabel, chanceToolLabel, moveHint;
     juce::Slider eraserSize, variation, chanceValue;
     juce::ComboBox timingChoice;
+    juce::TextButton copyButton { "Copy" }, cutButton { "Cut" }, pasteButton { "Paste" }, duplicateButton { "Dup" },
+                     repeatButton { "Repeat" };
+    NumberBox repeatCount { 1, 31, 0.1, 0.05 };
+    juce::TextButton functionButton { "Function" }, mutateButton { "Mutate" }, curveButton { "Curve" };
     juce::TextButton clearGridButton { "Clear Grid" };
+
+    MutatePanel::State mutateState;
+    src::CurveSettings curveSettings;
+    void showFunctionMenu();
+    void openMutate();
+    void openCurve();
+    void updateSelectButtons();
 
     RowList rowList;
     GridView grid;

@@ -112,6 +112,105 @@ int main (int argc, char** argv)
                "sound settings: clearing a slot resets them");
     }
 
+    // 6b. Phase 3 editing tools through the real window classes (each action is one undo step).
+    {
+        pat.clear();
+        h.clearHistory();
+        std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
+        auto& grid = dynamic_cast<SourcererEditor&> (*ed).getGrid();
+        const auto activeCount = [&pat]
+        {
+            int n = 0;
+            for (int r = 0; r < src::kNumRows; ++r)
+                for (int c = 0; c < src::kNumSteps; ++c) n += pat.get (r, c).active ? 1 : 0;
+            return n;
+        };
+
+        pat.set (2, 0, { true, 0.8f, 0.0f, 0.0f });
+        pat.set (3, 1, { true, 0.4f, 0.0f, 5.0f });
+        src::Selection sel;
+        sel.addArea ({ 2, 0, 2, 4 });   // rows 3-4, steps 1-4
+        grid.setSelection (sel);
+        grid.copySelection();
+        grid.pasteAt (10, 8);
+        check (pat.get (10, 8).active && pat.get (11, 9).active && std::abs (pat.get (11, 9).pitch - 5.0f) < 0.01f
+               && grid.getSelection().count() == 8, "copy + paste: steps land at the target, the pasted cells are selected");
+        h.undo();
+        check (! pat.get (10, 8).active && activeCount() == 2, "paste: undo removes it");
+
+        grid.setSelection (sel);
+        grid.duplicate();
+        check (pat.get (2, 4).active && pat.get (3, 5).active && grid.getSelection().bounds().col == 4,
+               "duplicate: copies right next to the selection and selects the copy");
+        grid.duplicate();
+        check (pat.get (2, 8).active && activeCount() == 6, "duplicate again: keeps going");
+
+        grid.setSelection (sel);
+        grid.repeat (7);
+        check (pat.get (2, 28).active && pat.get (3, 29).active && activeCount() == 16, "repeat x7: fills the 2 bars");
+
+        grid.clearSelection();
+        grid.nudge (0, 1);   // nothing selected = whole grid moves
+        check (pat.get (2, 1).active && pat.get (3, 2).active && pat.get (2, 29).active && ! pat.get (2, 0).active,
+               "nudge: with nothing selected the whole grid moves one step");
+        grid.nudge (0, -1);
+
+        grid.setSelection (sel);
+        grid.applyFunction (src::Function::mirror);
+        check (pat.get (2, 3).active && pat.get (3, 2).active && ! pat.get (2, 0).active, "function mirror: on the selection");
+        h.undo();
+        check (pat.get (2, 0).active && ! pat.get (2, 3).active, "function: undo puts it back");
+
+        grid.cutSelection();
+        check (! pat.get (2, 0).active && ! pat.get (3, 1).active && pat.get (2, 4).active, "cut: removes only the selection");
+        h.undo();
+
+        // Mutate box: live changes from the steps as they were, one undo step for the whole visit.
+        {
+            src::Selection row2; row2.addArea ({ 2, 0, 1, src::kNumSteps });
+            MutatePanel::State state;
+            {
+                MutatePanel mp (proc, row2, state, nullptr);
+                mp.getVolumeSlider().setValue (60.0, juce::sendNotificationSync);
+                bool changed = false, row3same = std::abs (pat.get (3, 1).volume - 0.4f) < 0.001f;
+                for (int c = 0; c < src::kNumSteps; ++c)
+                    if (pat.get (2, c).active && std::abs (pat.get (2, c).volume - 0.8f) > 0.02f) changed = true;
+                check (changed && row3same, "mutate box: changes the selected steps live, others untouched");
+                const auto rolled = pat.capture();
+                mp.pressMutate();
+                check (pat.capture() != rolled, "mutate box: Mutate rolls new values");
+            }
+            h.undo();
+            check (std::abs (pat.get (2, 0).volume - 0.8f) < 0.001f, "mutate box: undo brings the old volumes back");
+        }
+
+        // Curve box: one step per column across the whole grid, drawn as soon as it opens.
+        {
+            src::CurveSettings cs;
+            cs.shape = src::CurveShape::triangle;
+            src::CellValue tmpl; tmpl.active = true;
+            const auto before = pat.capture();
+            {
+                CurvePanel cp (proc, src::Area::whole(), cs, tmpl, nullptr);
+                bool onePerColumn = true;
+                for (int c = 0; c < src::kNumSteps; ++c)
+                {
+                    int n = 0;
+                    for (int r = 0; r < src::kNumRows; ++r) n += pat.get (r, c).active ? 1 : 0;
+                    onePerColumn = onePerColumn && n == 1;
+                }
+                check (onePerColumn, "curve box: one step in every column");
+                const auto first = pat.capture();
+                cp.chooseShape (src::CurveShape::sampleHold);
+                const auto sh1 = pat.capture();
+                cp.chooseShape (src::CurveShape::sampleHold);   // again = new random heights
+                check (first != sh1 && sh1 != pat.capture(), "curve box: shapes redraw it, S&H again re-rolls");
+            }
+            h.undo();
+            check (pat.capture() == before, "curve box: undo takes the whole curve back");
+        }
+    }
+
     // 7. Draw the window into a picture (with chance / timing marks and the Sound panel).
     {
         pat.clear();
@@ -131,6 +230,9 @@ int main (int argc, char** argv)
     {
         std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
         ed->setSize (1140, 780);
+        src::Selection shown;
+        shown.addArea ({ 0, 8, 5, 8 });
+        dynamic_cast<SourcererEditor&> (*ed).getGrid().setSelection (shown);
         auto img = ed->createComponentSnapshot (ed->getLocalBounds());
         juce::PNGImageFormat png;
         auto pngFile = out.getChildFile ("window.png");

@@ -1,15 +1,16 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "PluginProcessor.h"
+#include "source/PatternTools.h"
 
 #include <array>
 #include <functional>
 
-/** The 32 x 32 step grid: drawing, erasing, per-cell volume/pan/pitch dragging. */
+/** The 32 x 32 step grid: drawing, lines, erasing, selecting, moving and per-cell editing. */
 class GridView : public juce::Component, private juce::Timer
 {
 public:
-    enum class Tool { draw, erase, timing, chance };
+    enum class Tool { draw, line, erase, select, move, timing, chance };
 
     // Special choices for the Timing tool (otherwise -1 = grid, or a note-length index).
     static constexpr int kTimingRandomRepeat  = -2;
@@ -18,19 +19,47 @@ public:
 
     explicit GridView (SourcererProcessor&);
 
-    void setTool (Tool t)               { tool = t; updateCursor(); }
+    void setTool (Tool t)               { tool = t; updateCursor(); repaint(); }
+    Tool getTool() const                { return tool; }
     void setEraserSize (int cells)      { eraserSize = juce::jlimit (1, 16, cells); }
     void setVariation (float amount01)  { variation = juce::jlimit (0.0f, 1.0f, amount01); }
+    float getVariation() const          { return variation; }
     void setGuide (bool on)             { guide = on; repaint(); }
     /** Mono: drawing allows only one step per column (the newest one wins). */
     void setMono (bool on)              { mono = on; }
     void setTimingChoice (int choice)   { timingChoice = choice; }
     void setChanceValue (float p)       { chanceValue = juce::jlimit (0.0f, 1.0f, p); }
 
+    //--- selection and clipboard (each change is one undo step) -------------------
+    const src::Selection& getSelection() const { return selection; }
+    void setSelection (const src::Selection& s) { selection = s; selectionChanged(); }
+    void selectAll();
+    void clearSelection();
+    bool hasClipboard() const { return ! clipboard.isEmpty(); }
+    void copySelection();
+    void cutSelection();
+    void deleteSelection();
+    /** Pastes at the cell under the mouse, or at the selection's corner (or the top-left). */
+    void paste();
+    void pasteAt (int row, int col);
+    /** Copies the selection straight to its right and selects the copy (press again to continue). */
+    void duplicate();
+    /** Copies the selection `times` times to the right. */
+    void repeat (int times);
+    /** Moves the selection (or, with nothing selected, the whole grid) by whole cells, wrapping. */
+    void nudge (int dRow, int dCol);
+    void applyFunction (src::Function f, float amount = 0.0f);
+    /** The cells the tools act on: the selected ones, or the whole grid with nothing selected. */
+    src::Area getToolArea() const;
+
+    /** A new step as drawn now (default values plus the Variation). */
+    src::CellValue makeNewCell (juce::Random&) const;
+
     /** Called with (row, column) under the mouse, or (-1, -1) when it leaves. */
     std::function<void (int, int)> onHover;
-    /** After each mouse gesture (so the window can refresh Undo/Redo). */
+    /** After each edit (so the window can refresh Undo/Redo). */
     std::function<void()> onEdited;
+    std::function<void()> onSelectionChanged;
     /** Ctrl-click on a cell. */
     std::function<void (int, int, juce::Rectangle<int>)> onCellDialog;
 
@@ -46,7 +75,8 @@ public:
     void mouseExit (const juce::MouseEvent&) override;
 
 private:
-    enum class Gesture { none, paint, erase, editAxes, setTiming, resetTiming, setChance, resetChance };
+    enum class Gesture { none, paint, erase, editAxes, setTiming, resetTiming, setChance, resetChance,
+                         line, selectRect, editSelection, moveAll, moveRow, moveColumn };
 
     void timerCallback() override;
     bool cellAt (juce::Point<float> p, int& row, int& col) const;
@@ -56,6 +86,10 @@ private:
     void applyAlongLine (int r0, int c0, int r1, int c1);
     int  pickTiming();
     void updateCursor();
+    void drawLinePreview (int row, int col, bool snap);
+    void edit (const std::function<void (src::CellGrid&)>& change);   // one undo step
+    void selectionChanged();
+    void paintSelection (juce::Graphics&);
 
     SourcererProcessor& proc;
     src::Pattern& pattern;
@@ -73,10 +107,19 @@ private:
 
     Gesture gesture = Gesture::none;
     int lastRow = -1, lastCol = -1;
+    int anchorRow = -1, anchorCol = -1;
     int editRow = -1, editCol = -1;
     src::CellValue editStart;
     bool editPitchMode = false;
     juce::Point<float> editAnchor;
+
+    // Saved at the start of a drag, so the preview can be recomputed from it on every move.
+    src::CellGrid baseGrid {};
+    src::Selection baseSelection;
+    int64_t lineSeed = 1;
+
+    src::Selection selection;
+    src::Clip clipboard;
 
     int hoverRow = -1, hoverCol = -1;
     int lastPlayhead = -1;

@@ -224,7 +224,7 @@ Goal: endless new patterns that *behave* like real drum-machine patterns.
 |---|---|---|
 | 1 ✅ | Engine + 32×32 grid + all 4 Source creation modes, Draw/Erase, per-cell volume/pan/pitch, tempo, quantize, play, **Undo/Redo**, tooltips | draw patterns and hear them |
 | 2 ✅ | Slot settings (one-shot/loop, Tape/Independent pitch, Cut/Overlap, fades, trim, gain), probability, Repeat/Stretch timing (+ Timing and Chance tools), Mono draw switch | shape sounds and timing |
-| 3 | Select / Move / Line / Function / Mutate / Curve tools | edit fast, perform live |
+| 3 ✅ | Select / Move / Line / Function / Mutate / Curve tools | edit fast, perform live |
 | 4 | 16 patterns + pattern window, pattern length, host sync, save/load (pattern, source, project), plugin state, slice-to-grid | build full projects |
 | 5 | Drum generator (statistics learned from the book) | generate endless beats |
 | 6 | MIDI note/CC input, banks, MIDI Learn, Export WAV/MIDI, drag & drop, standalone recording, preferences | integrate with DAW and controllers |
@@ -245,3 +245,8 @@ Goal: endless new patterns that *behave* like real drum-machine patterns.
 9. Undo/Redo and all 4 Source creation modes were moved into Phase 1.
 10. Mono draw switch: drawing allows only one step per column (added 2026-11-29).
 11. Stretch = the step's timing length ÷ the grid step (e.g. 1/4 on a 1/16 grid = 4× longer). A looped sound plays for the step's length (grid step or its own timing).
+12. Phase 3 details (Claude's choices, open to change): Function / Mutate / Curve are buttons acting on the
+    selection (or the whole grid with nothing selected) rather than separate tools. Move wraps around the grid edges.
+    Mutate always works from the steps as they were when its box opened (with a Keep button to continue from the
+    current result). Random switch offers the Variation amount plus 10 / 25 / 50 %. Sample & Hold changes 4 times
+    per Period. The Repeat/Stretch tool is the Timing tool from Phase 2.

@@ -167,13 +167,22 @@ SourcererEditor::SourcererEditor (SourcererProcessor& p)
     drawButton.setTooltip ("Draw: click or drag to place steps. Right-click erases.\n"
                            "Drag an existing step: up/down = volume, left/right = pan, Alt + drag = pitch,\n"
                            "add Shift for fine moves. Ctrl-click opens the step's settings.");
+    lineButton.setTooltip ("Line: drag to draw a straight line of steps (uses the Variation).\n"
+                           "Hold Shift for a perfectly horizontal, vertical or diagonal line.");
     eraseButton.setTooltip ("Eraser: click or drag to remove steps. Set the size next to it.");
+    selectButton.setTooltip ("Select: drag a rectangle (Shift adds to the selection).\n"
+                             "Drag a selected step to change volume/pan of all selected steps (Alt = pitch).\n"
+                             "Ctrl+C / X / V copy, cut, paste. Ctrl+D duplicates. Delete removes. Esc selects nothing.\n"
+                             "Right-click for more. Function, Mutate and Curve work on the selection.");
+    moveButton.setTooltip ("Move: drag to slide the selection (or, with nothing selected, the whole grid).\n"
+                           "Ctrl + drag moves just one row left/right, Ctrl+Shift + drag just one column up/down.\n"
+                           "Everything wraps around the edges. The arrow keys move by one step.");
     timingButton.setTooltip ("Timing (Repeat / Stretch): click or drag over steps to give them the timing chosen next to it.\n"
                              "Shorter than the grid = the step repeats (ratchet); longer = the sound is stretched.\n"
                              "Right-click puts steps back to the grid timing.");
     chanceButton.setTooltip ("Chance: click or drag over steps to set how likely they are to play each time round.\n"
                              "Right-click puts steps back to 100%.");
-    for (auto* b : { &drawButton, &eraseButton, &timingButton, &chanceButton })
+    for (auto* b : { &drawButton, &lineButton, &eraseButton, &selectButton, &moveButton, &timingButton, &chanceButton })
     {
         b->setClickingTogglesState (true);
         b->setRadioGroupId (1001);
@@ -181,7 +190,10 @@ SourcererEditor::SourcererEditor (SourcererProcessor& p)
     }
     drawButton.setToggleState (true, juce::dontSendNotification);
     drawButton.onClick   = [this] { selectTool (GridView::Tool::draw); };
+    lineButton.onClick   = [this] { selectTool (GridView::Tool::line); };
     eraseButton.onClick  = [this] { selectTool (GridView::Tool::erase); };
+    selectButton.onClick = [this] { selectTool (GridView::Tool::select); };
+    moveButton.onClick   = [this] { selectTool (GridView::Tool::move); };
     timingButton.onClick = [this] { selectTool (GridView::Tool::timing); };
     chanceButton.onClick = [this] { selectTool (GridView::Tool::chance); };
 
@@ -231,6 +243,42 @@ SourcererEditor::SourcererEditor (SourcererProcessor& p)
     variation.onValueChange = [this] { grid.setVariation ((float) variation.getValue() / 100.0f); };
     addAndMakeVisible (variation);
 
+    //--- Select tool options ---------------------------------------------------
+    copyButton.setTooltip ("Copy the selected steps (Ctrl+C). With nothing selected, copies the whole grid.");
+    copyButton.onClick = [this] { grid.copySelection(); };
+    cutButton.setTooltip ("Cut the selected steps (Ctrl+X).");
+    cutButton.onClick = [this] { grid.cutSelection(); };
+    pasteButton.setTooltip ("Paste (Ctrl+V). Pastes where the mouse is over the grid,\n"
+                            "or at the selection's top-left corner. Right-click a cell to paste exactly there.");
+    pasteButton.onClick = [this] { grid.paste(); };
+    duplicateButton.setTooltip ("Duplicate (Ctrl+D): copies the selection straight to its right and selects the copy.\n"
+                                "Press again to keep going.");
+    duplicateButton.onClick = [this] { grid.duplicate(); };
+    repeatButton.setTooltip ("Repeat the selection to its right the number of times next to it (stops at the end of the grid).");
+    repeatButton.onClick = [this] { grid.repeat ((int) std::lround (repeatCount.getValue())); };
+    repeatCount.setValue (3, juce::dontSendNotification);
+    repeatCount.setDefaultValue (3);
+    repeatCount.setTooltip ("How many copies Repeat makes. Drag, scroll or double-click to type.");
+    for (juce::Component* c : { (juce::Component*) &copyButton, (juce::Component*) &cutButton, (juce::Component*) &pasteButton,
+                                (juce::Component*) &duplicateButton, (juce::Component*) &repeatButton, (juce::Component*) &repeatCount })
+        addChildComponent (c);
+
+    moveHint.setText ("Ctrl: one row    Ctrl+Shift: one column", juce::dontSendNotification);
+    moveHint.setColour (juce::Label::textColourId, look::textDim);
+    moveHint.setFont (juce::FontOptions (12.0f));
+    addChildComponent (moveHint);
+
+    //--- actions on the selection (or the whole grid) ---------------------------
+    functionButton.setTooltip ("Mirror, flip, rotate, shuffle or randomly switch the selected steps\n(or the whole grid when nothing is selected).");
+    functionButton.onClick = [this] { showFunctionMenu(); };
+    mutateButton.setTooltip ("Randomly change volume, pan, pitch, chance and timing of the selected steps\n"
+                             "(or the whole grid), live while it plays. Offset mode moves them all by the same amount.");
+    mutateButton.onClick = [this] { openMutate(); };
+    curveButton.setTooltip ("Draw a wave shape (sine, ramp, random...) across the selection or the whole grid:\n"
+                            "one step per column, so the sounds play one after another like a wave sequence.");
+    curveButton.onClick = [this] { openCurve(); };
+    for (auto* b : { &functionButton, &mutateButton, &curveButton }) addAndMakeVisible (*b);
+
     clearGridButton.setTooltip ("Remove every step from the grid (the samples stay). You can undo it.");
     clearGridButton.onClick = [this] { editPattern ([this] { proc.getEngine().getPattern().clear(); }); };
     addAndMakeVisible (clearGridButton);
@@ -244,6 +292,7 @@ SourcererEditor::SourcererEditor (SourcererProcessor& p)
 
     grid.onHover = [this] (int row, int col) { setHoverText (row, col); };
     grid.onEdited = [this] { updateUndoButtons(); };
+    grid.onSelectionChanged = [this] { updateSelectButtons(); setHoverText (-1, -1); };
     grid.onCellDialog = [this] (int row, int col, juce::Rectangle<int> cellArea)
     {
         auto editor = std::make_unique<CellEditor> (proc, row, col);
@@ -311,23 +360,45 @@ void SourcererEditor::resized()
     volumeLabel.setBounds (top.removeFromRight (54));
 
     auto tools = area.removeFromTop (kToolBar).reduced (kMargin, 6);
-    for (auto* b : { &drawButton, &eraseButton, &timingButton, &chanceButton })
+    for (auto* b : { &drawButton, &lineButton, &eraseButton, &selectButton, &moveButton, &timingButton, &chanceButton })
     {
-        b->setBounds (tools.removeFromLeft (62));
-        tools.removeFromLeft (3);
+        b->setBounds (tools.removeFromLeft (52));
+        tools.removeFromLeft (2);
     }
-    tools.removeFromLeft (8);
-    monoButton.setBounds (tools.removeFromLeft (54));
-    clearGridButton.setBounds (tools.removeFromRight (84));
+    tools.removeFromLeft (4);
+    monoButton.setBounds (tools.removeFromLeft (48));
+    clearGridButton.setBounds (tools.removeFromRight (76));
+    tools.removeFromRight (8);
+    curveButton.setBounds (tools.removeFromRight (54));
+    tools.removeFromRight (2);
+    mutateButton.setBounds (tools.removeFromRight (60));
+    tools.removeFromRight (2);
+    functionButton.setBounds (tools.removeFromRight (68));
+    tools.removeFromRight (6);
 
     // The options area shows the settings of the selected tool.
-    auto options = tools.withTrimmedLeft (4);
-    const auto optLabel = options.removeFromLeft (66);
-    for (auto* l : { &variationLabel, &eraserLabel, &timingToolLabel, &chanceToolLabel }) l->setBounds (optLabel);
-    variation.setBounds (options.withWidth (170));
-    eraserSize.setBounds (options.withWidth (150));
-    timingChoice.setBounds (options.withWidth (210));
-    chanceValue.setBounds (options.withWidth (170));
+    auto options = tools.withTrimmedLeft (6);
+    {
+        auto o = options;
+        const auto optLabel = o.removeFromLeft (52);
+        for (auto* l : { &variationLabel, &eraserLabel, &timingToolLabel, &chanceToolLabel }) l->setBounds (optLabel);
+        const int w = o.getWidth();
+        variation.setBounds (o.withWidth (juce::jmin (w, 180)));
+        eraserSize.setBounds (o.withWidth (juce::jmin (w, 150)));
+        timingChoice.setBounds (o.withWidth (juce::jmin (w, 210)));
+        chanceValue.setBounds (o.withWidth (juce::jmin (w, 180)));
+    }
+    {
+        auto o = options;
+        for (auto [c, w] : std::initializer_list<std::pair<juce::Component*, int>> {
+                 { &copyButton, 42 }, { &cutButton, 36 }, { &pasteButton, 44 }, { &duplicateButton, 36 },
+                 { &repeatButton, 52 }, { &repeatCount, 38 } })
+        {
+            c->setBounds (o.removeFromLeft (w));
+            o.removeFromLeft (2);
+        }
+    }
+    moveHint.setBounds (options);
 
     area.removeFromBottom (kStatusBar);
     soundPanel.setBounds (area.removeFromRight (kSoundPanelWidth));
@@ -351,7 +422,96 @@ bool SourcererEditor::keyPressed (const juce::KeyPress& key)
         return true;
     }
     if (mods.isCommandDown() && key.getKeyCode() == 'Y') { doRedo(); return true; }
+
+    // Selection and clipboard.
+    if (mods.isCommandDown())
+    {
+        switch (key.getKeyCode())
+        {
+            case 'C': grid.copySelection(); return true;
+            case 'X': grid.cutSelection(); return true;
+            case 'V': grid.paste(); return true;
+            case 'D': grid.duplicate(); return true;
+            case 'A': selectTool (GridView::Tool::select); grid.selectAll(); return true;
+            default: break;
+        }
+    }
+    if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey) { grid.deleteSelection(); return true; }
+    if (key == juce::KeyPress::escapeKey) { grid.clearSelection(); return true; }
+
+    // Arrow keys move the selection (or, with the Move tool and nothing selected, the whole grid).
+    const bool canNudge = grid.getSelection().any() || grid.getTool() == GridView::Tool::move;
+    if (canNudge)
+    {
+        if (key.isKeyCode (juce::KeyPress::leftKey))  { grid.nudge (0, -1); return true; }
+        if (key.isKeyCode (juce::KeyPress::rightKey)) { grid.nudge (0, 1);  return true; }
+        if (key.isKeyCode (juce::KeyPress::upKey))    { grid.nudge (-1, 0); return true; }
+        if (key.isKeyCode (juce::KeyPress::downKey))  { grid.nudge (1, 0);  return true; }
+    }
     return false;
+}
+
+//==============================================================================
+void SourcererEditor::updateSelectButtons()
+{
+    const bool any = grid.getSelection().any();
+    duplicateButton.setEnabled (any);
+    repeatButton.setEnabled (any);
+    repeatCount.setEnabled (any);
+    pasteButton.setEnabled (grid.hasClipboard());
+}
+
+void SourcererEditor::showFunctionMenu()
+{
+    const bool any = grid.getSelection().any();
+    const int varPct = juce::roundToInt (grid.getVariation() * 100.0f);
+    juce::PopupMenu m;
+    m.addSectionHeader (any ? "On the selected steps" : "On the whole grid (nothing selected)");
+    m.addItem (1, "Mirror  (reverse in time)");
+    m.addItem (2, "Flip  (upside down)");
+    m.addItem (3, "Rotate 90 degrees");
+    m.addItem (4, "Shuffle rows");
+    m.addItem (5, "Shuffle columns");
+    juce::PopupMenu sw;
+    sw.addItem (10, "Variation amount (" + juce::String (varPct) + "%)", varPct > 0);
+    for (int pct : { 10, 25, 50 }) sw.addItem (10 + pct, juce::String (pct) + "% of the cells");
+    m.addSubMenu ("Random switch  (turn cells on/off at random)", sw);
+
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&functionButton),
+                     [safe = juce::Component::SafePointer<SourcererEditor> (this), varPct] (int r)
+                     {
+                         if (safe == nullptr || r == 0) return;
+                         auto& g = safe->grid;
+                         switch (r)
+                         {
+                             case 1: g.applyFunction (src::Function::mirror); break;
+                             case 2: g.applyFunction (src::Function::flip); break;
+                             case 3: g.applyFunction (src::Function::rotate); break;
+                             case 4: g.applyFunction (src::Function::shuffleRows); break;
+                             case 5: g.applyFunction (src::Function::shuffleColumns); break;
+                             case 10: g.applyFunction (src::Function::randomSwitch, (float) varPct / 100.0f); break;
+                             default: g.applyFunction (src::Function::randomSwitch, (float) (r - 10) / 100.0f); break;
+                         }
+                         safe->updateUndoButtons();
+                     });
+}
+
+void SourcererEditor::openMutate()
+{
+    auto panel = std::make_unique<MutatePanel> (proc, grid.getSelection(), mutateState,
+                                                [safe = juce::Component::SafePointer<SourcererEditor> (this)]
+                                                { if (safe != nullptr) safe->updateUndoButtons(); });
+    juce::CallOutBox::launchAsynchronously (std::move (panel), mutateButton.getBounds(), this);
+}
+
+void SourcererEditor::openCurve()
+{
+    src::CellValue tmpl;
+    tmpl.active = true;
+    auto panel = std::make_unique<CurvePanel> (proc, grid.getToolArea(), curveSettings, tmpl,
+                                               [safe = juce::Component::SafePointer<SourcererEditor> (this)]
+                                               { if (safe != nullptr) safe->updateUndoButtons(); });
+    juce::CallOutBox::launchAsynchronously (std::move (panel), curveButton.getBounds(), this);
 }
 
 //==============================================================================
@@ -403,11 +563,20 @@ void SourcererEditor::selectTool (GridView::Tool t)
     using T = GridView::Tool;
     grid.setTool (t);
     drawButton.setToggleState (t == T::draw, juce::dontSendNotification);
+    lineButton.setToggleState (t == T::line, juce::dontSendNotification);
     eraseButton.setToggleState (t == T::erase, juce::dontSendNotification);
+    selectButton.setToggleState (t == T::select, juce::dontSendNotification);
+    moveButton.setToggleState (t == T::move, juce::dontSendNotification);
     timingButton.setToggleState (t == T::timing, juce::dontSendNotification);
     chanceButton.setToggleState (t == T::chance, juce::dontSendNotification);
 
-    variationLabel.setVisible (t == T::draw);   variation.setVisible (t == T::draw);
+    const bool drawing = t == T::draw || t == T::line;
+    variationLabel.setVisible (drawing);        variation.setVisible (drawing);
+    for (juce::Component* c : { (juce::Component*) &copyButton, (juce::Component*) &cutButton, (juce::Component*) &pasteButton,
+                                (juce::Component*) &duplicateButton, (juce::Component*) &repeatButton, (juce::Component*) &repeatCount })
+        c->setVisible (t == T::select);
+    moveHint.setVisible (t == T::move);
+    updateSelectButtons();
     eraserLabel.setVisible (t == T::erase);     eraserSize.setVisible (t == T::erase);
     timingToolLabel.setVisible (t == T::timing); timingChoice.setVisible (t == T::timing);
     chanceToolLabel.setVisible (t == T::chance); chanceValue.setVisible (t == T::chance);
@@ -451,6 +620,9 @@ void SourcererEditor::setHoverText (int row, int col)
             if (c.active) statusText << "    " << look::describeCell (c);
         }
     }
+    const int selected = grid.getSelection().count();
+    if (selected > 0)
+        statusText = juce::String (selected) + " cells selected (Esc = none)    " + statusText;
     repaint (getLocalBounds().removeFromBottom (kStatusBar));
 }
 

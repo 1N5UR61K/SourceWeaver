@@ -8,7 +8,10 @@ using src::kNumRows;
 namespace
 {
 constexpr int kGuideArea = 8;   // the guide splits the 32 x 32 grid into 4 x 4 areas of 8 x 8
-}
+
+bool inGrid (int r, int c) { return r >= 0 && r < kNumRows && c >= 0 && c < kNumSteps; }
+src::CellValue& cellOf (src::CellGrid& g, int r, int c) { return g[(size_t) src::cellIndex (r, c)]; }
+} // namespace
 
 GridView::GridView (SourcererProcessor& p)
     : proc (p), pattern (p.getEngine().getPattern())
@@ -42,8 +45,14 @@ bool GridView::cellAt (juce::Point<float> p, int& row, int& col) const
 
 void GridView::updateCursor()
 {
-    setMouseCursor (tool == Tool::draw ? juce::MouseCursor::CrosshairCursor
-                                       : juce::MouseCursor::PointingHandCursor);
+    switch (tool)
+    {
+        case Tool::draw:
+        case Tool::line:
+        case Tool::select: setMouseCursor (juce::MouseCursor::CrosshairCursor); break;
+        case Tool::move:   setMouseCursor (juce::MouseCursor::DraggingHandCursor); break;
+        default:           setMouseCursor (juce::MouseCursor::PointingHandCursor); break;
+    }
 }
 
 //==============================================================================
@@ -139,18 +148,64 @@ void GridView::paint (juce::Graphics& g)
         g.fillRect (origin.x + (float) playCol * cellSize, origin.y, inner, cellSize * (float) kNumRows);
     }
 
-    // Hover outline (shows the eraser size in eraser mode).
-    if (hoverRow >= 0 && hoverCol >= 0)
+    paintSelection (g);
+
+    // Hover outline (shows the eraser size in eraser mode, the row/column for Move + Ctrl).
+    if (hoverRow >= 0 && hoverCol >= 0 && gesture == Gesture::none)
     {
-        int size = tool == Tool::erase ? eraserSize : 1;
-        const int r0 = hoverRow - (size - 1) / 2, c0 = hoverCol - (size - 1) / 2;
+        juce::Rectangle<float> r;
+        const auto mods = juce::ModifierKeys::getCurrentModifiers();
+        if (tool == Tool::move && mods.isCtrlDown())
+            r = mods.isShiftDown() ? juce::Rectangle<float> (origin.x + (float) hoverCol * cellSize, origin.y, cellSize, cellSize * (float) kNumRows)
+                                   : juce::Rectangle<float> (origin.x, origin.y + (float) hoverRow * cellSize, cellSize * (float) kNumSteps, cellSize);
+        else
+        {
+            const int size = tool == Tool::erase ? eraserSize : 1;
+            const int r0 = hoverRow - (size - 1) / 2, c0 = hoverCol - (size - 1) / 2;
+            r = { origin.x + (float) c0 * cellSize, origin.y + (float) r0 * cellSize, (float) size * cellSize, (float) size * cellSize };
+        }
         g.setColour (juce::Colours::white.withAlpha (0.6f));
-        g.drawRect (juce::Rectangle<float> (origin.x + (float) c0 * cellSize - 1.0f, origin.y + (float) r0 * cellSize - 1.0f,
-                                            (float) size * cellSize + 1.0f, (float) size * cellSize + 1.0f), 1.0f);
+        g.drawRect (r.translated (-1.0f, -1.0f).withSizeKeepingCentre (r.getWidth() + 1.0f, r.getHeight() + 1.0f), 1.0f);
     }
 }
 
+void GridView::paintSelection (juce::Graphics& g)
+{
+    if (! selection.any()) return;
+
+    // A light tint over the selected cells and an outline around the selected shape.
+    g.setColour (juce::Colours::white.withAlpha (0.13f));
+    for (int r = 0; r < kNumRows; ++r)
+        for (int c = 0; c < kNumSteps; ++c)
+            if (selection.get (r, c))
+                g.fillRect (origin.x + (float) c * cellSize, origin.y + (float) r * cellSize, cellSize - 1.0f, cellSize - 1.0f);
+
+    g.setColour (look::accent);
+    const float t = 1.5f;
+    for (int r = 0; r < kNumRows; ++r)
+        for (int c = 0; c < kNumSteps; ++c)
+        {
+            if (! selection.get (r, c)) continue;
+            const float x = origin.x + (float) c * cellSize - 1.0f, y = origin.y + (float) r * cellSize - 1.0f;
+            if (! selection.get (r - 1, c)) g.fillRect (x, y, cellSize + 1.0f, t);
+            if (! selection.get (r + 1, c)) g.fillRect (x, y + cellSize - t + 1.0f, cellSize + 1.0f, t);
+            if (! selection.get (r, c - 1)) g.fillRect (x, y, t, cellSize + 1.0f);
+            if (! selection.get (r, c + 1)) g.fillRect (x + cellSize - t + 1.0f, y, t, cellSize + 1.0f);
+        }
+}
+
 //==============================================================================
+src::CellValue GridView::makeNewCell (juce::Random& rnd) const
+{
+    const auto r = [&rnd] { return rnd.nextFloat() * 2.0f - 1.0f; };
+    src::CellValue c;
+    c.active = true;
+    c.volume = juce::jlimit (0.05f, 1.0f, 0.8f + variation * r() * 0.5f);
+    c.pan    = juce::jlimit (-1.0f, 1.0f, variation * r());
+    c.pitch  = juce::jlimit (src::kMinPitch, src::kMaxPitch, variation * r() * 12.0f);
+    return c;
+}
+
 void GridView::placeCell (int row, int col)
 {
     auto existing = pattern.get (row, col);
@@ -161,12 +216,7 @@ void GridView::placeCell (int row, int col)
         for (int r = 0; r < kNumRows; ++r)
             if (r != row) pattern.set (r, col, {});
 
-    const auto r = [this] { return random.nextFloat() * 2.0f - 1.0f; };
-    src::CellValue c;
-    c.active = true;
-    c.volume = juce::jlimit (0.05f, 1.0f, 0.8f + variation * r() * 0.5f);
-    c.pan    = juce::jlimit (-1.0f, 1.0f, variation * r());
-    c.pitch  = juce::jlimit (src::kMinPitch, src::kMaxPitch, variation * r() * 12.0f);
+    const auto c = makeNewCell (random);
     pattern.set (row, col, c);
 
     // Let you hear what you just placed when the sequencer is stopped.
@@ -180,28 +230,16 @@ void GridView::eraseAt (int row, int col)
     const int r0 = row - (size - 1) / 2, c0 = col - (size - 1) / 2;
     for (int r = r0; r < r0 + size; ++r)
         for (int c = c0; c < c0 + size; ++c)
-            if (r >= 0 && r < kNumRows && c >= 0 && c < kNumSteps)
+            if (inGrid (r, c))
                 pattern.set (r, c, {});
 }
 
 int GridView::pickTiming()
 {
     if (timingChoice >= -1) return timingChoice;
-
-    // Random choices: pick a note length shorter (repeat) and/or longer (stretch) than the grid.
-    const double stepBeats = src::getNoteLength (proc.getEngine().getQuantizeIndex()).beats;
-    juce::Array<int> options;
-    for (int i = 0; i < src::getNumNoteLengths(); ++i)
-    {
-        const double ratio = src::getNoteLength (i).beats / stepBeats;
-        const bool shorter = ratio < 0.999 && ratio >= 1.0 / 8.0;   // up to 8 repeats per step
-        const bool longer  = ratio > 1.001 && ratio <= 8.0;         // up to 8x stretch
-        if ((timingChoice == kTimingRandomRepeat && shorter)
-            || (timingChoice == kTimingRandomStretch && longer)
-            || (timingChoice == kTimingRandomAny && (shorter || longer)))
-            options.add (i);
-    }
-    return options.isEmpty() ? -1 : options[random.nextInt (options.size())];
+    return src::randomTimingFor (proc.getEngine().getQuantizeIndex(),
+                                 timingChoice != kTimingRandomStretch, timingChoice != kTimingRandomRepeat,
+                                 (uint32_t) random.nextInt());
 }
 
 void GridView::applyAt (int row, int col)
@@ -228,21 +266,146 @@ void GridView::applyAt (int row, int col)
 
 void GridView::applyAlongLine (int r0, int c0, int r1, int c1)
 {
-    // Bresenham line so fast drags don't leave gaps.
-    int dr = std::abs (r1 - r0), dc = std::abs (c1 - c0);
-    int sr = r0 < r1 ? 1 : -1, sc = c0 < c1 ? 1 : -1;
-    int err = dc - dr;
-    int r = r0, c = c0;
-    for (;;)
-    {
+    for (const auto& [r, c] : src::lineCells (r0, c0, r1, c1))
         applyAt (r, c);
-        if (r == r1 && c == c1) break;
-        const int e2 = 2 * err;
-        if (e2 > -dr) { err -= dr; c += sc; }
-        if (e2 < dc)  { err += dc; r += sr; }
-    }
 }
 
+void GridView::drawLinePreview (int row, int col, bool snap)
+{
+    // Shift snaps to a straight horizontal, vertical or 45-degree line.
+    if (snap)
+    {
+        const int dr = row - anchorRow, dc = col - anchorCol;
+        if (std::abs (dr) > 2 * std::abs (dc))      col = anchorCol;
+        else if (std::abs (dc) > 2 * std::abs (dr)) row = anchorRow;
+        else
+        {
+            const int d = juce::jmin (std::abs (dr), std::abs (dc));
+            row = anchorRow + (dr < 0 ? -d : d);
+            col = anchorCol + (dc < 0 ? -d : d);
+        }
+    }
+
+    // Redraw from the saved grid every time, with the same random numbers, so the line just follows the mouse.
+    auto g = baseGrid;
+    juce::Random rnd (lineSeed);
+    for (const auto& [r, c] : src::lineCells (anchorRow, anchorCol, row, col))
+    {
+        if (! inGrid (r, c)) continue;
+        const auto fresh = makeNewCell (rnd);
+        if (cellOf (g, r, c).active) continue;
+        if (mono)
+            for (int rr = 0; rr < kNumRows; ++rr) cellOf (g, rr, c) = {};
+        cellOf (g, r, c) = fresh;
+    }
+    src::writeGrid (pattern, g);
+}
+
+//==============================================================================
+void GridView::edit (const std::function<void (src::CellGrid&)>& change)
+{
+    auto& history = proc.getHistory();
+    history.begin();
+    auto g = src::readGrid (pattern);
+    change (g);
+    src::writeGrid (pattern, g);
+    history.commit();
+    repaint();
+    if (onEdited) onEdited();
+}
+
+void GridView::selectionChanged()
+{
+    repaint();
+    if (onSelectionChanged) onSelectionChanged();
+}
+
+void GridView::selectAll()      { selection.selectAll(); selectionChanged(); }
+void GridView::clearSelection() { selection.clear(); selectionChanged(); }
+
+src::Area GridView::getToolArea() const
+{
+    return selection.any() ? selection.bounds() : src::Area::whole();
+}
+
+void GridView::copySelection()
+{
+    clipboard = src::copyCells (src::readGrid (pattern), selection.orAll());
+    if (onSelectionChanged) onSelectionChanged();
+}
+
+void GridView::cutSelection()
+{
+    copySelection();
+    const auto sel = selection.orAll();
+    edit ([&sel] (src::CellGrid& g) { src::eraseCells (g, sel); });
+}
+
+void GridView::deleteSelection()
+{
+    if (! selection.any()) return;
+    const auto sel = selection;
+    edit ([&sel] (src::CellGrid& g) { src::eraseCells (g, sel); });
+}
+
+void GridView::paste()
+{
+    if (! hasClipboard()) return;
+    if (inGrid (hoverRow, hoverCol))   pasteAt (hoverRow, hoverCol);
+    else if (selection.any())          pasteAt (selection.bounds().row, selection.bounds().col);
+    else                               pasteAt (0, 0);
+}
+
+void GridView::pasteAt (int row, int col)
+{
+    if (! hasClipboard()) return;
+    src::Selection pasted;
+    edit ([&] (src::CellGrid& g) { src::pasteClip (g, clipboard, row, col, &pasted); });
+    selection = pasted;
+    selectionChanged();
+}
+
+void GridView::duplicate()
+{
+    if (! selection.any()) return;
+    const auto b = selection.bounds();
+    if (b.col + b.cols >= kNumSteps) return;   // already at the end of the grid
+    const auto clip = src::copyCells (src::readGrid (pattern), selection);
+    src::Selection pasted;
+    edit ([&] (src::CellGrid& g) { src::pasteClip (g, clip, b.row, b.col + b.cols, &pasted); });
+    selection = pasted;
+    selectionChanged();
+}
+
+void GridView::repeat (int times)
+{
+    if (! selection.any()) return;
+    src::Selection result;
+    edit ([&] (src::CellGrid& g) { src::repeatRight (g, selection, times, &result); });
+    selection = result;
+    selectionChanged();
+}
+
+void GridView::nudge (int dRow, int dCol)
+{
+    edit ([&] (src::CellGrid& g)
+    {
+        if (selection.any()) src::moveCells (g, selection, dRow, dCol);
+        else { auto all = src::Selection().orAll(); src::moveCells (g, all, dRow, dCol); }
+    });
+    selectionChanged();
+}
+
+void GridView::applyFunction (src::Function f, float amount)
+{
+    const bool had = selection.any();
+    auto sel = selection.orAll();
+    const auto seed = (uint32_t) random.nextInt();
+    edit ([&] (src::CellGrid& g) { src::applyFunction (g, sel, f, seed, amount); });
+    if (had) { selection = sel; selectionChanged(); }
+}
+
+//==============================================================================
 void GridView::mouseDown (const juce::MouseEvent& e)
 {
     int row, col;
@@ -252,6 +415,10 @@ void GridView::mouseDown (const juce::MouseEvent& e)
     // Everything one mouse gesture changes becomes a single undo step (committed on mouse up).
     auto& history = proc.getHistory();
     history.begin();
+    lastRow = anchorRow = row;
+    lastCol = anchorCol = col;
+    editAnchor = e.position;
+    const bool ctrl = e.mods.isCtrlDown() || e.mods.isCommandDown();
 
     if (tool == Tool::timing || tool == Tool::chance)
     {
@@ -261,12 +428,75 @@ void GridView::mouseDown (const juce::MouseEvent& e)
                                        : (reset ? Gesture::resetChance : Gesture::setChance);
         applyAt (row, col);
     }
+    else if (tool == Tool::select)
+    {
+        if (e.mods.isPopupMenu())
+        {
+            history.commit();
+            juce::PopupMenu m;
+            const bool any = selection.any();
+            m.addItem (1, "Copy", true);
+            m.addItem (2, "Cut", true);
+            m.addItem (3, "Paste here", hasClipboard());
+            m.addItem (4, "Duplicate", any);
+            m.addItem (5, "Delete", any);
+            m.addSeparator();
+            m.addItem (6, "Select all");
+            m.addItem (7, "Select nothing", any);
+            juce::Component::SafePointer<GridView> safe (this);
+            m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [safe, row, col] (int result)
+            {
+                if (safe == nullptr) return;
+                switch (result)
+                {
+                    case 1: safe->copySelection(); break;
+                    case 2: safe->cutSelection(); break;
+                    case 3: safe->pasteAt (row, col); break;
+                    case 4: safe->duplicate(); break;
+                    case 5: safe->deleteSelection(); break;
+                    case 6: safe->selectAll(); break;
+                    case 7: safe->clearSelection(); break;
+                    default: break;
+                }
+            });
+            return;
+        }
+
+        if (selection.get (row, col) && pattern.get (row, col).active && ! e.mods.isShiftDown())
+        {
+            // Drag a selected step: changes volume / pan (Alt = pitch) of all selected steps together.
+            gesture = Gesture::editSelection;
+            baseGrid = src::readGrid (pattern);
+            editPitchMode = e.mods.isAltDown();
+        }
+        else
+        {
+            gesture = Gesture::selectRect;
+            baseSelection = e.mods.isShiftDown() ? selection : src::Selection();
+            selection = baseSelection;
+            selection.addArea (src::Area::between (row, col, row, col));
+            selectionChanged();
+        }
+    }
+    else if (tool == Tool::move)
+    {
+        baseGrid = src::readGrid (pattern);
+        baseSelection = selection;
+        gesture = ctrl ? (e.mods.isShiftDown() ? Gesture::moveColumn : Gesture::moveRow) : Gesture::moveAll;
+    }
     else if (e.mods.isPopupMenu() || tool == Tool::erase)
     {
         gesture = Gesture::erase;
         eraseAt (row, col);
     }
-    else if (e.mods.isCtrlDown() || e.mods.isCommandDown())
+    else if (tool == Tool::line)
+    {
+        gesture = Gesture::line;
+        baseGrid = src::readGrid (pattern);
+        lineSeed = random.nextInt64();
+        drawLinePreview (row, col, false);
+    }
+    else if (ctrl)
     {
         placeCell (row, col);
         history.commit();   // the settings pop-up records its own undo step
@@ -278,7 +508,6 @@ void GridView::mouseDown (const juce::MouseEvent& e)
         editRow = row; editCol = col;
         editStart = pattern.get (row, col);
         editPitchMode = e.mods.isAltDown();
-        editAnchor = e.position;
     }
     else
     {
@@ -286,7 +515,6 @@ void GridView::mouseDown (const juce::MouseEvent& e)
         placeCell (row, col);
     }
 
-    lastRow = row; lastCol = col;
     repaint();
 }
 
@@ -296,39 +524,110 @@ void GridView::mouseDrag (const juce::MouseEvent& e)
     cellAt (e.position, row, col);   // drags outside the grid stick to its edge
     row = juce::jlimit (0, kNumRows - 1, row);
     col = juce::jlimit (0, kNumSteps - 1, col);
+    const float fine = e.mods.isShiftDown() ? 0.2f : 1.0f;
 
-    if (gesture == Gesture::editAxes)
+    switch (gesture)
     {
-        const bool pitchMode = e.mods.isAltDown();
-        if (pitchMode != editPitchMode)
+        case Gesture::editAxes:
         {
-            // Switching between volume/pan and pitch mid-drag: continue from where we are.
-            editPitchMode = pitchMode;
-            editStart = pattern.get (editRow, editCol);
-            editAnchor = e.position;
+            const bool pitchMode = e.mods.isAltDown();
+            if (pitchMode != editPitchMode)
+            {
+                // Switching between volume/pan and pitch mid-drag: continue from where we are.
+                editPitchMode = pitchMode;
+                editStart = pattern.get (editRow, editCol);
+                editAnchor = e.position;
+            }
+            const float dx = (e.position.x - editAnchor.x) * fine;
+            const float dy = (e.position.y - editAnchor.y) * fine;
+            auto c = editStart;
+            if (editPitchMode)
+                c.pitch = juce::jlimit (src::kMinPitch, src::kMaxPitch, editStart.pitch - dy * 0.1f);
+            else
+            {
+                c.volume = juce::jlimit (0.0f, 1.0f, editStart.volume - dy / 150.0f);
+                c.pan    = juce::jlimit (-1.0f, 1.0f, editStart.pan + dx / 150.0f);
+            }
+            pattern.set (editRow, editCol, c);
+            if (onHover) onHover (editRow, editCol);
+            break;
         }
 
-        const float fine = e.mods.isShiftDown() ? 0.2f : 1.0f;
-        const float dx = (e.position.x - editAnchor.x) * fine;
-        const float dy = (e.position.y - editAnchor.y) * fine;
-        auto c = editStart;
-        if (editPitchMode)
-            c.pitch = juce::jlimit (src::kMinPitch, src::kMaxPitch, editStart.pitch - dy * 0.1f);
-        else
+        case Gesture::editSelection:
         {
-            c.volume = juce::jlimit (0.0f, 1.0f, editStart.volume - dy / 150.0f);
-            c.pan    = juce::jlimit (-1.0f, 1.0f, editStart.pan + dx / 150.0f);
+            const bool pitchMode = e.mods.isAltDown();
+            if (pitchMode != editPitchMode)
+            {
+                editPitchMode = pitchMode;
+                baseGrid = src::readGrid (pattern);
+                editAnchor = e.position;
+            }
+            const float dx = (e.position.x - editAnchor.x) * fine;
+            const float dy = (e.position.y - editAnchor.y) * fine;
+            auto g = baseGrid;
+            for (int r = 0; r < kNumRows; ++r)
+                for (int c = 0; c < kNumSteps; ++c)
+                {
+                    auto& v = cellOf (g, r, c);
+                    if (! selection.get (r, c) || ! v.active) continue;
+                    if (editPitchMode)
+                        v.pitch = juce::jlimit (src::kMinPitch, src::kMaxPitch, v.pitch - dy * 0.1f);
+                    else
+                    {
+                        v.volume = juce::jlimit (0.0f, 1.0f, v.volume - dy / 150.0f);
+                        v.pan    = juce::jlimit (-1.0f, 1.0f, v.pan + dx / 150.0f);
+                    }
+                }
+            src::writeGrid (pattern, g);
+            if (onHover) onHover (anchorRow, anchorCol);
+            break;
         }
-        pattern.set (editRow, editCol, c);
-        if (onHover) onHover (editRow, editCol);
-    }
-    else if (gesture != Gesture::none)
-    {
-        if (row != lastRow || col != lastCol)
-            applyAlongLine (lastRow, lastCol, row, col);
-        lastRow = row; lastCol = col;
-        hoverRow = row; hoverCol = col;
-        if (onHover) onHover (row, col);
+
+        case Gesture::line:
+            drawLinePreview (row, col, e.mods.isShiftDown());
+            lastRow = row; lastCol = col;
+            break;
+
+        case Gesture::selectRect:
+            selection = baseSelection;
+            selection.addArea (src::Area::between (anchorRow, anchorCol, row, col));
+            selectionChanged();
+            break;
+
+        case Gesture::moveAll:
+        case Gesture::moveRow:
+        case Gesture::moveColumn:
+        {
+            const int dCol = (int) std::lround ((e.position.x - editAnchor.x) / cellSize);
+            const int dRow = (int) std::lround ((e.position.y - editAnchor.y) / cellSize);
+            auto g = baseGrid;
+            if (gesture == Gesture::moveRow)         src::moveRow (g, anchorRow, dCol);
+            else if (gesture == Gesture::moveColumn) src::moveColumn (g, anchorCol, dRow);
+            else if (baseSelection.any())
+            {
+                auto sel = baseSelection;
+                src::moveCells (g, sel, dRow, dCol);
+                if (! (sel == selection)) { selection = sel; selectionChanged(); }
+            }
+            else
+            {
+                auto all = src::Selection().orAll();
+                src::moveCells (g, all, dRow, dCol);
+            }
+            src::writeGrid (pattern, g);
+            break;
+        }
+
+        case Gesture::none:
+            break;
+
+        default:
+            if (row != lastRow || col != lastCol)
+                applyAlongLine (lastRow, lastCol, row, col);
+            lastRow = row; lastCol = col;
+            hoverRow = row; hoverCol = col;
+            if (onHover) onHover (row, col);
+            break;
     }
     repaint();
 }
@@ -337,6 +636,7 @@ void GridView::mouseUp (const juce::MouseEvent&)
 {
     gesture = Gesture::none;
     proc.getHistory().commit();
+    repaint();
     if (onEdited) onEdited();
 }
 
@@ -344,7 +644,7 @@ void GridView::mouseMove (const juce::MouseEvent& e)
 {
     int row, col;
     if (! cellAt (e.position, row, col)) row = col = -1;
-    if (row != hoverRow || col != hoverCol)
+    if (row != hoverRow || col != hoverCol || tool == Tool::move)
     {
         hoverRow = row; hoverCol = col;
         if (onHover) onHover (row, col);
