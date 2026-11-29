@@ -1,0 +1,42 @@
+include(FetchContent)
+FetchContent_Declare(JUCE
+  GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
+  GIT_TAG 8.0.17-security
+  GIT_SHALLOW TRUE)
+FetchContent_MakeAvailable(JUCE)
+
+juce_add_plugin(Sourcerer
+  COMPANY_NAME "Strata Audio"
+  BUNDLE_ID com.strata-audio.sourcerer
+  PLUGIN_MANUFACTURER_CODE Strt
+  PLUGIN_CODE Srcr
+  FORMATS VST3 Standalone
+  PRODUCT_NAME "Sourcerer"
+  IS_SYNTH TRUE
+  NEEDS_MIDI_INPUT TRUE
+  NEEDS_MIDI_OUTPUT FALSE
+  IS_MIDI_EFFECT FALSE
+  EDITOR_WANTS_KEYBOARD_FOCUS TRUE
+  COPY_PLUGIN_AFTER_BUILD FALSE
+  VST3_CATEGORIES Instrument Sampler)
+
+target_sources(Sourcerer PRIVATE
+  PluginProcessor.cpp
+  PluginEditor.cpp
+  GridView.cpp
+  RowList.cpp
+  CellEditor.cpp)
+
+target_compile_definitions(Sourcerer PUBLIC
+  JUCE_WEB_BROWSER=0
+  JUCE_USE_CURL=0
+  JUCE_VST3_CAN_REPLACE_VST2=0
+  JUCE_DISPLAY_SPLASH_SCREEN=0)
+
+target_link_libraries(Sourcerer
+  PRIVATE
+    source_core
+    juce::juce_audio_utils
+  PUBLIC
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_lto_flags)

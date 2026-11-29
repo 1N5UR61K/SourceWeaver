@@ -1,0 +1,69 @@
+#pragma once
+#include <juce_gui_basics/juce_gui_basics.h>
+#include "PluginProcessor.h"
+
+#include <array>
+#include <functional>
+
+/** The 64 x 64 step grid: drawing, erasing, per-cell volume/pan/pitch dragging. */
+class GridView : public juce::Component, private juce::Timer
+{
+public:
+    enum class Tool { draw, erase };
+
+    explicit GridView (SourcererProcessor&);
+
+    void setTool (Tool t)               { tool = t; updateCursor(); }
+    void setEraserSize (int cells)      { eraserSize = juce::jlimit (1, 16, cells); }
+    void setVariation (float amount01)  { variation = juce::jlimit (0.0f, 1.0f, amount01); }
+    void setGuide (bool on)             { guide = on; repaint(); }
+
+    /** Called with (row, column) under the mouse, or (-1, -1) when it leaves. */
+    std::function<void (int, int)> onHover;
+    /** Ctrl-click on a cell. */
+    std::function<void (int, int, juce::Rectangle<int>)> onCellDialog;
+
+    juce::Rectangle<int> getCellBounds (int row, int col) const;
+    float getCellSize() const { return cellSize; }
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+
+private:
+    enum class Gesture { none, paint, erase, editAxes };
+
+    void timerCallback() override;
+    bool cellAt (juce::Point<float> p, int& row, int& col) const;
+    void placeCell (int row, int col);
+    void eraseAt (int row, int col);
+    void applyAlongLine (int r0, int c0, int r1, int c1, bool erase);
+    void updateCursor();
+
+    SourcererProcessor& proc;
+    src::Pattern& pattern;
+
+    Tool tool = Tool::draw;
+    int eraserSize = 1;
+    float variation = 0.0f;
+    bool guide = true;
+
+    float cellSize = 10.0f;
+    juce::Point<float> origin;
+
+    Gesture gesture = Gesture::none;
+    int lastRow = -1, lastCol = -1;
+    int editRow = -1, editCol = -1;
+    src::CellValue editStart;
+    bool editPitchMode = false;
+    juce::Point<float> editAnchor;
+
+    int hoverRow = -1, hoverCol = -1;
+    int lastPlayhead = -1;
+    std::array<float, src::kNumRows * src::kNumCols> flash {};
+    juce::Random random;
+};

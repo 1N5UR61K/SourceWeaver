@@ -1,0 +1,49 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # No Visual Studio version is named on purpose: CMake picks whatever
+          # version the GitHub machine has installed.
+          - name: Windows
+            os: windows-latest
+            configure: cmake -B build -A x64 -T ClangCL
+          # Mac and Linux arrive in phase 7.
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: ${{ matrix.configure }}
+
+      - name: Build
+        run: cmake --build build --config Release --target Sourcerer_VST3 Sourcerer_Standalone source_render --parallel 4
+
+      - name: Offline audio test
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Collect plugins
+        shell: bash
+        run: |
+          mkdir -p dist
+          ART=$(find build -type d -name "Sourcerer_artefacts" | head -1)
+          cp -R "$ART"/Release/VST3/*.vst3 dist/
+          cp -R "$ART"/Release/Standalone/* dist/
+          cp README.md dist/
+          ls -la dist
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sourcerer-${{ matrix.name }}
+          path: dist

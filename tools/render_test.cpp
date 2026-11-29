@@ -1,0 +1,344 @@
+// Offline render test for the Sourcerer engine.
+// Renders patterns to WAV files and checks: silence, NaN/Inf, clipping, timing accuracy,
+// block-size independence, pitch, clicks on cut/stop, and safe sample replacement.
+//
+// Usage: source_render [sampleRate]      (exit code 0 = all checks passed)
+
+#include "source/Engine.h"
+#include "source/Timing.h"
+#include "source/WavFile.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <memory>
+#include <random>
+#include <string>
+#include <vector>
+
+using namespace src;
+
+namespace
+{
+int failures = 0;
+
+void check (bool ok, const std::string& what)
+{
+    std::printf ("  [%s] %s\n", ok ? " ok " : "FAIL", what.c_str());
+    if (! ok) ++failures;
+}
+
+//--- synthetic test sounds ----------------------------------------------------
+std::unique_ptr<SampleData> makeSample (double sr, double seconds, int channels,
+                                        float (*gen) (double t, int ch, std::mt19937& rng))
+{
+    auto s = std::make_unique<SampleData>();
+    s->sampleRate = sr;
+    s->numChannels = channels;
+    s->numFrames = (long long) (sr * seconds);
+    std::mt19937 rng (1234);
+    for (int ch = 0; ch < channels; ++ch)
+    {
+        s->channel[ch].resize ((size_t) s->numFrames);
+        for (long long i = 0; i < s->numFrames; ++i)
+            s->channel[ch][(size_t) i] = gen ((double) i / sr, ch, rng);
+    }
+    return s;
+}
+
+const double kPi = 3.14159265358979;
+
+float genKick (double t, int, std::mt19937&)
+{
+    const double f = 45.0 + 120.0 * std::exp (-t * 30.0);
+    return (float) (0.9 * std::sin (2 * kPi * f * t) * std::exp (-t * 8.0));
+}
+float genSnare (double t, int, std::mt19937& rng)
+{
+    std::uniform_real_distribution<float> d (-1.0f, 1.0f);
+    return (float) ((0.5 * d (rng) + 0.4 * std::sin (2 * kPi * 190 * t)) * std::exp (-t * 18.0));
+}
+float genHat (double t, int ch, std::mt19937& rng)
+{
+    std::uniform_real_distribution<float> d (-1.0f, 1.0f);
+    return (float) (0.35 * d (rng) * std::exp (-t * (ch == 0 ? 60.0 : 70.0)));
+}
+float genPad (double t, int ch, std::mt19937&)
+{
+    return (float) (0.3 * std::sin (2 * kPi * (220.0 + ch * 0.7) * t) + 0.15 * std::sin (2 * kPi * 330.0 * t));
+}
+float genMarker (double, int, std::mt19937&) { return 0.5f; }                      // flat block
+float genSine (double t, int, std::mt19937&) { return (float) (0.5 * std::sin (2 * kPi * 440.0 * t)); }
+
+//--- rendering helpers --------------------------------------------------------
+struct Stereo { std::vector<float> L, R; };
+
+Stereo render (Engine& e, long long frames, int blockSize)
+{
+    Stereo out;
+    out.L.resize ((size_t) frames);
+    out.R.resize ((size_t) frames);
+    for (long long pos = 0; pos < frames; pos += blockSize)
+    {
+        const int n = (int) std::min<long long> (blockSize, frames - pos);
+        e.process (out.L.data() + pos, out.R.data() + pos, n);
+        e.collectGarbage();
+    }
+    return out;
+}
+
+bool allFinite (const Stereo& s)
+{
+    for (size_t i = 0; i < s.L.size(); ++i)
+        if (! std::isfinite (s.L[i]) || ! std::isfinite (s.R[i])) return false;
+    return true;
+}
+float peak (const Stereo& s)
+{
+    float p = 0;
+    for (size_t i = 0; i < s.L.size(); ++i) p = std::max (p, std::max (std::fabs (s.L[i]), std::fabs (s.R[i])));
+    return p;
+}
+float rms (const Stereo& s)
+{
+    double acc = 0;
+    for (size_t i = 0; i < s.L.size(); ++i) acc += s.L[i] * s.L[i] + s.R[i] * s.R[i];
+    return (float) std::sqrt (acc / (2.0 * (double) std::max<size_t> (1, s.L.size())));
+}
+float maxJump (const Stereo& s)
+{
+    float j = 0;
+    for (size_t i = 1; i < s.L.size(); ++i)
+        j = std::max (j, std::max (std::fabs (s.L[i] - s.L[i - 1]), std::fabs (s.R[i] - s.R[i - 1])));
+    return j;
+}
+void save (const Stereo& s, const char* name, int sr)
+{
+    const bool ok = writeStereoWav24 (name, s.L.data(), s.R.data(), (long long) s.L.size(), sr);
+    std::printf ("  wrote %s (%s)\n", name, ok ? "ok" : "FAILED");
+    if (! ok) ++failures;
+}
+CellValue on (float vol = 0.8f, float pan = 0.0f, float pitch = 0.0f) { return { true, vol, pan, pitch }; }
+
+//==============================================================================
+void testTiming (double sr, float bpm, const char* quant)
+{
+    Engine e;
+    e.prepare (sr, 512);
+    e.setTempo (bpm);
+    e.setQuantizeIndex (findNoteLength (quant));
+    e.setSample (0, makeSample (sr, 0.002, 1, genMarker));   // shorter than any step tested
+    for (int c = 0; c < kNumCols; ++c) e.getPattern().set (0, c, on());
+    e.setPlaying (true);
+
+    const double sps = e.getSamplesPerStep();
+    // Stop just before the pattern loops back to step 1.
+    const Stereo out = render (e, (long long) std::ceil (sps * 64 - 1e-6), 333);
+
+    int found = 0, worst = 0;
+    bool silent = true;
+    for (size_t i = 0; i < out.L.size(); ++i)
+    {
+        const bool nz = out.L[i] != 0.0f;
+        if (nz && silent)
+        {
+            const long long expected = (long long) std::ceil (found * sps - 1e-6);
+            worst = std::max (worst, (int) std::llabs ((long long) i - expected));
+            ++found;
+        }
+        silent = ! nz;
+    }
+    char buf[160];
+    std::snprintf (buf, sizeof buf, "timing %.0f BPM %s @%.0f Hz: %d/64 onsets, worst error %d samples",
+                   (double) bpm, quant, sr, found, worst);
+    check (found == 64 && worst == 0, buf);
+}
+
+void buildBeat (Engine& e, double sr)
+{
+    e.setSample (0, makeSample (sr, 0.6, 1, genKick));
+    e.setSample (1, makeSample (sr, 0.3, 1, genSnare));
+    e.setSample (2, makeSample (44100.0, 0.08, 2, genHat));   // different sample rate on purpose
+    e.setSample (3, makeSample (sr, 3.0, 2, genPad));
+    auto& p = e.getPattern();
+    for (int c = 0; c < kNumCols; ++c)
+    {
+        if (c % 4 == 0) p.set (0, c, on (0.95f));
+        if (c % 8 == 4) p.set (1, c, on (0.8f, 0.1f));
+        if (c % 2 == 0) p.set (2, c, on (c % 4 == 2 ? 0.7f : 0.45f, (c % 8 < 4) ? -0.5f : 0.5f));
+        if (c % 16 == 0) p.set (3, c, on (0.6f, 0.0f, (float) ((c / 16) * 3 - 5)));
+    }
+}
+
+void testBeatAndBlockSizes (double sr)
+{
+    Stereo ref;
+    const int blockSizes[] = { 512, 1, 7, 64, 4096 };
+    bool identical = true;
+    for (int b : blockSizes)
+    {
+        Engine e;
+        e.prepare (sr, b);
+        e.setTempo (123.4f);
+        buildBeat (e, sr);
+        e.setPlaying (true);
+        const Stereo out = render (e, (long long) (e.getSamplesPerStep() * 64 * 2), b);
+        if (ref.L.empty())
+        {
+            ref = out;
+            check (allFinite (out), "beat: no NaN/Inf");
+            check (rms (out) > 0.01f, "beat: not silent (rms " + std::to_string (rms (out)) + ")");
+            check (peak (out) <= 1.0f, "beat: peak within 0 dBFS (" + std::to_string (peak (out)) + ")");
+            save (out, "render_beat.wav", (int) sr);
+        }
+        else
+        {
+            float d = 0;
+            for (size_t i = 0; i < out.L.size(); ++i)
+                d = std::max (d, std::max (std::fabs (out.L[i] - ref.L[i]), std::fabs (out.R[i] - ref.R[i])));
+            if (d > 1e-6f) { identical = false; std::printf ("    block size %d differs by %g\n", b, (double) d); }
+        }
+    }
+    check (identical, "beat: identical output for block sizes 1, 7, 64, 512, 4096");
+}
+
+void testStress (double sr)
+{
+    // Every row, every column, extreme pitch, fastest tempo and shortest grid.
+    Engine e;
+    e.prepare (sr, 256);
+    e.setTempo (kMaxTempo);
+    e.setQuantizeIndex (findNoteLength ("1/128"));
+    for (int s = 0; s < kNumSlots; ++s)
+        e.setSample (s, makeSample (sr, 0.25 + 0.01 * s, s % 2 + 1, s % 3 == 0 ? genKick : (s % 3 == 1 ? genPad : genHat)));
+    for (int r = 0; r < kNumRows; ++r)
+        for (int c = 0; c < kNumCols; ++c)
+            e.getPattern().set (r, c, on (1.0f, (r % 2 ? 1.0f : -1.0f), (c % 2) ? kMaxPitch : kMinPitch));
+    e.setMasterVolume (1.0f);
+    e.setPlaying (true);
+    const Stereo out = render (e, (long long) sr * 3, 256);
+    check (allFinite (out), "stress (64x64 cells, 360 BPM, 1/128, +/-24 st): no NaN/Inf");
+    check (peak (out) <= 1.0f, "stress: limiter keeps peak within 0 dBFS (" + std::to_string (peak (out)) + ")");
+    check (rms (out) > 0.01f, "stress: not silent");
+    save (out, "render_stress.wav", (int) sr);
+}
+
+void testClicks (double sr)
+{
+    // A steady sine retriggered every step (Cut mode), then Stop pressed mid-note.
+    Engine e;
+    e.prepare (sr, 128);
+    e.setTempo (140.0f);
+    e.setSample (0, makeSample (sr, 2.0, 1, genSine));
+    for (int c = 0; c < kNumCols; ++c) e.getPattern().set (0, c, on (1.0f, 0.0f, (c % 3) * 0.37f));
+    e.setPlaying (true);
+    Stereo a = render (e, (long long) (e.getSamplesPerStep() * 9.5), 128);
+    e.setPlaying (false);
+    Stereo b = render (e, (long long) (sr * 0.1), 128);
+    a.L.insert (a.L.end(), b.L.begin(), b.L.end());
+    a.R.insert (a.R.end(), b.R.begin(), b.R.end());
+
+    // A clean 440 Hz sine at this level moves at most ~0.025 per sample; a hard cut jumps far more.
+    const float j = maxJump (a);
+    check (j < 0.06f, "clicks: retrigger + stop stay smooth (max step " + std::to_string (j) + ")");
+    check (std::fabs (a.L.back()) < 1e-6f, "clicks: silent after stop");
+    save (a, "render_clicks.wav", (int) sr);
+}
+
+long long nonZeroLength (const Stereo& s)
+{
+    long long first = -1, last = -1;
+    for (size_t i = 0; i < s.L.size(); ++i)
+        if (s.L[i] != 0.0f) { if (first < 0) first = (long long) i; last = (long long) i; }
+    return first < 0 ? 0 : last - first + 1;
+}
+
+void testPitch (double sr)
+{
+    const double len = 0.1;   // seconds
+    struct Case { float pitch; double srcRate; double expect; const char* name; };
+    const Case cases[] = {
+        { 0.0f,   sr,      len,                 "0 st" },
+        { 12.0f,  sr,      len / 2.0,           "+12 st = half length" },
+        { -12.0f, sr,      len * 2.0,           "-12 st = double length" },
+        { 0.0f,   44100.0, len,                 "44.1 kHz sample keeps its length" },
+    };
+    for (const auto& c : cases)
+    {
+        Engine e;
+        e.prepare (sr, 512);
+        e.setTempo (30.0f);   // long steps so only one trigger is heard
+        e.setSample (0, makeSample (c.srcRate, len, 1, genMarker));
+        e.getPattern().set (0, 0, on (0.8f, 0.0f, c.pitch));
+        e.setPlaying (true);
+        const Stereo out = render (e, (long long) (sr * 0.5), 512);
+        const double got = (double) nonZeroLength (out) / sr;
+        check (std::fabs (got - c.expect) < 0.0005, std::string ("pitch ") + c.name + ": "
+               + std::to_string (got * 1000.0) + " ms (expected " + std::to_string (c.expect * 1000.0) + ")");
+    }
+}
+
+void testSampleSwap (double sr)
+{
+    Engine e;
+    e.prepare (sr, 256);
+    buildBeat (e, sr);
+    e.setPlaying (true);
+    Stereo all;
+    bool finite = true;
+    for (int round = 0; round < 20; ++round)
+    {
+        // Replace slots while they are playing (as when loading a new kit mid-song).
+        e.setSample (round % 4, makeSample (sr, 0.2 + 0.05 * round, 1 + round % 2, round % 2 ? genSnare : genKick));
+        if (round == 10) e.setSample (3, nullptr);
+        Stereo s = render (e, 4096, 256);
+        finite = finite && allFinite (s);
+        all.L.insert (all.L.end(), s.L.begin(), s.L.end());
+        all.R.insert (all.R.end(), s.R.begin(), s.R.end());
+    }
+    render (e, 4096, 256);
+    check (finite, "sample swap while playing: no NaN/Inf");
+    check (maxJump (all) < 1.0f, "sample swap: no jumps");
+    check (e.getNumPendingGarbage() == 0, "sample swap: old samples freed ("
+           + std::to_string (e.getNumPendingGarbage()) + " pending)");
+}
+
+void testAuditionAndVoices (double sr)
+{
+    Engine e;
+    e.prepare (sr, 512);
+    e.setSample (5, makeSample (sr, 0.3, 2, genSnare));
+    e.audition (5, 0.8f, 0.0f, 0.0f);
+    const Stereo out = render (e, 4096, 512);
+    check (rms (out) > 0.001f, "audition: plays while stopped");
+
+    Engine f;
+    f.prepare (sr, 512);
+    f.setSample (0, makeSample (sr, 3.0, 1, genPad));
+    for (int c = 0; c < kNumCols; ++c) f.getPattern().set (0, c, on());
+    f.setPlaying (true);
+    render (f, (long long) (f.getSamplesPerStep() * 8.5), 512);
+    check (f.getNumActiveVoices() <= 2, "cut mode: a row never piles up voices ("
+           + std::to_string (f.getNumActiveVoices()) + " active)");
+}
+} // namespace
+
+int main (int argc, char** argv)
+{
+    const double sr = argc > 1 ? std::atof (argv[1]) : 48000.0;
+    std::printf ("Sourcerer offline render test @ %.0f Hz\n", sr);
+
+    testTiming (sr, 120.0f, "1/16");
+    testTiming (sr, 97.3f, "1/16");
+    testTiming (sr, 333.0f, "1/32T");
+    testTiming (44100.0, 61.0f, "1/8D");
+    testBeatAndBlockSizes (sr);
+    testStress (sr);
+    testClicks (sr);
+    testPitch (sr);
+    testSampleSwap (sr);
+    testAuditionAndVoices (sr);
+
+    std::printf (failures == 0 ? "ALL CHECKS PASSED\n" : "%d CHECK(S) FAILED\n", failures);
+    return failures == 0 ? 0 : 1;
+}
