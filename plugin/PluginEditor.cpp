@@ -286,7 +286,7 @@ SourcererEditor::SourcererEditor (SourcererProcessor& p)
     //--- grid + rows ----------------------------------------------------------
     rowList.onLoadRequest = [this] (int row) { chooseFileForRow (row); };
     rowList.onHover = [this] (int row) { setHoverText (row, -1); };
-    rowList.onSelect = [this] (int row) { soundPanel.setSlot (row); };
+    rowList.onSelect = [this] (int row) { soundPanel.setSlots (row, rowList.getSelectedRows()); };
     addAndMakeVisible (rowList);
     addAndMakeVisible (soundPanel);
 
@@ -473,9 +473,9 @@ void SourcererEditor::showFunctionMenu()
     m.addItem (4, "Shuffle rows");
     m.addItem (5, "Shuffle columns");
     juce::PopupMenu sw;
-    sw.addItem (10, "Variation amount (" + juce::String (varPct) + "%)", varPct > 0);
-    for (int pct : { 10, 25, 50 }) sw.addItem (10 + pct, juce::String (pct) + "% of the cells");
-    m.addSubMenu ("Random switch  (turn cells on/off at random)", sw);
+    sw.addItem (10, "Variation amount (" + juce::String (varPct) + "% of the steps)", varPct > 0);
+    for (int pct : { 25, 50, 100 }) sw.addItem (10 + pct, juce::String (pct) + "% of the steps");
+    m.addSubMenu ("Random switch  (steps swap places at random)", sw);
 
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&functionButton),
                      [safe = juce::Component::SafePointer<SourcererEditor> (this), varPct] (int r)

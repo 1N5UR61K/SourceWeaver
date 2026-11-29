@@ -180,6 +180,23 @@ Goal: endless new patterns that *behave* like real drum-machine patterns.
    rim, cowbell, shaker…) and the owner can override a tag in the Source window. Untagged rows are left alone.
 5. Each role gets a fixed volume and pan and a central pitch, with variation % on top, as in the briefing.
 
+### 8b. More generators (requested by the owner 2026-11-29, built in Phase 5 with the drum generator)
+A **Generate** button next to **Source** opens a menu of generators. Each opens a small live box (like Mutate/Curve):
+you hear the result while you move its controls, it writes into the selection (or chosen rows / the whole grid),
+and the whole visit is one Undo step.
+- **Drum Pattern** (§8).
+- **Euclidean**: hits spread as evenly as possible (e.g. 5 in 16), per row: Steps, Hits, Rotate. Can fill several
+  rows at once with different hit counts (polyrhythms) and an Accent layer.
+- **Fibonacci / golden ratio**: hits at Fibonacci gaps (1, 1, 2, 3, 5, 8…) or along the golden-ratio sequence,
+  which gives patterns that never quite repeat.
+- **Random walk**: a step moves up/down a few rows each column (melodic wandering), with a range and step size.
+- **Probability / density**: fill with a chosen density, weighted toward downbeats or offbeats, with random Chance
+  values for evolving patterns.
+- **Cellular automaton** (e.g. Rule 30 / Rule 90 / Game of Life): each row grows from the one above.
+- **Markov / "learn from this"**: learns step-to-step habits from the current pattern and rolls new variations of it.
+- **Polymeter**: each row loops at its own length (e.g. 5, 7, 12 steps) inside the 32 steps.
+All generators are deterministic per seed, with a "Roll" button for a new one (same idea as Mutate).
+
 ---
 
 ## 9. MIDI
@@ -226,7 +243,7 @@ Goal: endless new patterns that *behave* like real drum-machine patterns.
 | 2 ✅ | Slot settings (one-shot/loop, Tape/Independent pitch, Cut/Overlap, fades, trim, gain), probability, Repeat/Stretch timing (+ Timing and Chance tools), Mono draw switch | shape sounds and timing |
 | 3 ✅ | Select / Move / Line / Function / Mutate / Curve tools | edit fast, perform live |
 | 4 | 16 patterns + pattern window, pattern length, host sync, save/load (pattern, source, project), plugin state, slice-to-grid | build full projects |
-| 5 | Drum generator (statistics learned from the book) | generate endless beats |
+| 5 | Generate menu: Drum generator (statistics learned from the book) + Euclidean, Fibonacci, random walk, density, automata, Markov, polymeter (§8b) | generate endless beats |
 | 6 | MIDI note/CC input, banks, MIDI Learn, Export WAV/MIDI, drag & drop, standalone recording, preferences | integrate with DAW and controllers |
 | 7 | Mac + Linux builds, polish, performance pass | use it everywhere |
 | 8 | Strata FX integration | full instrument + FX |

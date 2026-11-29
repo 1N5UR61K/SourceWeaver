@@ -2,7 +2,9 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "PluginProcessor.h"
 
+#include <array>
 #include <functional>
+#include <vector>
 
 /** The sample names next to each grid row. Click = listen, right-click = menu. */
 class RowList : public juce::Component, public juce::SettableTooltipClient
@@ -16,10 +18,14 @@ public:
 
     std::function<void (int)> onLoadRequest;   // "Load sample..." for a row
     std::function<void (int)> onHover;         // row under the mouse, or -1
-    std::function<void (int)> onSelect;        // row clicked (its settings show in the Sound panel)
+    std::function<void (int)> onSelect;        // selection changed; the row passed is the main one shown
 
-    void setSelectedRow (int row) { selectedRow = row; repaint(); }
+    /** Selects just this row. */
+    void setSelectedRow (int row);
     int  getSelectedRow() const   { return selectedRow; }
+    /** Every selected row (Ctrl-click adds/removes one, Shift-click selects a range). Always includes the main row. */
+    std::vector<int> getSelectedRows() const;
+    bool isRowSelected (int row) const { return juce::isPositiveAndBelow (row, src::kNumRows) && selected[(size_t) row]; }
 
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
@@ -32,4 +38,5 @@ private:
     float top = 0.0f, cell = 10.0f;
     int hoverRow = -1;
     int selectedRow = 0;
+    std::array<bool, src::kNumRows> selected { true };
 };

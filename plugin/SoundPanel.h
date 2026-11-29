@@ -36,7 +36,14 @@ public:
     explicit SoundPanel (SourcererProcessor&);
 
     void setSlot (int slot);
+    /** Several sounds: `main` is shown, and every change is applied to all of `all`. */
+    void setSlots (int main, const std::vector<int>& all);
     int  getSlot() const { return slot; }
+    const std::vector<int>& getSlots() const { return slots; }
+
+    // For the headless test: switch a choice exactly as a click would.
+    void clickIndependent() { independent.setToggleState (true, juce::dontSendNotification); push (Field::pitch); }
+    void setGainForTest (double db) { gain.setValue (db, juce::sendNotificationSync); }
     /** Re-reads the name and settings (after loading a new file, for example). */
     void refresh();
 
@@ -44,7 +51,9 @@ public:
     void resized() override;
 
 private:
-    void push();
+    enum class Field { playback, pitch, voices, overlapCount, gain, fadeIn, fadeOut };
+    void push (Field);
+    std::vector<int> slots { 0 };
     void setupChoice (juce::TextButton& a, juce::TextButton& b, int group, const char* tipA, const char* tipB);
     void setupSlider (juce::Slider& s, juce::Label& l, const juce::String& name, double lo, double hi, double step,
                       double skewMid, const juce::String& suffix, const juce::String& tip);

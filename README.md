@@ -46,7 +46,10 @@ A 32 × 32 grid sample sequencer. Columns = time (32 steps = 2 bars at 1/16), ro
   Shortcuts: Ctrl+C / X / V / D / A, Delete, Esc. Right-click for a menu.
 - **Move**: drag to slide the selection, or the whole grid when nothing is selected. Ctrl = one row,
   Ctrl+Shift = one column. Everything wraps around. Arrow keys move by one step.
-- **Function**: Mirror, Flip, Rotate 90°, Shuffle rows/columns, Random switch.
+- **Function**: Mirror, Flip, Rotate 90°, Shuffle rows/columns, Random switch (steps swap places at random
+  inside the selection).
+- **Several sounds at once**: Ctrl-click or Shift-click row names, then any setting you change in the Sound panel
+  is set on all the selected sounds (the trim handles still change only the highlighted one).
 - **Mutate**: random (or fixed "Offset") changes to volume, pan, pitch, chance and timing, heard live.
   *Mutate* rolls again, *Keep* carries on from what you hear, *Reset* = no change.
 - **Curve**: Sine, Exp, Ramp, Triangle, S&H, Noise drawn as one step per column. Flip X/Y, Period, Scale,

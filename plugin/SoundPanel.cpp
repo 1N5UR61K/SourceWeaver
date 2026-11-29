@@ -1,5 +1,7 @@
-#include "SoundPanel.h"
+﻿#include "SoundPanel.h"
 #include "Look.h"
+
+#include <algorithm>
 
 //==============================================================================
 WaveformView::WaveformView (SourcererProcessor& p) : proc (p)
@@ -194,7 +196,7 @@ void SoundPanel::setupChoice (juce::TextButton& a, juce::TextButton& b, int grou
     {
         btn->setClickingTogglesState (true);
         btn->setRadioGroupId (group);
-        btn->onClick = [this] { push(); };
+        btn->onClick = [this, group] { push (group == 2001 ? Field::playback : group == 2002 ? Field::pitch : Field::voices); };
         addAndMakeVisible (*btn);
     }
     a.setConnectedEdges (juce::Button::ConnectedOnRight);
@@ -212,7 +214,11 @@ void SoundPanel::setupSlider (juce::Slider& s, juce::Label& l, const juce::Strin
     if (skewMid > 0) s.setSkewFactorFromMidPoint (skewMid);
     s.setTextValueSuffix (suffix);
     s.setTooltip (tip);
-    s.onValueChange = [this] { push(); };
+    s.onValueChange = [this, &s]
+    {
+        push (&s == &overlapCount ? Field::overlapCount : &s == &gain ? Field::gain
+              : &s == &fadeIn ? Field::fadeIn : Field::fadeOut);
+    };
     addAndMakeVisible (s);
     l.setText (name, juce::dontSendNotification);
     l.setColour (juce::Label::textColourId, look::textDim);
@@ -221,7 +227,16 @@ void SoundPanel::setupSlider (juce::Slider& s, juce::Label& l, const juce::Strin
 
 void SoundPanel::setSlot (int s)
 {
-    slot = juce::jlimit (0, src::kNumSlots - 1, s);
+    setSlots (s, { s });
+}
+
+void SoundPanel::setSlots (int main, const std::vector<int>& all)
+{
+    slot = juce::jlimit (0, src::kNumSlots - 1, main);
+    slots.clear();
+    for (int s : all)
+        if (juce::isPositiveAndBelow (s, src::kNumSlots)) slots.push_back (s);
+    if (std::find (slots.begin(), slots.end(), slot) == slots.end()) slots.push_back (slot);
     wave.setSlot (slot);
     refresh();
 }
@@ -231,8 +246,17 @@ void SoundPanel::refresh()
     updating = true;
     const auto set = proc.getEngine().getSlotSettings (slot);
     const auto name = proc.isSlotEmpty (slot) ? juce::String ("(empty)") : proc.getSlotName (slot);
-    title.setText ("Sound " + juce::String (slot + 1).paddedLeft ('0', 2) + "   " + name, juce::dontSendNotification);
+    const int others = (int) slots.size() - 1;
+    title.setText (others > 0 ? juce::String (others + 1) + " sounds:  " + juce::String (slot + 1).paddedLeft ('0', 2) + " " + name
+                                    + " + " + juce::String (others)
+                              : "Sound " + juce::String (slot + 1).paddedLeft ('0', 2) + "   " + name,
+                   juce::dontSendNotification);
     title.setTooltip (proc.getSlotFile (slot).getFullPathName());
+    help.setText (others > 0 ? "Showing the highlighted sound's settings. Any setting you change is set the same on all "
+                                   + juce::String (others + 1) + " selected sounds (the trim handles change this sound only)."
+                             : "Click a row name on the left to choose which sound these settings are for. "
+                               "Ctrl-click or Shift-click more rows to change several at once.",
+                  juce::dontSendNotification);
 
     (set.loop ? loop : oneShot).setToggleState (true, juce::dontSendNotification);
     (set.pitchMode == src::PitchMode::independent ? independent : tape).setToggleState (true, juce::dontSendNotification);
@@ -246,19 +270,26 @@ void SoundPanel::refresh()
     wave.repaint();
 }
 
-void SoundPanel::push()
+void SoundPanel::push (Field field)
 {
     if (updating) return;
-    auto set = proc.getEngine().getSlotSettings (slot);
-    set.loop = loop.getToggleState();
-    set.pitchMode = independent.getToggleState() ? src::PitchMode::independent : src::PitchMode::tape;
-    set.voiceMode = overlap.getToggleState() ? src::VoiceMode::overlap : src::VoiceMode::cut;
-    set.overlapVoices = (int) overlapCount.getValue();
-    set.gainDb = (float) gain.getValue();
-    set.fadeInMs = (float) fadeIn.getValue();
-    set.fadeOutMs = (float) fadeOut.getValue();
-    proc.getEngine().setSlotSettings (slot, set);
-    overlapCount.setEnabled (set.voiceMode == src::VoiceMode::overlap);
+    // Only the setting that changed is copied to every selected sound; their other settings stay their own.
+    for (int s : slots)
+    {
+        auto set = proc.getEngine().getSlotSettings (s);
+        switch (field)
+        {
+            case Field::playback:     set.loop = loop.getToggleState(); break;
+            case Field::pitch:        set.pitchMode = independent.getToggleState() ? src::PitchMode::independent : src::PitchMode::tape; break;
+            case Field::voices:       set.voiceMode = overlap.getToggleState() ? src::VoiceMode::overlap : src::VoiceMode::cut; break;
+            case Field::overlapCount: set.overlapVoices = (int) overlapCount.getValue(); break;
+            case Field::gain:         set.gainDb = (float) gain.getValue(); break;
+            case Field::fadeIn:       set.fadeInMs = (float) fadeIn.getValue(); break;
+            case Field::fadeOut:      set.fadeOutMs = (float) fadeOut.getValue(); break;
+        }
+        proc.getEngine().setSlotSettings (s, set);
+    }
+    overlapCount.setEnabled (overlap.getToggleState());
     wave.repaint();
 }
 

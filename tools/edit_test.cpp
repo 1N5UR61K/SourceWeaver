@@ -164,13 +164,27 @@ int main()
         applyFunction (again, ag, Function::shuffleColumns, 42);
         check (again == b, "shuffle: the same seed gives the same result");
 
+        // Random switch: steps swap places inside the selection, none are added or lost.
         CellGrid rnd {};
-        Selection all = Selection().orAll();
-        applyFunction (rnd, all, Function::randomSwitch, 7, 0.25f);
-        const int n = countActive (rnd);
-        check (n > 200 && n < 320, "random switch 25%: about a quarter switched on (" + std::to_string (n) + " of 1024)");
-        applyFunction (rnd, all, Function::randomSwitch, 7, 0.25f);
-        check (countActive (rnd) == 0, "random switch: the same roll twice switches them back off");
+        for (int c = 0; c < 8; ++c) rnd[(size_t) cellIndex (0, c * 2)] = on (0.1f * (float) (c + 1));
+        rnd[(size_t) cellIndex (20, 20)] = on();   // outside the selection
+        Selection box; box.addArea ({ 0, 0, 4, 16 });
+        auto sw = rnd; auto swSel = box;
+        applyFunction (sw, swSel, Function::randomSwitch, 7, 1.0f);
+        int inBox = 0, moved = 0;
+        for (int r = 0; r < 4; ++r)
+            for (int c = 0; c < 16; ++c)
+            {
+                inBox += active (sw, r, c) ? 1 : 0;
+                moved += active (sw, r, c) != active (rnd, r, c) ? 1 : 0;
+            }
+        float volSum = 0.0f;
+        for (auto& v : sw) if (v.active) volSum += v.volume;
+        check (inBox == 8 && moved > 0 && active (sw, 20, 20) && std::abs (volSum - (3.6f + 0.8f)) < 1e-3f,
+               "random switch: steps swap places inside the selection, none added or lost");
+        auto none = rnd; auto noneSel = box;
+        applyFunction (none, noneSel, Function::randomSwitch, 7, 0.0f);
+        check (none == rnd, "random switch 0%: nothing moves");
     }
 
     // --- Mutate -------------------------------------------------------------------------

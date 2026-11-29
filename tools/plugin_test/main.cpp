@@ -112,6 +112,32 @@ int main (int argc, char** argv)
                "sound settings: clearing a slot resets them");
     }
 
+    // 6a. Several sounds selected: a change sets only that setting, on all of them.
+    {
+        auto& eng = proc.getEngine();
+        for (int s : { 1, 2, 3 })
+        {
+            src::SlotSettings st;
+            st.gainDb = (float) -s;   // each sound has its own gain
+            eng.setSlotSettings (s, st);
+        }
+        SoundPanel panel (proc);
+        panel.setSlots (1, { 1, 2, 3 });
+        panel.clickIndependent();
+        bool allIndependent = true, gainsKept = true;
+        for (int s : { 1, 2, 3 })
+        {
+            allIndependent = allIndependent && eng.getSlotSettings (s).pitchMode == src::PitchMode::independent;
+            gainsKept = gainsKept && std::abs (eng.getSlotSettings (s).gainDb + (float) s) < 0.01f;
+        }
+        check (allIndependent && gainsKept && eng.getSlotSettings (4).pitchMode == src::PitchMode::tape,
+               "several sounds: Independent set on all 3, their own gains kept, others untouched");
+        panel.setGainForTest (-6.0);
+        check (std::abs (eng.getSlotSettings (3).gainDb + 6.0f) < 0.01f && std::abs (eng.getSlotSettings (1).gainDb + 6.0f) < 0.01f,
+               "several sounds: moving Gain sets it on all of them");
+        for (int s : { 1, 2, 3 }) eng.setSlotSettings (s, {});
+    }
+
     // 6b. Phase 3 editing tools through the real window classes (each action is one undo step).
     {
         pat.clear();
@@ -160,6 +186,14 @@ int main (int argc, char** argv)
         check (pat.get (2, 3).active && pat.get (3, 2).active && ! pat.get (2, 0).active, "function mirror: on the selection");
         h.undo();
         check (pat.get (2, 0).active && ! pat.get (2, 3).active, "function: undo puts it back");
+
+        grid.setSelection (sel);
+        grid.applyFunction (src::Function::randomSwitch, 1.0f);
+        int inSel = 0;
+        for (int r = 2; r < 4; ++r)
+            for (int c = 0; c < 4; ++c) inSel += pat.get (r, c).active ? 1 : 0;
+        check (inSel == 2 && activeCount() == 16, "random switch: steps swap places, none added or lost");
+        h.undo();
 
         grid.cutSelection();
         check (! pat.get (2, 0).active && ! pat.get (3, 1).active && pat.get (2, 4).active, "cut: removes only the selection");

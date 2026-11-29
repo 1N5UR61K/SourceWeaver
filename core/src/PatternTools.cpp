@@ -247,15 +247,26 @@ void applyFunction (CellGrid& g, Selection& sel, Function f, uint32_t seed, floa
             break;
         }
         case Function::randomSwitch:
+        {
+            // Each active step (with chance = amount) swaps places with a random cell of the selection.
+            // Swapping keeps every step: they only move around inside the selection.
+            std::vector<int> places, steps;
             for (int r = 0; r < kNumRows; ++r)
                 for (int c = 0; c < kNumSteps; ++c)
-                {
-                    if (! sel.get (r, c) || hashUnit (seed, (uint32_t) cellIndex (r, c), 13) >= amount) continue;
-                    auto& cell = g[(size_t) cellIndex (r, c)];
-                    if (cell.active) cell = CellValue {};
-                    else { cell = CellValue {}; cell.active = true; }
-                }
+                    if (sel.get (r, c))
+                    {
+                        places.push_back (cellIndex (r, c));
+                        if (g[(size_t) cellIndex (r, c)].active) steps.push_back (cellIndex (r, c));
+                    }
+            if (places.size() < 2) break;
+            for (size_t k = 0; k < steps.size(); ++k)
+            {
+                if (hashUnit (seed, (uint32_t) k, 13) >= amount) continue;
+                const int target = places[hashBits (seed, (uint32_t) k, 14) % (uint32_t) places.size()];
+                std::swap (g[(size_t) steps[k]], g[(size_t) target]);
+            }
             break;
+        }
     }
 }
 

@@ -4,6 +4,8 @@
 RowList::RowList (SourcererProcessor& p) : proc (p)
 {
     setTooltip ("The Source: one sample per row.\nClick a name to hear it and show its settings on the right.\n"
+                "Ctrl-click adds or removes rows, Shift-click selects a range: the settings on the right\n"
+                "then change all the selected sounds at once.\n"
                 "Double-click or right-click to load or clear a sample. You can also drop audio files here.");
 }
 
@@ -12,6 +14,22 @@ void RowList::setLayout (float originY, float cellSize)
     top = originY;
     cell = cellSize;
     repaint();
+}
+
+void RowList::setSelectedRow (int row)
+{
+    selected.fill (false);
+    selectedRow = juce::jlimit (0, src::kNumRows - 1, row);
+    selected[(size_t) selectedRow] = true;
+    repaint();
+}
+
+std::vector<int> RowList::getSelectedRows() const
+{
+    std::vector<int> rows;
+    for (int r = 0; r < src::kNumRows; ++r)
+        if (selected[(size_t) r] || r == selectedRow) rows.push_back (r);
+    return rows;
 }
 
 int RowList::rowAt (float y) const
@@ -31,9 +49,10 @@ void RowList::paint (juce::Graphics& g)
         const float y = top + (float) row * cell;
         const auto area = juce::Rectangle<float> (0.0f, y, (float) getWidth() - 4.0f, cell - 1.0f);
 
-        if (row == selectedRow)
+        if (row == selectedRow || selected[(size_t) row])
         {
-            g.setColour (look::accent.withAlpha (row == hoverRow ? 0.4f : 0.28f));
+            const float a = row == selectedRow ? 0.32f : 0.16f;
+            g.setColour (look::accent.withAlpha (row == hoverRow ? a + 0.12f : a));
             g.fillRect (area);
         }
         else if (row == hoverRow)
@@ -79,9 +98,39 @@ void RowList::mouseDown (const juce::MouseEvent& e)
         return;
     }
 
-    selectedRow = row;
+    const bool ctrl = e.mods.isCtrlDown() || e.mods.isCommandDown();
+    if (ctrl)
+    {
+        // Ctrl-click: add or remove one row (the main row can't be removed while it's the only one).
+        if (selected[(size_t) row] && row != selectedRow)
+            selected[(size_t) row] = false;
+        else if (! selected[(size_t) row])
+        {
+            selected[(size_t) row] = true;
+            selectedRow = row;
+        }
+        else if (row == selectedRow)
+        {
+            // Removing the main row: hand "main" to another selected row, if any.
+            for (int r = 0; r < src::kNumRows; ++r)
+                if (r != row && selected[(size_t) r]) { selected[(size_t) row] = false; selectedRow = r; break; }
+        }
+        if (onSelect) onSelect (selectedRow);
+        repaint();
+        return;
+    }
+    if (e.mods.isShiftDown())
+    {
+        // Shift-click: everything between the main row and this one.
+        const int lo = juce::jmin (row, selectedRow), hi = juce::jmax (row, selectedRow);
+        for (int r = lo; r <= hi; ++r) selected[(size_t) r] = true;
+        if (onSelect) onSelect (selectedRow);
+        repaint();
+        return;
+    }
+
+    setSelectedRow (row);
     if (onSelect) onSelect (row);
-    repaint();
 
     if (proc.isSlotEmpty (row))
     {
