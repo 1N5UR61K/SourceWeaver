@@ -96,10 +96,41 @@ int main (int argc, char** argv)
     }
     check (finite && energy > 1.0, "processor: plays the loaded files (energy " + juce::String (energy, 1) + ")");
 
-    // 6. Draw the window into a picture.
+    // 6. Sound settings survive a new file (except the trim) and reset when the slot is cleared.
+    {
+        auto& eng = proc.getEngine();
+        src::SlotSettings s;
+        s.loop = true; s.pitchMode = src::PitchMode::independent; s.start = 0.2f; s.end = 0.6f; s.gainDb = -3.0f;
+        eng.setSlotSettings (5, s);
+        proc.loadIntoSlot (5, in.getChildFile ("long.wav"));
+        auto after = eng.getSlotSettings (5);
+        check (after.loop && after.pitchMode == src::PitchMode::independent && after.start == 0.0f && after.end == 1.0f
+               && std::abs (after.gainDb + 3.0f) < 0.01f, "sound settings: a new file keeps the settings, resets the trim");
+        proc.clearSlot (5);
+        after = eng.getSlotSettings (5);
+        check (! after.loop && after.pitchMode == src::PitchMode::tape && after.gainDb == 0.0f,
+               "sound settings: clearing a slot resets them");
+    }
+
+    // 7. Draw the window into a picture (with chance / timing marks and the Sound panel).
+    {
+        pat.clear();
+        for (int c = 0; c < src::kNumSteps; ++c)
+        {
+            src::CellValue v { true, 0.5f + 0.5f * (float) (c % 4 == 0), 0.0f, (float) ((c % 5) - 2) * 4.0f };
+            if (c % 4 == 0) pat.set (0, c, v);
+            if (c % 8 == 4) pat.set (1, c, v);
+            if (c % 2 == 1) { v.probability = (c % 4 == 1) ? 0.5f : 0.2f; pat.set (2, c, v); }
+            if (c % 8 == 6) { v.timing = src::findNoteLength ("1/64"); pat.set (3, c, v); }
+            if (c % 16 == 2) { v.timing = src::findNoteLength ("1/4"); v.probability = 1.0f; pat.set (4, c, v); }
+        }
+        src::SlotSettings s;
+        s.loop = true; s.start = 0.1f; s.end = 0.7f; s.voiceMode = src::VoiceMode::overlap; s.fadeOutMs = 120.0f;
+        proc.getEngine().setSlotSettings (0, s);
+    }
     {
         std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
-        ed->setSize (860, 780);
+        ed->setSize (1140, 780);
         auto img = ed->createComponentSnapshot (ed->getLocalBounds());
         juce::PNGImageFormat png;
         auto pngFile = out.getChildFile ("window.png");

@@ -223,7 +223,7 @@ Goal: endless new patterns that *behave* like real drum-machine patterns.
 | # | Phase | The owner can… |
 |---|---|---|
 | 1 ✅ | Engine + 32×32 grid + all 4 Source creation modes, Draw/Erase, per-cell volume/pan/pitch, tempo, quantize, play, **Undo/Redo**, tooltips | draw patterns and hear them |
-| 2 | Slot settings (one-shot/loop, Tape/Independent pitch, Cut/Overlap, fades, trim), probability, Repeat/Stretch timing | shape sounds and timing |
+| 2 ✅ | Slot settings (one-shot/loop, Tape/Independent pitch, Cut/Overlap, fades, trim, gain), probability, Repeat/Stretch timing (+ Timing and Chance tools), Mono draw switch | shape sounds and timing |
 | 3 | Select / Move / Line / Function / Mutate / Curve tools | edit fast, perform live |
 | 4 | 16 patterns + pattern window, pattern length, host sync, save/load (pattern, source, project), plugin state, slice-to-grid | build full projects |
 | 5 | Drum generator (statistics learned from the book) | generate endless beats |
@@ -243,3 +243,5 @@ Goal: endless new patterns that *behave* like real drum-machine patterns.
 7. Grid is **32 × 32** (32 sounds × 32 steps), not 64 × 64.
 8. Tempo is a number box (drag / scroll / type), not a slider.
 9. Undo/Redo and all 4 Source creation modes were moved into Phase 1.
+10. Mono draw switch: drawing allows only one step per column (added 2026-11-29).
+11. Stretch = the step's timing length ÷ the grid step (e.g. 1/4 on a 1/16 grid = 4× longer). A looped sound plays for the step's length (grid step or its own timing).

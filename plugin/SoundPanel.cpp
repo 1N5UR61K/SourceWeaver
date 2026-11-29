@@ -1,0 +1,309 @@
+#include "SoundPanel.h"
+#include "Look.h"
+
+//==============================================================================
+WaveformView::WaveformView (SourcererProcessor& p) : proc (p)
+{
+    setTooltip ("Drag the two handles to trim where the sound starts and ends.\n"
+                "Double-click to reset to the whole file.");
+}
+
+void WaveformView::setSlot (int s)
+{
+    slot = s;
+    cachedSample = nullptr;
+    repaint();
+}
+
+float WaveformView::xFor (float fraction) const
+{
+    return 2.0f + fraction * (float) (getWidth() - 4);
+}
+
+void WaveformView::rebuildPeaks()
+{
+    const auto* s = proc.getEngine().getSample (slot);
+    cachedSample = s;
+    cachedWidth = getWidth();
+    peaks.clear();
+    if (s == nullptr || s->numFrames < 2 || getWidth() < 8) return;
+
+    const int w = getWidth() - 4;
+    peaks.resize ((size_t) w);
+    for (int x = 0; x < w; ++x)
+    {
+        const auto a = (long long) ((double) x / w * (double) s->numFrames);
+        const auto b = std::max (a + 1, (long long) ((double) (x + 1) / w * (double) s->numFrames));
+        float lo = 0.0f, hi = 0.0f;
+        const long long stride = std::max<long long> (1, (b - a) / 256);   // keep it quick on long files
+        for (long long i = a; i < b && i < s->numFrames; i += stride)
+            for (int ch = 0; ch < s->numChannels; ++ch)
+            {
+                const float v = s->channel[ch][(size_t) i];
+                lo = std::min (lo, v);
+                hi = std::max (hi, v);
+            }
+        peaks[(size_t) x] = { lo, hi };
+    }
+}
+
+void WaveformView::paint (juce::Graphics& g)
+{
+    g.fillAll (look::background);
+    g.setColour (look::lineBar);
+    g.drawRect (getLocalBounds());
+
+    const auto* s = proc.getEngine().getSample (slot);
+    if (s != cachedSample || getWidth() != cachedWidth) rebuildPeaks();
+    if (s == nullptr)
+    {
+        g.setColour (look::textDim);
+        g.setFont (juce::FontOptions (13.0f));
+        g.drawText ("No sound in this row", getLocalBounds(), juce::Justification::centred);
+        return;
+    }
+
+    const auto set = proc.getEngine().getSlotSettings (slot);
+    const float mid = (float) getHeight() * 0.5f, half = (float) getHeight() * 0.45f;
+    const float x0 = xFor (set.start), x1 = xFor (set.end);
+
+    for (size_t x = 0; x < peaks.size(); ++x)
+    {
+        const float px = 2.0f + (float) x;
+        const bool inside = px >= x0 && px <= x1;
+        g.setColour (inside ? look::accent : look::textDim.withAlpha (0.35f));
+        g.drawVerticalLine ((int) px, mid - peaks[x].second * half, mid - peaks[x].first * half + 1.0f);
+    }
+
+    // Shade what is trimmed away, then draw the two handles.
+    g.setColour (juce::Colours::black.withAlpha (0.35f));
+    g.fillRect (juce::Rectangle<float> (0.0f, 0.0f, x0, (float) getHeight()));
+    g.fillRect (juce::Rectangle<float> (x1, 0.0f, (float) getWidth() - x1, (float) getHeight()));
+    g.setColour (look::text);
+    for (float x : { x0, x1 })
+    {
+        g.fillRect (x - 1.0f, 0.0f, 2.0f, (float) getHeight());
+        g.fillRect (x - 4.0f, 0.0f, 8.0f, 6.0f);
+    }
+    if (set.loop)
+    {
+        g.setColour (look::text.withAlpha (0.8f));
+        g.setFont (juce::FontOptions (11.0f));
+        g.drawText ("loop", juce::Rectangle<float> (x0 + 4.0f, (float) getHeight() - 15.0f, 40.0f, 13.0f),
+                    juce::Justification::centredLeft);
+    }
+}
+
+void WaveformView::mouseMove (const juce::MouseEvent& e)
+{
+    const auto set = proc.getEngine().getSlotSettings (slot);
+    const bool near = std::abs (e.position.x - xFor (set.start)) < 6.0f || std::abs (e.position.x - xFor (set.end)) < 6.0f;
+    setMouseCursor (near ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
+}
+
+void WaveformView::mouseDown (const juce::MouseEvent& e)
+{
+    const auto set = proc.getEngine().getSlotSettings (slot);
+    const float ds = std::abs (e.position.x - xFor (set.start)), de = std::abs (e.position.x - xFor (set.end));
+    dragging = ds <= de ? 1 : 2;
+    mouseDrag (e);
+}
+
+void WaveformView::mouseDrag (const juce::MouseEvent& e)
+{
+    if (dragging == 0 || proc.isSlotEmpty (slot)) return;
+    auto set = proc.getEngine().getSlotSettings (slot);
+    const float f = juce::jlimit (0.0f, 1.0f, (e.position.x - 2.0f) / (float) juce::jmax (1, getWidth() - 4));
+    if (dragging == 1) set.start = juce::jmin (f, set.end - 0.002f);
+    else               set.end   = juce::jmax (f, set.start + 0.002f);
+    proc.getEngine().setSlotSettings (slot, set);
+    if (onTrimChanged) onTrimChanged();
+    repaint();
+}
+
+void WaveformView::mouseDoubleClick (const juce::MouseEvent&)
+{
+    auto set = proc.getEngine().getSlotSettings (slot);
+    set.start = 0.0f;
+    set.end = 1.0f;
+    proc.getEngine().setSlotSettings (slot, set);
+    if (onTrimChanged) onTrimChanged();
+    repaint();
+}
+
+//==============================================================================
+SoundPanel::SoundPanel (SourcererProcessor& p) : proc (p), wave (p)
+{
+    title.setColour (juce::Label::textColourId, look::text);
+    title.setFont (juce::FontOptions (15.0f, juce::Font::bold));
+    addAndMakeVisible (title);
+
+    listen.setTooltip ("Hear this sound with its current settings.");
+    listen.onClick = [this] { proc.auditionSlot (slot); };
+    addAndMakeVisible (listen);
+
+    wave.onTrimChanged = [this] { proc.auditionSlot (slot); };
+    addAndMakeVisible (wave);
+
+    for (auto [l, t] : { std::pair<juce::Label*, const char*> { &playbackLabel, "Playback" },
+                         { &pitchLabel, "Pitch" }, { &voicesLabel, "Notes" } })
+    {
+        l->setText (t, juce::dontSendNotification);
+        l->setColour (juce::Label::textColourId, look::textDim);
+        addAndMakeVisible (*l);
+    }
+
+    setupChoice (oneShot, loop, 2001,
+                 "One-shot: the sound plays once to its end.",
+                 "Loop: the sound repeats between the trim handles for as long as the step lasts\n"
+                 "(one grid step, or the step's own Timing).");
+    setupChoice (tape, independent, 2002,
+                 "Tape: pitch changes speed and length, like a sampler or turntable.",
+                 "Independent: pitch and length are separate (time-stretcher).\n"
+                 "Pitching up does not make the sound shorter, and stretched steps keep their pitch.");
+    setupChoice (cut, overlap, 2003,
+                 "Cut: a new note in this row stops the previous one.",
+                 "Overlap: notes ring on top of each other (up to the number set below).");
+
+    setupSlider (overlapCount, overlapLabel, "Max notes", 1, src::kMaxOverlapVoices, 1, 0, "",
+                 "How many notes of this row can ring at once in Overlap mode (the oldest stops first).");
+    setupSlider (gain, gainLabel, "Gain", src::kMinGainDb, src::kMaxGainDb, 0.1, 0, " dB",
+                 "Level of this sound. Double-click for 0 dB.");
+    setupSlider (fadeIn, fadeInLabel, "Fade in", 0, src::kMaxFadeMs, 1, 200, " ms",
+                 "Fades the start of every note (0 = only a tiny anti-click fade).");
+    setupSlider (fadeOut, fadeOutLabel, "Fade out", 0, src::kMaxFadeMs, 1, 200, " ms",
+                 "Fades the end of every note: before the sound ends, or when a looped note stops.");
+    gain.setDoubleClickReturnValue (true, 0.0);
+    fadeIn.setDoubleClickReturnValue (true, 0.0);
+    fadeOut.setDoubleClickReturnValue (true, 0.0);
+    overlapCount.setDoubleClickReturnValue (true, 4.0);
+
+    help.setText ("Click a row name on the left to choose which sound these settings are for.",
+                  juce::dontSendNotification);
+    help.setColour (juce::Label::textColourId, look::textDim);
+    help.setFont (juce::FontOptions (12.0f));
+    help.setJustificationType (juce::Justification::topLeft);
+    addAndMakeVisible (help);
+
+    setSlot (0);
+}
+
+void SoundPanel::setupChoice (juce::TextButton& a, juce::TextButton& b, int group, const char* tipA, const char* tipB)
+{
+    for (auto* btn : { &a, &b })
+    {
+        btn->setClickingTogglesState (true);
+        btn->setRadioGroupId (group);
+        btn->onClick = [this] { push(); };
+        addAndMakeVisible (*btn);
+    }
+    a.setConnectedEdges (juce::Button::ConnectedOnRight);
+    b.setConnectedEdges (juce::Button::ConnectedOnLeft);
+    a.setTooltip (tipA);
+    b.setTooltip (tipB);
+}
+
+void SoundPanel::setupSlider (juce::Slider& s, juce::Label& l, const juce::String& name, double lo, double hi,
+                              double step, double skewMid, const juce::String& suffix, const juce::String& tip)
+{
+    s.setSliderStyle (juce::Slider::LinearHorizontal);
+    s.setTextBoxStyle (juce::Slider::TextBoxRight, false, 62, 20);
+    s.setRange (lo, hi, step);
+    if (skewMid > 0) s.setSkewFactorFromMidPoint (skewMid);
+    s.setTextValueSuffix (suffix);
+    s.setTooltip (tip);
+    s.onValueChange = [this] { push(); };
+    addAndMakeVisible (s);
+    l.setText (name, juce::dontSendNotification);
+    l.setColour (juce::Label::textColourId, look::textDim);
+    addAndMakeVisible (l);
+}
+
+void SoundPanel::setSlot (int s)
+{
+    slot = juce::jlimit (0, src::kNumSlots - 1, s);
+    wave.setSlot (slot);
+    refresh();
+}
+
+void SoundPanel::refresh()
+{
+    updating = true;
+    const auto set = proc.getEngine().getSlotSettings (slot);
+    const auto name = proc.isSlotEmpty (slot) ? juce::String ("(empty)") : proc.getSlotName (slot);
+    title.setText ("Sound " + juce::String (slot + 1).paddedLeft ('0', 2) + "   " + name, juce::dontSendNotification);
+    title.setTooltip (proc.getSlotFile (slot).getFullPathName());
+
+    (set.loop ? loop : oneShot).setToggleState (true, juce::dontSendNotification);
+    (set.pitchMode == src::PitchMode::independent ? independent : tape).setToggleState (true, juce::dontSendNotification);
+    (set.voiceMode == src::VoiceMode::overlap ? overlap : cut).setToggleState (true, juce::dontSendNotification);
+    overlapCount.setValue (set.overlapVoices, juce::dontSendNotification);
+    overlapCount.setEnabled (set.voiceMode == src::VoiceMode::overlap);
+    gain.setValue (set.gainDb, juce::dontSendNotification);
+    fadeIn.setValue (set.fadeInMs, juce::dontSendNotification);
+    fadeOut.setValue (set.fadeOutMs, juce::dontSendNotification);
+    updating = false;
+    wave.repaint();
+}
+
+void SoundPanel::push()
+{
+    if (updating) return;
+    auto set = proc.getEngine().getSlotSettings (slot);
+    set.loop = loop.getToggleState();
+    set.pitchMode = independent.getToggleState() ? src::PitchMode::independent : src::PitchMode::tape;
+    set.voiceMode = overlap.getToggleState() ? src::VoiceMode::overlap : src::VoiceMode::cut;
+    set.overlapVoices = (int) overlapCount.getValue();
+    set.gainDb = (float) gain.getValue();
+    set.fadeInMs = (float) fadeIn.getValue();
+    set.fadeOutMs = (float) fadeOut.getValue();
+    proc.getEngine().setSlotSettings (slot, set);
+    overlapCount.setEnabled (set.voiceMode == src::VoiceMode::overlap);
+    wave.repaint();
+}
+
+void SoundPanel::paint (juce::Graphics& g)
+{
+    g.fillAll (look::panel);
+    g.setColour (look::lineBar);
+    g.fillRect (0, 0, 1, getHeight());
+}
+
+void SoundPanel::resized()
+{
+    auto area = getLocalBounds().reduced (10, 8).withTrimmedLeft (2);
+    auto top = area.removeFromTop (26);
+    listen.setBounds (top.removeFromRight (58));
+    title.setBounds (top);
+    area.removeFromTop (6);
+    wave.setBounds (area.removeFromTop (96));
+    area.removeFromTop (10);
+
+    auto choiceRow = [&area] (juce::Label& l, juce::TextButton& a, juce::TextButton& b)
+    {
+        auto row = area.removeFromTop (26);
+        l.setBounds (row.removeFromLeft (64));
+        const int w = row.getWidth() / 2;
+        a.setBounds (row.removeFromLeft (w));
+        b.setBounds (row);
+        area.removeFromTop (6);
+    };
+    choiceRow (playbackLabel, oneShot, loop);
+    choiceRow (pitchLabel, tape, independent);
+    choiceRow (voicesLabel, cut, overlap);
+
+    auto sliderRow = [&area] (juce::Label& l, juce::Slider& s)
+    {
+        auto row = area.removeFromTop (26);
+        l.setBounds (row.removeFromLeft (64));
+        s.setBounds (row);
+        area.removeFromTop (4);
+    };
+    sliderRow (overlapLabel, overlapCount);
+    area.removeFromTop (6);
+    sliderRow (gainLabel, gain);
+    sliderRow (fadeInLabel, fadeIn);
+    sliderRow (fadeOutLabel, fadeOut);
+    area.removeFromTop (8);
+    help.setBounds (area.removeFromTop (48));
+}

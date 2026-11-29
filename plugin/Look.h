@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "source/Engine.h"
+#include "source/Timing.h"
 
 namespace look
 {
@@ -29,8 +30,11 @@ inline juce::String describeCell (const src::CellValue& c)
 {
     const juce::String pan = std::abs (c.pan) < 0.005f ? "C"
                            : (c.pan < 0 ? "L" : "R") + juce::String (juce::roundToInt (std::abs (c.pan) * 100.0f));
-    return "vol " + juce::String (juce::roundToInt (c.volume * 100.0f)) + "%   pan " + pan
-         + "   pitch " + (c.pitch >= 0 ? "+" : "") + juce::String (c.pitch, 2) + " st";
+    juce::String s = "vol " + juce::String (juce::roundToInt (c.volume * 100.0f)) + "%   pan " + pan
+                   + "   pitch " + (c.pitch >= 0 ? "+" : "") + juce::String (c.pitch, 2) + " st";
+    if (c.probability < 0.995f) s << "   chance " << juce::roundToInt (c.probability * 100.0f) << "%";
+    if (c.timing >= 0)          s << "   timing " << src::getNoteLength (c.timing).name;
+    return s;
 }
 
 class LookAndFeel : public juce::LookAndFeel_V4

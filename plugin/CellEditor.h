@@ -10,6 +10,9 @@ public:
     CellEditor (SourcererProcessor&, int row, int col);
     ~CellEditor() override;   // records one undo step for everything changed in the pop-up
 
+    /** "1/64   repeat x4" etc., relative to the current grid. -1 = grid. */
+    static juce::String describeTiming (int noteLengthIndex, int quantizeIndex);
+
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
@@ -23,8 +26,9 @@ private:
     src::CellValue original;
 
     juce::Label title;
-    juce::Slider volume, pan, pitch;
-    juce::Label volumeLabel, panLabel, pitchLabel;
+    juce::Slider volume, pan, pitch, chance;
+    juce::Label volumeLabel, panLabel, pitchLabel, chanceLabel, timingLabel;
+    juce::ComboBox timing;
     juce::TextButton revert { "Revert" };
     juce::Rectangle<int> originalSquare, newSquare;
 };

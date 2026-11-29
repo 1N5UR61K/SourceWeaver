@@ -25,7 +25,8 @@ target_sources(Sourcerer PRIVATE
   PluginEditor.cpp
   GridView.cpp
   RowList.cpp
-  CellEditor.cpp)
+  CellEditor.cpp
+  SoundPanel.cpp)
 
 target_compile_definitions(Sourcerer PUBLIC
   JUCE_WEB_BROWSER=0

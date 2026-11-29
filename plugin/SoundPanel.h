@@ -1,0 +1,66 @@
+#pragma once
+#include <juce_gui_basics/juce_gui_basics.h>
+#include "PluginProcessor.h"
+
+/** Waveform of one sound with draggable start/end trim handles. */
+class WaveformView : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    explicit WaveformView (SourcererProcessor&);
+    void setSlot (int slot);
+    std::function<void()> onTrimChanged;
+
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+
+private:
+    void rebuildPeaks();
+    float xFor (float fraction) const;
+
+    SourcererProcessor& proc;
+    int slot = 0;
+    const src::SampleData* cachedSample = nullptr;
+    int cachedWidth = 0;
+    std::vector<std::pair<float, float>> peaks;
+    int dragging = 0;   // 1 = start handle, 2 = end handle
+};
+
+//==============================================================================
+/** Settings for the selected row's sound (right-hand panel). */
+class SoundPanel : public juce::Component
+{
+public:
+    explicit SoundPanel (SourcererProcessor&);
+
+    void setSlot (int slot);
+    int  getSlot() const { return slot; }
+    /** Re-reads the name and settings (after loading a new file, for example). */
+    void refresh();
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+private:
+    void push();
+    void setupChoice (juce::TextButton& a, juce::TextButton& b, int group, const char* tipA, const char* tipB);
+    void setupSlider (juce::Slider& s, juce::Label& l, const juce::String& name, double lo, double hi, double step,
+                      double skewMid, const juce::String& suffix, const juce::String& tip);
+
+    SourcererProcessor& proc;
+    int slot = 0;
+    bool updating = false;
+
+    juce::Label title;
+    juce::TextButton listen { "Listen" };
+    WaveformView wave;
+    juce::Label playbackLabel, pitchLabel, voicesLabel;
+    juce::TextButton oneShot { "One-shot" }, loop { "Loop" };
+    juce::TextButton tape { "Tape" }, independent { "Independent" };
+    juce::TextButton cut { "Cut" }, overlap { "Overlap" };
+    juce::Slider overlapCount, gain, fadeIn, fadeOut;
+    juce::Label overlapLabel, gainLabel, fadeInLabel, fadeOutLabel;
+    juce::Label help;
+};

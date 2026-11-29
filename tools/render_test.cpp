@@ -335,6 +335,298 @@ void testPatternState()
     check (p.capture() == before && c.active && std::fabs (c.pitch - 5.5f) < 0.001f && std::fabs (c.pan + 0.4f) < 0.0001f,
            "undo state: restore brings back every cell exactly");
     check (! p.get (kNumRows, 0).active && ! p.get (0, kNumSteps).active, "pattern: out-of-range cells are ignored");
+
+    CellValue c2 = on (0.5f, 0.25f, -3.0f);
+    c2.probability = 0.37f;
+    c2.timing = findNoteLength ("1/64T");
+    p.set (2, 2, c2);
+    const auto back = p.get (2, 2);
+    check (std::fabs (back.probability - 0.37f) < 0.001f && back.timing == c2.timing,
+           "pattern: chance and timing are stored per step");
+    check (p.get (5, 5).timing == -1, "pattern: empty steps use the grid timing");
+}
+
+//==============================================================================
+// Phase 2
+//==============================================================================
+std::vector<long long> onsets (const Stereo& s)
+{
+    std::vector<long long> result;
+    bool silent = true;
+    for (size_t i = 0; i < s.L.size(); ++i)
+    {
+        const bool nz = s.L[i] != 0.0f;
+        if (nz && silent) result.push_back ((long long) i);
+        silent = ! nz;
+    }
+    return result;
+}
+
+double frequency (const std::vector<float>& x, size_t from, size_t to, double sr)
+{
+    // Positive-going zero crossings with sub-sample interpolation.
+    double first = -1, last = -1;
+    int count = 0;
+    for (size_t i = from + 1; i < to && i < x.size(); ++i)
+        if (x[i - 1] <= 0.0f && x[i] > 0.0f)
+        {
+            const double t = (double) (i - 1) + x[i - 1] / (x[i - 1] - x[i]);
+            if (first < 0) first = t; else ++count;
+            last = t;
+        }
+    return count > 0 ? sr * count / (last - first) : 0.0;
+}
+
+Stereo renderOne (Engine& e, CellValue c, double seconds, double sr, int block = 512)
+{
+    e.getPattern().clear();
+    e.getPattern().set (0, 0, c);
+    e.setPlaying (true);
+    return render (e, (long long) (seconds * sr), block);
+}
+
+void testProbability (double sr)
+{
+    Engine e;
+    e.prepare (sr, 512);
+    e.setTempo (240.0f);
+    e.setSample (0, makeSample (sr, 0.002, 1, genMarker));
+    auto fill = [&] (float prob) {
+        for (int c = 0; c < kNumSteps; ++c) { auto v = on(); v.probability = prob; e.getPattern().set (0, c, v); }
+    };
+    const long long len = (long long) std::ceil (e.getSamplesPerStep() * kNumSteps * 8 - 1e-6);   // 8 passes = 256 steps
+
+    fill (0.5f); e.setPlaying (true);
+    const auto half = onsets (render (e, len, 512)).size();
+    e.setPlaying (false); render (e, 2048, 512);
+    fill (0.0f); e.setPlaying (true);
+    const auto none = onsets (render (e, len, 512)).size();
+    e.setPlaying (false); render (e, 2048, 512);
+    fill (1.0f); e.setPlaying (true);
+    const auto all = onsets (render (e, len, 512)).size();
+
+    check (half > 90 && half < 166, "chance 50%: about half the steps play (" + std::to_string (half) + " of 256)");
+    check (none == 0, "chance 0%: never plays");
+    check (all == 256, "chance 100%: always plays (" + std::to_string (all) + ")");
+}
+
+void testRepeat (double sr)
+{
+    struct Case { const char* timing; int hits; };
+    for (const Case cs : { Case { "1/64", 4 }, Case { "1/32T", 3 }, Case { "1/128", 8 } })
+    {
+        Engine e;
+        e.prepare (sr, 512);
+        e.setSample (0, makeSample (sr, 0.0005, 1, genMarker));
+        auto c = on(); c.timing = findNoteLength (cs.timing);
+        const double sps = e.getSamplesPerStep();
+        const auto o = onsets (renderOne (e, c, sps / sr, sr, 333));
+        const double interval = e.getSamplesForNoteLength (c.timing);
+        int worst = 0;
+        for (size_t k = 0; k < o.size(); ++k)
+            worst = std::max (worst, (int) std::llabs (o[k] - (long long) std::ceil (k * interval - 1e-6)));
+        check ((int) o.size() == cs.hits && worst == 0, std::string ("repeat ") + cs.timing + " on a 1/16 grid: "
+               + std::to_string (o.size()) + " hits (expected " + std::to_string (cs.hits) + "), worst error "
+               + std::to_string (worst) + " samples");
+    }
+}
+
+void testStretchTape (double sr)
+{
+    Engine e;
+    e.prepare (sr, 512);
+    e.setTempo (60.0f);
+    e.setSample (0, makeSample (sr, 0.05, 1, genMarker));
+    auto c = on(); c.timing = findNoteLength ("1/4");   // 4x the 1/16 step
+    const double got = (double) nonZeroLength (renderOne (e, c, 0.5, sr)) / sr;
+    check (std::fabs (got - 0.2) < 0.001, "stretch (tape) 1/4 on 1/16: sound is 4x longer ("
+           + std::to_string (got * 1000) + " ms, expected 200)");
+}
+
+void testIndependent (double sr)
+{
+    auto measure = [sr] (float pitch, const char* timing, double srcRate, double& lengthOut, double& freqOut)
+    {
+        Engine e;
+        e.prepare (sr, 512);
+        e.setTempo (60.0f);   // 1/16 step = 0.25 s
+        e.setSample (0, makeSample (srcRate, 0.5, 1, genSine));
+        SlotSettings s; s.pitchMode = PitchMode::independent;
+        e.setSlotSettings (0, s);
+        auto c = on (0.8f, 0.0f, pitch);
+        if (timing != nullptr) c.timing = findNoteLength (timing);
+        const Stereo out = renderOne (e, c, 1.6, sr);
+        // Length = time until the level falls below half its peak for good. The stretcher
+        // smooths the ending over its analysis window, so the half-level point is the fair measure.
+        const float p = peak (out);
+        long long last = 0;
+        for (size_t i = 0; i < out.L.size(); ++i) if (std::fabs (out.L[i]) > 0.5f * p) last = (long long) i;
+        lengthOut = (double) last / sr;
+        freqOut = frequency (out.L, (size_t) (0.1 * sr), (size_t) (0.35 * sr), sr);
+        return allFinite (out);
+    };
+    double len = 0, f = 0;
+    bool ok = measure (12.0f, nullptr, sr, len, f);
+    check (ok && std::fabs (len - 0.5) < 0.03 && std::fabs (f - 880.0) < 8.0,
+           "independent +12 st: same length (" + std::to_string (len * 1000) + " ms), pitch up an octave ("
+           + std::to_string (f) + " Hz)");
+    ok = measure (-7.0f, nullptr, sr, len, f);
+    check (ok && std::fabs (len - 0.5) < 0.03 && std::fabs (f - 440.0 * std::pow (2.0, -7.0 / 12.0)) < 5.0,
+           "independent -7 st: same length (" + std::to_string (len * 1000) + " ms), " + std::to_string (f) + " Hz");
+    ok = measure (0.0f, "1/8", sr, len, f);
+    check (ok && std::fabs (len - 1.0) < 0.04 && std::fabs (f - 440.0) < 5.0,
+           "independent stretch 1/8 on 1/16: 2x longer (" + std::to_string (len * 1000) + " ms), pitch kept ("
+           + std::to_string (f) + " Hz)");
+    ok = measure (0.0f, nullptr, 44100.0, len, f);
+    check (ok && std::fabs (len - 0.5) < 0.03 && std::fabs (f - 440.0) < 5.0,
+           "independent with a 44.1 kHz file: right length and pitch (" + std::to_string (f) + " Hz)");
+}
+
+void testLoop (double sr)
+{
+    Engine e;
+    e.prepare (sr, 512);
+    e.setTempo (120.0f);
+    e.setSample (0, makeSample (sr, 0.3, 1, genSine));
+    SlotSettings s; s.loop = true; s.start = 0.1f; s.end = 0.37f;   // loop point not on a whole cycle
+    e.setSlotSettings (0, s);
+
+    // A normal step: the loop plays for exactly one step, then releases.
+    auto c = on (1.0f);
+    const double sps = e.getSamplesPerStep();
+    double got = (double) nonZeroLength (renderOne (e, c, 0.5, sr)) / sr;
+    check (std::fabs (got - (sps / sr + 0.003)) < 0.002, "loop: plays for one step (" + std::to_string (got * 1000)
+           + " ms, step " + std::to_string (sps / sr * 1000) + " ms)");
+
+    // A 1/1 step: many passes through the loop point without clicks.
+    e.setPlaying (false); render (e, 4096, 512);
+    c.timing = findNoteLength ("1/1");
+    const Stereo out = renderOne (e, c, 2.2, sr);
+    const float j = maxJump (out);
+    got = (double) nonZeroLength (out) / sr;
+    check (j < 0.045f, "loop: no clicks at the loop point (max step " + std::to_string (j) + ")");
+    check (std::fabs (got - 2.003) < 0.01, "loop: a 1/1 step holds the loop for 2 s (" + std::to_string (got) + " s)");
+    save (out, "render_loop.wav", (int) sr);
+
+    // Independent + loop runs without problems.
+    s.pitchMode = PitchMode::independent;
+    e.setSlotSettings (0, s);
+    e.setPlaying (false); render (e, 4096, 512);
+    c.pitch = 5.0f;
+    const Stereo ind = renderOne (e, c, 2.2, sr);
+    check (allFinite (ind) && rms (ind) > 0.05f, "loop + independent: plays (rms " + std::to_string (rms (ind)) + ")");
+}
+
+void testVoiceModes (double sr)
+{
+    for (VoiceMode mode : { VoiceMode::cut, VoiceMode::overlap })
+    {
+        Engine e;
+        e.prepare (sr, 512);
+        e.setSample (0, makeSample (sr, 3.0, 1, genPad));
+        SlotSettings s; s.voiceMode = mode; s.overlapVoices = 4;
+        e.setSlotSettings (0, s);
+        for (int c = 0; c < kNumSteps; ++c) e.getPattern().set (0, c, on());
+        e.setPlaying (true);
+        render (e, (long long) (e.getSamplesPerStep() * 8.5), 512);
+        const int v = e.getNumActiveVoices();
+        check (mode == VoiceMode::cut ? v == 1 : v == 4,
+               std::string (mode == VoiceMode::cut ? "cut" : "overlap (4)") + ": " + std::to_string (v) + " notes ringing");
+    }
+}
+
+void testTrimFadesGain (double sr)
+{
+    Engine e;
+    e.prepare (sr, 512);
+    e.setTempo (30.0f);
+    e.setSample (0, makeSample (sr, 0.2, 1, genMarker));
+
+    SlotSettings s; s.start = 0.25f; s.end = 0.75f;
+    e.setSlotSettings (0, s);
+    double got = (double) nonZeroLength (renderOne (e, on(), 0.5, sr)) / sr;
+    check (std::fabs (got - 0.1) < 0.001, "trim 25%-75%: plays the middle half (" + std::to_string (got * 1000) + " ms)");
+
+    s = SlotSettings {}; s.fadeInMs = 50.0f; s.fadeOutMs = 50.0f;
+    e.setSlotSettings (0, s);
+    e.setPlaying (false); render (e, 4096, 512);
+    Stereo out = renderOne (e, on(), 0.5, sr);
+    const float steady = out.L[(size_t) (0.1 * sr)];
+    const float at25 = out.L[(size_t) (0.025 * sr)];
+    const float before_end = out.L[(size_t) (0.175 * sr)];
+    check (std::fabs (at25 / steady - 0.5f) < 0.05f, "fade in 50 ms: half level after 25 ms ("
+           + std::to_string (at25 / steady) + ")");
+    check (std::fabs (before_end / steady - 0.5f) < 0.05f, "fade out 50 ms: half level 25 ms before the end ("
+           + std::to_string (before_end / steady) + ")");
+
+    s = SlotSettings {};
+    e.setSlotSettings (0, s);
+    e.setPlaying (false); render (e, 4096, 512);
+    const float ref = out.L.size() ? renderOne (e, on(), 0.15, sr).L[(size_t) (0.1 * sr)] : 0.0f;
+    s.gainDb = -6.0f;
+    e.setSlotSettings (0, s);
+    e.setPlaying (false); render (e, 4096, 512);
+    const float quiet = renderOne (e, on(), 0.15, sr).L[(size_t) (0.1 * sr)];
+    check (std::fabs (quiet / ref - 0.501f) < 0.01f, "gain -6 dB: half the level (" + std::to_string (quiet / ref) + ")");
+}
+
+void testPhase2BlockSizes (double sr)
+{
+    // Chance, repeats, stretch, loops, overlap and independent mode must not depend on block size.
+    Stereo ref;
+    bool identical = true;
+    for (int b : { 512, 1, 7, 64, 4096 })
+    {
+        Engine e;
+        e.prepare (sr, b);
+        e.setTempo (133.0f);
+        buildBeat (e, sr);
+        SlotSettings ind; ind.pitchMode = PitchMode::independent; ind.voiceMode = VoiceMode::overlap;
+        e.setSlotSettings (3, ind);
+        SlotSettings lp; lp.loop = true; lp.end = 0.4f; lp.fadeOutMs = 20.0f;
+        e.setSlotSettings (1, lp);
+        auto& p = e.getPattern();
+        for (int c = 0; c < kNumSteps; ++c)
+        {
+            if (c % 2 == 0) { auto v = p.get (2, c); v.probability = 0.6f; p.set (2, c, v); }
+            if (c % 8 == 6) { auto v = on (0.7f); v.timing = findNoteLength ("1/64"); p.set (0, c, v); }
+            if (c % 16 == 8) { auto v = on (0.6f, 0.2f, 7.0f); v.timing = findNoteLength ("1/4"); p.set (3, c, v); }
+        }
+        e.setPlaying (true);
+        const Stereo out = render (e, (long long) (e.getSamplesPerStep() * kNumSteps * 2), b);
+        if (ref.L.empty())
+        {
+            ref = out;
+            check (allFinite (out) && rms (out) > 0.01f && peak (out) <= 1.0f, "phase 2 beat: plays cleanly");
+            save (out, "render_phase2.wav", (int) sr);
+        }
+        else
+        {
+            float d = 0;
+            for (size_t i = 0; i < out.L.size(); ++i)
+                d = std::max (d, std::max (std::fabs (out.L[i] - ref.L[i]), std::fabs (out.R[i] - ref.R[i])));
+            if (d > 1e-6f) { identical = false; std::printf ("    block size %d differs by %g\n", b, (double) d); }
+        }
+    }
+    check (identical, "phase 2 beat: identical output for block sizes 1, 7, 64, 512, 4096");
+}
+
+void testStretchPool (double sr)
+{
+    // More Independent voices than stretchers: extra ones fall back to tape instead of failing.
+    Engine e;
+    e.prepare (sr, 256);
+    SlotSettings ind; ind.pitchMode = PitchMode::independent; ind.voiceMode = VoiceMode::overlap;
+    for (int s = 0; s < kNumSlots; ++s)
+    {
+        e.setSample (s, makeSample (sr, 0.6, 2, genPad));
+        e.setSlotSettings (s, ind);
+        for (int c = 0; c < kNumSteps; c += 2) e.getPattern().set (s, c, on (0.5f, 0.0f, (float) (s % 12)));
+    }
+    e.setPlaying (true);
+    const Stereo out = render (e, (long long) sr, 256);
+    check (allFinite (out) && rms (out) > 0.01f && peak (out) <= 1.0f,
+           "32 rows in independent mode at once: plays cleanly (extra voices fall back to tape)");
 }
 } // namespace
 
@@ -354,6 +646,17 @@ int main (int argc, char** argv)
     testSampleSwap (sr);
     testAuditionAndVoices (sr);
     testPatternState();
+
+    std::printf ("Phase 2\n");
+    testProbability (sr);
+    testRepeat (sr);
+    testStretchTape (sr);
+    testIndependent (sr);
+    testLoop (sr);
+    testVoiceModes (sr);
+    testTrimFadesGain (sr);
+    testPhase2BlockSizes (sr);
+    testStretchPool (sr);
 
     std::printf (failures == 0 ? "ALL CHECKS PASSED\n" : "%d CHECK(S) FAILED\n", failures);
     return failures == 0 ? 0 : 1;

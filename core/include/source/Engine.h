@@ -5,8 +5,8 @@
 //  - "message thread" = the one GUI/editing thread. Everything marked [msg] must only be
 //    called from that one thread.
 //  - process() runs on the audio thread. It never allocates, never locks, never frees.
-//  - Cells, transport settings and sample slots are shared through atomics, so every edit
-//    works while playing.
+//  - Cells, transport settings, slot settings and sample slots are shared through atomics,
+//    so every edit works while playing.
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -19,6 +19,7 @@ constexpr int kNumRows   = 32;          // sounds (one Source slot each)
 constexpr int kNumSteps  = 32;          // 2 bars at the default 1/16 grid
 constexpr int kNumSlots  = kNumRows;
 constexpr int kMaxVoices = 128;
+constexpr int kMaxStretchVoices = 24;   // voices that can use Independent mode at once
 
 constexpr float kMinPitch = -24.0f;
 constexpr float kMaxPitch =  24.0f;
@@ -26,6 +27,11 @@ constexpr float kMaxPitch =  24.0f;
 constexpr float kDefaultTempo = 120.0f;
 constexpr float kMinTempo = 1.0f;
 constexpr float kMaxTempo = 360.0f;
+
+constexpr float kMinGainDb = -36.0f;
+constexpr float kMaxGainDb =  12.0f;
+constexpr float kMaxFadeMs = 2000.0f;
+constexpr int   kMaxOverlapVoices = 8;
 
 //==============================================================================
 /** Decoded audio for one slot. Immutable once handed to the engine. */
@@ -41,12 +47,31 @@ struct SampleData
 };
 
 //==============================================================================
+enum class PitchMode { tape = 0, independent = 1 };
+enum class VoiceMode { cut = 0, overlap = 1 };
+
+/** Per-sound (per-row) settings. */
+struct SlotSettings
+{
+    bool      loop = false;                    // false = one-shot
+    PitchMode pitchMode = PitchMode::tape;     // tape = pitch changes speed; independent = time-stretcher
+    VoiceMode voiceMode = VoiceMode::cut;      // cut = new note stops the last one in this row
+    int       overlapVoices = 4;               // max ringing notes per row in overlap mode
+    float     fadeInMs = 0.0f;
+    float     fadeOutMs = 0.0f;
+    float     start = 0.0f, end = 1.0f;        // trim, as a fraction of the file
+    float     gainDb = 0.0f;
+};
+
+//==============================================================================
 struct CellValue
 {
     bool  active = false;
-    float volume = 0.8f;   // 0..1
-    float pan    = 0.0f;   // -1..+1
-    float pitch  = 0.0f;   // semitones, -24..+24
+    float volume = 0.8f;        // 0..1
+    float pan    = 0.0f;        // -1..+1
+    float pitch  = 0.0f;        // semitones, -24..+24
+    float probability = 1.0f;   // 0..1, rolled every time the playhead reaches the cell
+    int   timing = -1;          // -1 = same as the grid, else an index into the note-length table
 };
 
 /** 32 rows x 32 steps. Each cell is one lock-free 64-bit atomic. */
@@ -106,13 +131,17 @@ public:
     Pattern&       getPattern()            { return pattern; }
     const Pattern& getPattern() const      { return pattern; }
 
-    //--- the Source: 64 sample slots [msg] ------------------------------------
-    /** Replace a slot's sample (nullptr clears it). Old data is freed later, safely. */
+    //--- the Source: 32 sample slots ------------------------------------------
+    /** Replace a slot's sample (nullptr clears it). Old data is freed later, safely. [msg] */
     void setSample (int slot, std::unique_ptr<SampleData> data);
     const SampleData* getSample (int slot) const;
-    /** Frees replaced samples once the audio thread no longer uses them. Call often. */
+    /** Frees replaced samples once the audio thread no longer uses them. Call often. [msg] */
     void collectGarbage();
     int  getNumPendingGarbage() const      { return (int) retired.size(); }
+
+    /** Per-sound settings (any thread; values are clamped). */
+    void         setSlotSettings (int slot, const SlotSettings&);
+    SlotSettings getSlotSettings (int slot) const;
 
     /** Play one sound right now (for previewing a slot or a cell). [msg] */
     void audition (int slot, float volume, float pan, float pitch);
@@ -123,34 +152,92 @@ public:
 
     /** Samples per grid column at the current tempo and quantize. */
     double getSamplesPerStep() const;
+    /** Samples for one note length from the timing table at the current tempo. */
+    double getSamplesForNoteLength (int index) const;
+
+    /** Seed for the probability dice (the same seed gives the same "random" pattern). */
+    void setRandomSeed (uint64_t seed)     { randomSeed = seed ? seed : 1; }
 
 private:
+    struct StretchSlot;   // the time-stretcher for one Independent-mode voice (in Engine.cpp)
+
     struct Voice
     {
         const SampleData* sample = nullptr;   // nullptr = free voice
         int slot = -1;
         int chokeGroup = -1;
+        uint64_t order = 0;
+
+        // Region of the file being played (source frames).
+        double regionStart = 0.0, regionEnd = 0.0;
+        bool   loop = false;
+        double loopXfade = 0.0;               // crossfade length at the loop point (source frames)
+
+        // Tape mode: read position and speed in source frames.
         double pos = 0.0, inc = 1.0;
-        float gainL = 0.0f, gainR = 0.0f;
+
+        // Independent mode.
+        int    stretch = -1;                  // index into the stretcher pool, -1 = tape mode
+        long long inPos = 0;                  // next input frame to feed the stretcher
+        double inRate = 1.0;                  // input frames consumed per output sample
+        double inAcc = 0.0;
+        long long tailRemaining = -1;         // output samples left after the input ran out
+        long long stretchLag = 0;             // how far (output samples) the stretcher reads ahead
+        float  inFadeLen = 1.0f;              // end-of-region fade, in input frames
+
+        // Levels and envelope.
+        float gainL = 0.0f, gainR = 0.0f;     // volume + pan
+        float slotGain = 1.0f;                // smoothed per-sound gain
         float env = 0.0f;
+        float fadeInStep = 1.0f;
+        float endFadeSamples = 1.0f;          // tape: fade length before the region end
+        float releaseOnGateStep = 1.0f;
         bool  releasing = false;
         float releaseStep = 0.0f;
-        uint64_t order = 0;
+        long long gateRemaining = -1;         // loops: output samples until release (-1 = none)
+    };
+
+    /** Repeats of one row inside its step ("Repeat" timing). */
+    struct Ratchet
+    {
+        bool active = false;
+        double samplesUntil = 0.0;
+        double interval = 0.0;
+        int remaining = 0;
+        CellValue cell;
+        long long gate = 0;
     };
 
     struct AuditionRequest { int slot; float volume, pan, pitch; };
 
+    struct AtomicSlotSettings
+    {
+        std::atomic<bool>  loop { false };
+        std::atomic<int>   pitchMode { 0 }, voiceMode { 0 }, overlapVoices { 4 };
+        std::atomic<float> fadeInMs { 0.0f }, fadeOutMs { 0.0f }, start { 0.0f }, end { 1.0f }, gainDb { 0.0f };
+    };
+
     void handleTransport() noexcept;
-    void fireColumn (int column) noexcept;
-    void startVoice (int slot, int chokeGroup, const CellValue& v) noexcept;
-    void chokeGroupVoices (int group) noexcept;
+    void fireColumn (int column, double samplesPerStep) noexcept;
+    void triggerCell (int row, const CellValue& c, double stretchFactor, long long gate) noexcept;
+    void startVoice (int slot, int chokeGroup, const CellValue& v, double stretchFactor, long long gate) noexcept;
+    void makeRoomInGroup (int group, int maxVoices) noexcept;
     void releaseVoice (Voice& v, float seconds) noexcept;
+    void releaseVoiceSteps (Voice& v, float step) noexcept;
+    void freeVoice (Voice& v) noexcept;
     Voice* allocateVoice() noexcept;
+    int  allocateStretcher() noexcept;
     void renderVoices (float* left, float* right, int numSamples) noexcept;
+    void renderTapeVoice (Voice& v, float* left, float* right, int numSamples) noexcept;
+    void renderStretchVoice (Voice& v, float* left, float* right, int numSamples) noexcept;
+    void fillStretchInput (Voice& v, StretchSlot& s, int frames) noexcept;
     void scanStaleVoices (uint64_t epochAtStart) noexcept;
+    float readRegion (const Voice& v, const float* data, double pos) const noexcept;
+    float nextRandom01() noexcept;
 
     Pattern pattern;
     std::array<std::atomic<const SampleData*>, kNumSlots> slots;
+    std::array<AtomicSlotSettings, kNumSlots> slotSettings;
 
     // Message-thread-only bookkeeping for safe deletion.
     struct Retired { std::unique_ptr<SampleData> data; uint64_t epoch; };
@@ -178,12 +265,16 @@ private:
     double samplesToNextStep = 0.0;
     double lastSamplesPerStep = 0.0;
     std::array<Voice, kMaxVoices> voices {};
+    std::array<Ratchet, kNumRows> ratchets {};
+    std::vector<std::unique_ptr<StretchSlot>> stretchers;   // sized in prepare()
     uint64_t voiceCounter = 0;
-    float fadeInStep = 1.0f;
-    float endFadeSamples = 1.0f;
+    uint64_t randomSeed = 0x9E3779B97F4A7C15ull, rng = 0x9E3779B97F4A7C15ull;
+    float antiClickInSamples = 1.0f;
+    float antiClickOutSamples = 1.0f;
     float smoothedMaster = 0.8f;
     float masterCoeff = 0.0f;
     float limiterEnv = 0.0f;
     float limiterRelease = 0.0f;
+    float slotGainStep = 0.0f;
 };
 } // namespace src

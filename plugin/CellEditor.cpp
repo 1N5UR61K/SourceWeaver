@@ -1,5 +1,18 @@
 #include "CellEditor.h"
 #include "Look.h"
+#include "source/Timing.h"
+
+juce::String CellEditor::describeTiming (int index, int quantizeIndex)
+{
+    if (index < 0) return "Grid (same as the steps)";
+    const auto& n = src::getNoteLength (index);
+    const double ratio = n.beats / src::getNoteLength (quantizeIndex).beats;
+    juce::String s (n.name);
+    if (ratio < 0.999)      s << "   repeat x" << (int) std::floor (1.0 / ratio + 1.0e-9);
+    else if (ratio > 1.001) s << "   stretch x" << juce::String (ratio, ratio == std::floor (ratio) ? 0 : 2);
+    else                    s << "   (= grid)";
+    return s;
+}
 
 CellEditor::CellEditor (SourcererProcessor& p, int r, int c)
     : proc (p), row (r), col (c), original (p.getEngine().getPattern().get (r, c))
@@ -30,9 +43,28 @@ CellEditor::CellEditor (SourcererProcessor& p, int r, int c)
     setup (volume, volumeLabel, "Volume (y)", 0.0, 1.0, 0.001, original.volume, "How loud this step plays.");
     setup (pan, panLabel, "Pan (x)", -1.0, 1.0, 0.001, original.pan, "Left (-1) to right (+1).");
     setup (pitch, pitchLabel, "Pitch (z)", -24.0, 24.0, 0.01, original.pitch, "Semitones up or down (fine).");
+    setup (chance, chanceLabel, "Chance", 0.0, 100.0, 1.0, original.probability * 100.0,
+           "How likely this step is to play each time the playhead reaches it.");
+    chance.setTextValueSuffix (" %");
+    chance.onDragEnd = nullptr;
     volume.setDoubleClickReturnValue (true, 0.8);
     pan.setDoubleClickReturnValue (true, 0.0);
     pitch.setDoubleClickReturnValue (true, 0.0);
+    chance.setDoubleClickReturnValue (true, 100.0);
+
+    timingLabel.setText ("Timing", juce::dontSendNotification);
+    timingLabel.setColour (juce::Label::textColourId, look::textDim);
+    addAndMakeVisible (timingLabel);
+    const int q = proc.getEngine().getQuantizeIndex();
+    timing.addItem (describeTiming (-1, q), 1);
+    for (int i = 0; i < src::getNumNoteLengths(); ++i)
+        timing.addItem (describeTiming (i, q), i + 2);
+    timing.setSelectedId (original.timing + 2, juce::dontSendNotification);
+    timing.setTooltip ("Shorter than the grid = the step repeats inside its column (ratchet).\n"
+                       "Longer than the grid = the sound is stretched to that length\n"
+                       "(Tape slows it down, Independent keeps its pitch).");
+    timing.onChange = [this] { push(); };
+    addAndMakeVisible (timing);
 
     revert.setTooltip ("Go back to the values this cell had when you opened this box.");
     revert.onClick = [this]
@@ -40,11 +72,13 @@ CellEditor::CellEditor (SourcererProcessor& p, int r, int c)
         volume.setValue (original.volume, juce::dontSendNotification);
         pan.setValue (original.pan, juce::dontSendNotification);
         pitch.setValue (original.pitch, juce::dontSendNotification);
+        chance.setValue (original.probability * 100.0, juce::dontSendNotification);
+        timing.setSelectedId (original.timing + 2, juce::dontSendNotification);
         push();
     };
     addAndMakeVisible (revert);
 
-    setSize (380, 170);
+    setSize (420, 240);
 }
 
 CellEditor::~CellEditor()
@@ -59,6 +93,8 @@ void CellEditor::push()
     v.volume = (float) volume.getValue();
     v.pan    = (float) pan.getValue();
     v.pitch  = (float) pitch.getValue();
+    v.probability = (float) chance.getValue() / 100.0f;
+    v.timing = timing.getSelectedId() - 2;
     proc.getEngine().getPattern().set (row, col, v);
     repaint();
 }
@@ -82,12 +118,16 @@ void CellEditor::resized()
     revert.setBounds (squares.removeFromTop (26).reduced (4, 0));
 
     using Pair = std::pair<juce::Label*, juce::Slider*>;
-    for (auto pair : std::initializer_list<Pair> { { &volumeLabel, &volume }, { &panLabel, &pan }, { &pitchLabel, &pitch } })
+    for (auto pair : std::initializer_list<Pair> { { &volumeLabel, &volume }, { &panLabel, &pan },
+                                                   { &pitchLabel, &pitch }, { &chanceLabel, &chance } })
     {
         auto line = area.removeFromTop (34);
         pair.first->setBounds (line.removeFromLeft (72));
         pair.second->setBounds (line.reduced (0, 5));
     }
+    auto line = area.removeFromTop (34);
+    timingLabel.setBounds (line.removeFromLeft (72));
+    timing.setBounds (line.reduced (0, 5));
 }
 
 void CellEditor::paint (juce::Graphics& g)

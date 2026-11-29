@@ -6,7 +6,8 @@ target_sources(SourcererPluginTest PRIVATE
   ../../plugin/PluginEditor.cpp
   ../../plugin/GridView.cpp
   ../../plugin/RowList.cpp
-  ../../plugin/CellEditor.cpp)
+  ../../plugin/CellEditor.cpp
+  ../../plugin/SoundPanel.cpp)
 target_include_directories(SourcererPluginTest PRIVATE ../../plugin)
 target_compile_definitions(SourcererPluginTest PRIVATE
   JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1 JUCE_MODAL_LOOPS_PERMITTED=1

@@ -3,6 +3,7 @@
 #include "PluginProcessor.h"
 #include "GridView.h"
 #include "RowList.h"
+#include "SoundPanel.h"
 #include "Look.h"
 
 /** A number you drag up/down or scroll to change, or double-click to type.
@@ -75,6 +76,8 @@ private:
                   std::function<void()> action);
     void setHoverText (int row, int col);
     void selectTool (GridView::Tool);
+    void fillTimingChoices();   // labels depend on the current grid step
+    int  lastQuantizeForTiming = -1;
     juce::Array<juce::File> expandDroppedFiles (const juce::StringArray& paths) const;
 
     SourcererProcessor& proc;
@@ -89,13 +92,16 @@ private:
     juce::TextButton sourceButton { "Source" };
     juce::Slider volume;
 
-    juce::TextButton drawButton { "Draw" }, eraseButton { "Eraser" }, monoButton { "Mono" };
-    juce::Label eraserLabel, variationLabel;
-    juce::Slider eraserSize, variation;
+    juce::TextButton drawButton { "Draw" }, eraseButton { "Eraser" }, timingButton { "Timing" },
+                     chanceButton { "Chance" }, monoButton { "Mono" };
+    juce::Label eraserLabel, variationLabel, timingToolLabel, chanceToolLabel;
+    juce::Slider eraserSize, variation, chanceValue;
+    juce::ComboBox timingChoice;
     juce::TextButton clearGridButton { "Clear Grid" };
 
     RowList rowList;
     GridView grid;
+    SoundPanel soundPanel;
     juce::String statusText;
     int lastVoiceCount = -1;
 

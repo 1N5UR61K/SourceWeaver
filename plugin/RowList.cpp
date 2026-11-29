@@ -3,7 +3,8 @@
 
 RowList::RowList (SourcererProcessor& p) : proc (p)
 {
-    setTooltip ("The Source: one sample per row.\nClick a name to hear it. Double-click or right-click to load or clear a sample.\nYou can also drop audio files here.");
+    setTooltip ("The Source: one sample per row.\nClick a name to hear it and show its settings on the right.\n"
+                "Double-click or right-click to load or clear a sample. You can also drop audio files here.");
 }
 
 void RowList::setLayout (float originY, float cellSize)
@@ -30,7 +31,12 @@ void RowList::paint (juce::Graphics& g)
         const float y = top + (float) row * cell;
         const auto area = juce::Rectangle<float> (0.0f, y, (float) getWidth() - 4.0f, cell - 1.0f);
 
-        if (row == hoverRow)
+        if (row == selectedRow)
+        {
+            g.setColour (look::accent.withAlpha (row == hoverRow ? 0.4f : 0.28f));
+            g.fillRect (area);
+        }
+        else if (row == hoverRow)
         {
             g.setColour (look::panel.brighter (0.15f));
             g.fillRect (area);
@@ -72,6 +78,10 @@ void RowList::mouseDown (const juce::MouseEvent& e)
                          });
         return;
     }
+
+    selectedRow = row;
+    if (onSelect) onSelect (row);
+    repaint();
 
     if (proc.isSlotEmpty (row))
     {

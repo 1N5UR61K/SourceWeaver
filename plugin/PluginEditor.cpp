@@ -4,7 +4,7 @@
 
 namespace
 {
-constexpr int kTopBar = 40, kToolBar = 36, kStatusBar = 24, kRowListWidth = 150, kMargin = 8;
+constexpr int kTopBar = 40, kToolBar = 36, kStatusBar = 24, kRowListWidth = 150, kMargin = 8, kSoundPanelWidth = 280;
 
 void styleLabel (juce::Label& l, const juce::String& text)
 {
@@ -100,7 +100,7 @@ void NumberBox::paint (juce::Graphics& g)
 
 //==============================================================================
 SourcererEditor::SourcererEditor (SourcererProcessor& p)
-    : AudioProcessorEditor (p), proc (p), rowList (p), grid (p)
+    : AudioProcessorEditor (p), proc (p), rowList (p), grid (p), soundPanel (p)
 {
     setLookAndFeel (&lnf);
     auto& engine = proc.getEngine();
@@ -168,15 +168,41 @@ SourcererEditor::SourcererEditor (SourcererProcessor& p)
                            "Drag an existing step: up/down = volume, left/right = pan, Alt + drag = pitch,\n"
                            "add Shift for fine moves. Ctrl-click opens the step's settings.");
     eraseButton.setTooltip ("Eraser: click or drag to remove steps. Set the size next to it.");
-    for (auto* b : { &drawButton, &eraseButton })
+    timingButton.setTooltip ("Timing (Repeat / Stretch): click or drag over steps to give them the timing chosen next to it.\n"
+                             "Shorter than the grid = the step repeats (ratchet); longer = the sound is stretched.\n"
+                             "Right-click puts steps back to the grid timing.");
+    chanceButton.setTooltip ("Chance: click or drag over steps to set how likely they are to play each time round.\n"
+                             "Right-click puts steps back to 100%.");
+    for (auto* b : { &drawButton, &eraseButton, &timingButton, &chanceButton })
     {
         b->setClickingTogglesState (true);
         b->setRadioGroupId (1001);
         addAndMakeVisible (*b);
     }
     drawButton.setToggleState (true, juce::dontSendNotification);
-    drawButton.onClick  = [this] { selectTool (GridView::Tool::draw); };
-    eraseButton.onClick = [this] { selectTool (GridView::Tool::erase); };
+    drawButton.onClick   = [this] { selectTool (GridView::Tool::draw); };
+    eraseButton.onClick  = [this] { selectTool (GridView::Tool::erase); };
+    timingButton.onClick = [this] { selectTool (GridView::Tool::timing); };
+    chanceButton.onClick = [this] { selectTool (GridView::Tool::chance); };
+
+    styleLabel (timingToolLabel, "Set to");
+    addChildComponent (timingToolLabel);
+    timingChoice.setTooltip ("The timing the Timing tool paints. The Random choices pick a different\n"
+                             "repeat and/or stretch for every step you touch.");
+    timingChoice.setScrollWheelEnabled (true);
+    addChildComponent (timingChoice);
+    fillTimingChoices();
+
+    styleLabel (chanceToolLabel, "Set to");
+    addChildComponent (chanceToolLabel);
+    chanceValue.setSliderStyle (juce::Slider::LinearHorizontal);
+    chanceValue.setTextBoxStyle (juce::Slider::TextBoxRight, false, 50, 22);
+    chanceValue.setRange (0.0, 100.0, 1.0);
+    chanceValue.setValue (50.0, juce::dontSendNotification);
+    chanceValue.setTextValueSuffix (" %");
+    chanceValue.setTooltip ("The chance the Chance tool paints onto steps.");
+    chanceValue.onValueChange = [this] { grid.setChanceValue ((float) chanceValue.getValue() / 100.0f); };
+    addChildComponent (chanceValue);
 
     monoButton.setClickingTogglesState (true);
     monoButton.setTooltip ("Mono: only one step per column. Drawing a step removes any other step\n"
@@ -185,14 +211,14 @@ SourcererEditor::SourcererEditor (SourcererProcessor& p)
     addAndMakeVisible (monoButton);
 
     styleLabel (eraserLabel, "Size");
-    addAndMakeVisible (eraserLabel);
+    addChildComponent (eraserLabel);
     eraserSize.setSliderStyle (juce::Slider::LinearHorizontal);
     eraserSize.setTextBoxStyle (juce::Slider::TextBoxRight, false, 30, 22);
     eraserSize.setRange (1, 16, 1);
     eraserSize.setValue (1, juce::dontSendNotification);
     eraserSize.setTooltip ("Eraser size: 1 to 16 cells square.");
     eraserSize.onValueChange = [this] { grid.setEraserSize ((int) eraserSize.getValue()); };
-    addAndMakeVisible (eraserSize);
+    addChildComponent (eraserSize);
 
     styleLabel (variationLabel, "Variation");
     addAndMakeVisible (variationLabel);
@@ -212,7 +238,9 @@ SourcererEditor::SourcererEditor (SourcererProcessor& p)
     //--- grid + rows ----------------------------------------------------------
     rowList.onLoadRequest = [this] (int row) { chooseFileForRow (row); };
     rowList.onHover = [this] (int row) { setHoverText (row, -1); };
+    rowList.onSelect = [this] (int row) { soundPanel.setSlot (row); };
     addAndMakeVisible (rowList);
+    addAndMakeVisible (soundPanel);
 
     grid.onHover = [this] (int row, int col) { setHoverText (row, col); };
     grid.onEdited = [this] { updateUndoButtons(); };
@@ -231,8 +259,9 @@ SourcererEditor::SourcererEditor (SourcererProcessor& p)
 
     setWantsKeyboardFocus (true);
     setResizable (true, true);
-    setResizeLimits (760, 560, 2400, 1800);
-    setSize (860, 780);
+    setResizeLimits (1000, 600, 2600, 1800);
+    setSize (1140, 780);
+    selectTool (GridView::Tool::draw);
 }
 
 SourcererEditor::~SourcererEditor()
@@ -282,18 +311,26 @@ void SourcererEditor::resized()
     volumeLabel.setBounds (top.removeFromRight (54));
 
     auto tools = area.removeFromTop (kToolBar).reduced (kMargin, 6);
-    drawButton.setBounds (tools.removeFromLeft (60));
-    tools.removeFromLeft (4);
-    eraseButton.setBounds (tools.removeFromLeft (60));
+    for (auto* b : { &drawButton, &eraseButton, &timingButton, &chanceButton })
+    {
+        b->setBounds (tools.removeFromLeft (62));
+        tools.removeFromLeft (3);
+    }
     tools.removeFromLeft (8);
     monoButton.setBounds (tools.removeFromLeft (54));
-    eraserLabel.setBounds (tools.removeFromLeft (38));
-    eraserSize.setBounds (tools.removeFromLeft (110));
-    variationLabel.setBounds (tools.removeFromLeft (66));
-    variation.setBounds (tools.removeFromLeft (150));
     clearGridButton.setBounds (tools.removeFromRight (84));
 
+    // The options area shows the settings of the selected tool.
+    auto options = tools.withTrimmedLeft (4);
+    const auto optLabel = options.removeFromLeft (66);
+    for (auto* l : { &variationLabel, &eraserLabel, &timingToolLabel, &chanceToolLabel }) l->setBounds (optLabel);
+    variation.setBounds (options.withWidth (170));
+    eraserSize.setBounds (options.withWidth (150));
+    timingChoice.setBounds (options.withWidth (210));
+    chanceValue.setBounds (options.withWidth (170));
+
     area.removeFromBottom (kStatusBar);
+    soundPanel.setBounds (area.removeFromRight (kSoundPanelWidth));
     area.reduce (kMargin, kMargin);
     auto rows = area.removeFromLeft (kRowListWidth);
     grid.setBounds (area);
@@ -363,9 +400,40 @@ void SourcererEditor::editPattern (const std::function<void()>& change)
 
 void SourcererEditor::selectTool (GridView::Tool t)
 {
+    using T = GridView::Tool;
     grid.setTool (t);
-    drawButton.setToggleState (t == GridView::Tool::draw, juce::dontSendNotification);
-    eraseButton.setToggleState (t == GridView::Tool::erase, juce::dontSendNotification);
+    drawButton.setToggleState (t == T::draw, juce::dontSendNotification);
+    eraseButton.setToggleState (t == T::erase, juce::dontSendNotification);
+    timingButton.setToggleState (t == T::timing, juce::dontSendNotification);
+    chanceButton.setToggleState (t == T::chance, juce::dontSendNotification);
+
+    variationLabel.setVisible (t == T::draw);   variation.setVisible (t == T::draw);
+    eraserLabel.setVisible (t == T::erase);     eraserSize.setVisible (t == T::erase);
+    timingToolLabel.setVisible (t == T::timing); timingChoice.setVisible (t == T::timing);
+    chanceToolLabel.setVisible (t == T::chance); chanceValue.setVisible (t == T::chance);
+}
+
+void SourcererEditor::fillTimingChoices()
+{
+    const int q = proc.getEngine().getQuantizeIndex();
+    lastQuantizeForTiming = q;
+    const int selected = timingChoice.getSelectedId();
+    timingChoice.clear (juce::dontSendNotification);
+    timingChoice.addItem ("Random repeat", GridView::kTimingRandomRepeat + 2 + 100);
+    timingChoice.addItem ("Random stretch", GridView::kTimingRandomStretch + 2 + 100);
+    timingChoice.addItem ("Random (either)", GridView::kTimingRandomAny + 2 + 100);
+    timingChoice.addSeparator();
+    timingChoice.addItem (CellEditor::describeTiming (-1, q), 1);
+    for (int i = 0; i < src::getNumNoteLengths(); ++i)
+        timingChoice.addItem (CellEditor::describeTiming (i, q), i + 2);
+
+    // Ids: 1 = grid, 2.. = note lengths, 96..98 = random choices (id - 2 - 100 gives the code).
+    timingChoice.onChange = [this]
+    {
+        const int id = timingChoice.getSelectedId();
+        grid.setTimingChoice (id > 50 ? id - 2 - 100 : id - 2);
+    };
+    timingChoice.setSelectedId (selected != 0 ? selected : src::findNoteLength ("1/64") + 2, juce::sendNotification);
 }
 
 void SourcererEditor::setHoverText (int row, int col)
@@ -390,6 +458,8 @@ void SourcererEditor::timerCallback()
 {
     updatePlayButton();
     updateUndoButtons();
+    if (proc.getEngine().getQuantizeIndex() != lastQuantizeForTiming)
+        fillTimingChoices();   // "repeat x4" / "stretch x2" labels follow the grid step
     const int v = proc.getEngine().getNumActiveVoices();
     if (v != lastVoiceCount)
     {
@@ -401,6 +471,7 @@ void SourcererEditor::timerCallback()
 void SourcererEditor::changeListenerCallback (juce::ChangeBroadcaster*)
 {
     rowList.repaint();
+    soundPanel.refresh();
 }
 
 //==============================================================================

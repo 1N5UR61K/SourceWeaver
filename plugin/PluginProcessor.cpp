@@ -119,6 +119,13 @@ juce::String SourcererProcessor::loadIntoSlot (int slot, const juce::File& file)
         data->channel[ch].assign (buf.getReadPointer (ch), buf.getReadPointer (ch) + frames);
 
     engine.setSample (slot, std::move (data));
+
+    // A new file keeps the row's playback settings, but the trim belonged to the old file.
+    auto settings = engine.getSlotSettings (slot);
+    settings.start = 0.0f;
+    settings.end = 1.0f;
+    engine.setSlotSettings (slot, settings);
+
     slotNames[(size_t) slot] = file.getFileNameWithoutExtension();
     slotFiles[(size_t) slot] = file;
     sendChangeMessage();
@@ -248,6 +255,7 @@ void SourcererProcessor::clearSlot (int slot)
 {
     if (! juce::isPositiveAndBelow (slot, src::kNumSlots)) return;
     engine.setSample (slot, nullptr);
+    engine.setSlotSettings (slot, {});
     slotNames[(size_t) slot] = juce::String();
     slotFiles[(size_t) slot] = juce::File();
     sendChangeMessage();
@@ -258,6 +266,7 @@ void SourcererProcessor::clearSource()
     for (int s = 0; s < src::kNumSlots; ++s)
     {
         engine.setSample (s, nullptr);
+        engine.setSlotSettings (s, {});
         slotNames[(size_t) s] = juce::String();
         slotFiles[(size_t) s] = juce::File();
     }

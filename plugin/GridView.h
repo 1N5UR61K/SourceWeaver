@@ -9,7 +9,12 @@
 class GridView : public juce::Component, private juce::Timer
 {
 public:
-    enum class Tool { draw, erase };
+    enum class Tool { draw, erase, timing, chance };
+
+    // Special choices for the Timing tool (otherwise -1 = grid, or a note-length index).
+    static constexpr int kTimingRandomRepeat  = -2;
+    static constexpr int kTimingRandomStretch = -3;
+    static constexpr int kTimingRandomAny     = -4;
 
     explicit GridView (SourcererProcessor&);
 
@@ -19,6 +24,8 @@ public:
     void setGuide (bool on)             { guide = on; repaint(); }
     /** Mono: drawing allows only one step per column (the newest one wins). */
     void setMono (bool on)              { mono = on; }
+    void setTimingChoice (int choice)   { timingChoice = choice; }
+    void setChanceValue (float p)       { chanceValue = juce::jlimit (0.0f, 1.0f, p); }
 
     /** Called with (row, column) under the mouse, or (-1, -1) when it leaves. */
     std::function<void (int, int)> onHover;
@@ -39,13 +46,15 @@ public:
     void mouseExit (const juce::MouseEvent&) override;
 
 private:
-    enum class Gesture { none, paint, erase, editAxes };
+    enum class Gesture { none, paint, erase, editAxes, setTiming, resetTiming, setChance, resetChance };
 
     void timerCallback() override;
     bool cellAt (juce::Point<float> p, int& row, int& col) const;
     void placeCell (int row, int col);
     void eraseAt (int row, int col);
-    void applyAlongLine (int r0, int c0, int r1, int c1, bool erase);
+    void applyAt (int row, int col);
+    void applyAlongLine (int r0, int c0, int r1, int c1);
+    int  pickTiming();
     void updateCursor();
 
     SourcererProcessor& proc;
@@ -56,6 +65,8 @@ private:
     float variation = 0.0f;
     bool guide = true;
     bool mono = false;
+    int timingChoice = -1;
+    float chanceValue = 0.5f;
 
     float cellSize = 10.0f;
     juce::Point<float> origin;

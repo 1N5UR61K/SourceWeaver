@@ -1,6 +1,8 @@
 #include "source/Engine.h"
 #include "source/Timing.h"
 
+#include "signalsmith-stretch.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -10,23 +12,34 @@ namespace
 {
 constexpr uint64_t kActiveBit = 1ull << 63;
 constexpr double   kQ = 65534.0;               // 16-bit fields, so 0 lands on an exact code
+constexpr int      kProbShift = 48;            // 7 bits: probability 0..100 %
+constexpr int      kTimingShift = 55;          // 5 bits: 0 = grid, 1..31 = note-length index + 1
 
-constexpr float kFadeInSeconds    = 0.0005f;   // anti-click on every voice start
-constexpr float kEndFadeSeconds   = 0.002f;    // anti-click when a sample runs out
-constexpr float kChokeSeconds     = 0.003f;    // a new note cutting the previous one in a row
-constexpr float kStopSeconds      = 0.010f;    // pressing Stop
-constexpr float kStaleSeconds     = 0.003f;    // slot replaced while a voice was playing
+constexpr float kAntiClickInSeconds  = 0.0005f;  // minimum fade on every voice start
+constexpr float kAntiClickOutSeconds = 0.002f;   // minimum fade when a sample runs out
+constexpr float kChokeSeconds     = 0.003f;      // a new note cutting an older one in the row
+constexpr float kMinGateRelease   = 0.003f;      // shortest release when a loop's note ends
+constexpr float kStopSeconds      = 0.010f;      // pressing Stop
+constexpr float kStaleSeconds     = 0.003f;      // slot replaced while a voice was playing
+constexpr float kLoopXfadeSeconds = 0.005f;      // crossfade at the loop point
+constexpr float kAuditionGateSeconds = 2.0f;     // how long a looped sound previews
 constexpr float kLimiterThreshold = 0.95f;
-constexpr int   kAuditionGroup    = kNumRows;  // auditions choke each other, not the rows
+constexpr int   kAuditionGroup    = kNumRows;    // auditions choke each other, not the rows
+constexpr double kEps = 1.0e-6;
+
+constexpr int kStretchChunk = 128;               // stretch voices render in fixed chunks
+constexpr int kStretchMaxInput = 32768;          // input frames per stretcher call (pre-roll included)
 
 uint64_t quantise (double x01) { return (uint64_t) std::lround (std::clamp (x01, 0.0, 1.0) * kQ); }
 double   unquantise (uint64_t q) { return (double) q / kQ; }
 
 template <typename T> T clampT (T v, T lo, T hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
+inline float dbToGain (float db) { return std::pow (10.0f, db / 20.0f); }
+
 inline float readCubic (const float* d, long long n, double pos) noexcept
 {
-    const long long i = (long long) pos;
+    const long long i = (long long) std::floor (pos);
     const float f = (float) (pos - (double) i);
     float xm1, x0, x1, x2;
     if (i >= 1 && i + 2 < n)
@@ -46,6 +59,18 @@ inline float readCubic (const float* d, long long n, double pos) noexcept
 } // namespace
 
 //==============================================================================
+struct Engine::StretchSlot
+{
+    explicit StretchSlot (long seed) : stretcher (seed) {}
+
+    signalsmith::stretch::SignalsmithStretch<float> stretcher;
+    std::vector<float> in[2];
+    float out[2][kStretchChunk] {};
+    int outRead = kStretchChunk;
+    bool inUse = false;
+};
+
+//==============================================================================
 Pattern::Pattern()
 {
     for (auto& c : cells) c.store (0);
@@ -53,10 +78,13 @@ Pattern::Pattern()
 
 uint64_t Pattern::pack (const CellValue& v)
 {
-    const uint64_t vol   = quantise (v.volume);
-    const uint64_t pan   = quantise ((v.pan + 1.0) * 0.5);
-    const uint64_t pitch = quantise ((v.pitch - kMinPitch) / (kMaxPitch - kMinPitch));
-    return (v.active ? kActiveBit : 0) | vol | (pan << 16) | (pitch << 32);
+    const uint64_t vol    = quantise (v.volume);
+    const uint64_t pan    = quantise ((v.pan + 1.0) * 0.5);
+    const uint64_t pitch  = quantise ((v.pitch - kMinPitch) / (kMaxPitch - kMinPitch));
+    const uint64_t prob   = (uint64_t) std::lround (std::clamp (v.probability, 0.0f, 1.0f) * 100.0f);
+    const int      tIndex = (v.timing >= 0 && v.timing < getNumNoteLengths() && v.timing < 31) ? v.timing + 1 : 0;
+    return (v.active ? kActiveBit : 0) | vol | (pan << 16) | (pitch << 32)
+         | (prob << kProbShift) | ((uint64_t) tIndex << kTimingShift);
 }
 
 CellValue Pattern::unpack (uint64_t b)
@@ -66,6 +94,8 @@ CellValue Pattern::unpack (uint64_t b)
     v.volume = (float) unquantise (b & 0xffff);
     v.pan    = (float) (unquantise ((b >> 16) & 0xffff) * 2.0 - 1.0);
     v.pitch  = (float) (kMinPitch + unquantise ((b >> 32) & 0xffff) * (kMaxPitch - kMinPitch));
+    v.probability = (float) std::min<uint64_t> (100, (b >> kProbShift) & 0x7f) / 100.0f;
+    v.timing = (int) ((b >> kTimingShift) & 0x1f) - 1;
     return v;
 }
 
@@ -116,29 +146,81 @@ void Engine::prepare (double newSampleRate, int)
 {
     sampleRate = newSampleRate > 0 ? newSampleRate : 48000.0;
     const float sr = (float) sampleRate;
-    fadeInStep     = 1.0f / std::max (1.0f, kFadeInSeconds * sr);
-    endFadeSamples = std::max (1.0f, kEndFadeSeconds * sr);
+    antiClickInSamples  = std::max (1.0f, kAntiClickInSeconds * sr);
+    antiClickOutSamples = std::max (1.0f, kAntiClickOutSeconds * sr);
     masterCoeff    = std::exp (-1.0f / (0.02f * sr));     // ~20 ms volume smoothing
     limiterRelease = std::exp (-1.0f / (0.15f * sr));     // 150 ms limiter release
+    slotGainStep   = 1.0f / (0.02f * sr);                 // per-sound gain glides over ~20 ms
     smoothedMaster = masterVolume.load();
     limiterEnv = 0.0f;
     for (auto& v : voices) v = Voice {};
+    for (auto& r : ratchets) r = Ratchet {};
     wasPlaying = false;
     column = -1;
     playheadColumn.store (-1);
     lastSamplesPerStep = 0.0;
+    rng = randomSeed;
+
+    // Time-stretchers for Independent mode (all memory is reserved here, not on the audio thread).
+    if (stretchers.empty())
+        for (int i = 0; i < kMaxStretchVoices; ++i)
+            stretchers.push_back (std::make_unique<StretchSlot> (1234 + i));
+    for (auto& s : stretchers)
+    {
+        s->stretcher.configure (2, (int) (sampleRate * 0.08), (int) (sampleRate * 0.02));
+        for (auto& ch : s->in) ch.assign ((size_t) kStretchMaxInput, 0.0f);
+        s->outRead = kStretchChunk;
+        s->inUse = false;
+    }
 }
 
 void Engine::setTempo (float bpm)            { tempo.store (clampT (bpm, kMinTempo, kMaxTempo)); }
 void Engine::setQuantizeIndex (int index)    { quantizeIndex.store (clampT (index, 0, getNumNoteLengths() - 1)); }
 
+double Engine::getSamplesForNoteLength (int index) const
+{
+    return sampleRate * 60.0 / (double) tempo.load() * getNoteLength (index).beats;
+}
+
 double Engine::getSamplesPerStep() const
 {
-    const double beats = getNoteLength (quantizeIndex.load()).beats;
-    return sampleRate * 60.0 / (double) tempo.load() * beats;
+    return getSamplesForNoteLength (quantizeIndex.load());
 }
 
 //==============================================================================
+void Engine::setSlotSettings (int slot, const SlotSettings& s)
+{
+    if (slot < 0 || slot >= kNumSlots) return;
+    auto& a = slotSettings[(size_t) slot];
+    const float start = clampT (s.start, 0.0f, 0.999f);
+    a.loop.store (s.loop);
+    a.pitchMode.store ((int) s.pitchMode);
+    a.voiceMode.store ((int) s.voiceMode);
+    a.overlapVoices.store (clampT (s.overlapVoices, 1, kMaxOverlapVoices));
+    a.fadeInMs.store (clampT (s.fadeInMs, 0.0f, kMaxFadeMs));
+    a.fadeOutMs.store (clampT (s.fadeOutMs, 0.0f, kMaxFadeMs));
+    a.start.store (start);
+    a.end.store (clampT (s.end, start + 0.001f, 1.0f));
+    a.gainDb.store (clampT (s.gainDb, kMinGainDb, kMaxGainDb));
+}
+
+SlotSettings Engine::getSlotSettings (int slot) const
+{
+    SlotSettings s;
+    if (slot < 0 || slot >= kNumSlots) return s;
+    const auto& a = slotSettings[(size_t) slot];
+    s.loop = a.loop.load();
+    s.pitchMode = (PitchMode) a.pitchMode.load();
+    s.voiceMode = (VoiceMode) a.voiceMode.load();
+    s.overlapVoices = a.overlapVoices.load();
+    s.fadeInMs = a.fadeInMs.load();
+    s.fadeOutMs = a.fadeOutMs.load();
+    s.start = a.start.load();
+    s.end = a.end.load();
+    s.gainDb = a.gainDb.load();
+    return s;
+}
+
 void Engine::setSample (int slot, std::unique_ptr<SampleData> data)
 {
     if (slot < 0 || slot >= kNumSlots) return;
@@ -176,6 +258,23 @@ void Engine::audition (int slot, float volume, float pan, float pitch)
 }
 
 //==============================================================================
+float Engine::nextRandom01() noexcept
+{
+    // xorshift64*: fast, allocation-free, and repeatable from the seed.
+    rng ^= rng >> 12; rng ^= rng << 25; rng ^= rng >> 27;
+    return (float) ((rng * 0x2545F4914F6CDD1Dull) >> 40) / (float) (1ull << 24);
+}
+
+void Engine::freeVoice (Voice& v) noexcept
+{
+    if (v.stretch >= 0)
+    {
+        stretchers[(size_t) v.stretch]->inUse = false;
+        v.stretch = -1;
+    }
+    v.sample = nullptr;
+}
+
 Engine::Voice* Engine::allocateVoice() noexcept
 {
     for (auto& v : voices)
@@ -185,15 +284,22 @@ Engine::Voice* Engine::allocateVoice() noexcept
     Voice* best = nullptr;
     for (auto& v : voices)
         if (v.releasing && (best == nullptr || v.env < best->env)) best = &v;
-    if (best != nullptr) return best;
-    for (auto& v : voices)
-        if (best == nullptr || v.order < best->order) best = &v;
+    if (best == nullptr)
+        for (auto& v : voices)
+            if (best == nullptr || v.order < best->order) best = &v;
+    if (best != nullptr) freeVoice (*best);
     return best;
 }
 
-void Engine::releaseVoice (Voice& v, float seconds) noexcept
+int Engine::allocateStretcher() noexcept
 {
-    const float step = 1.0f / std::max (1.0f, seconds * (float) sampleRate);
+    for (size_t i = 0; i < stretchers.size(); ++i)
+        if (! stretchers[i]->inUse) { stretchers[i]->inUse = true; return (int) i; }
+    return -1;
+}
+
+void Engine::releaseVoiceSteps (Voice& v, float step) noexcept
+{
     if (! v.releasing || step > v.releaseStep)
     {
         v.releasing = true;
@@ -201,48 +307,292 @@ void Engine::releaseVoice (Voice& v, float seconds) noexcept
     }
 }
 
-void Engine::chokeGroupVoices (int group) noexcept
+void Engine::releaseVoice (Voice& v, float seconds) noexcept
 {
-    for (auto& v : voices)
-        if (v.sample != nullptr && v.chokeGroup == group)
-            releaseVoice (v, kChokeSeconds);
+    releaseVoiceSteps (v, 1.0f / std::max (1.0f, seconds * (float) sampleRate));
 }
 
-void Engine::startVoice (int slot, int chokeGroup, const CellValue& cell) noexcept
+void Engine::makeRoomInGroup (int group, int keep) noexcept
+{
+    // Release the oldest still-sounding voices of this row until only `keep` are left.
+    for (;;)
+    {
+        int count = 0;
+        Voice* oldest = nullptr;
+        for (auto& v : voices)
+            if (v.sample != nullptr && v.chokeGroup == group && ! v.releasing)
+            {
+                ++count;
+                if (oldest == nullptr || v.order < oldest->order) oldest = &v;
+            }
+        if (count <= keep || oldest == nullptr) return;
+        releaseVoice (*oldest, kChokeSeconds);
+    }
+}
+
+//==============================================================================
+void Engine::startVoice (int slot, int chokeGroup, const CellValue& cell, double stretchFactor, long long gate) noexcept
 {
     const SampleData* s = slots[(size_t) slot].load (std::memory_order_acquire);
     if (s == nullptr || s->numFrames < 2) return;
+    const SlotSettings set = getSlotSettings (slot);
 
-    chokeGroupVoices (chokeGroup);   // Cut mode (the phase-1 default for every row)
+    if (chokeGroup == kAuditionGroup || set.voiceMode == VoiceMode::cut)
+        makeRoomInGroup (chokeGroup, 0);
+    else
+        makeRoomInGroup (chokeGroup, set.overlapVoices - 1);
 
     Voice* v = allocateVoice();
     if (v == nullptr) return;
 
+    const double frames = (double) s->numFrames;
+    double rs = std::floor (set.start * frames);
+    double re = std::floor (set.end * frames);
+    if (re - rs < 4.0) re = std::min (frames, rs + 4.0);
+    if (re - rs < 4.0) rs = std::max (0.0, re - 4.0);
+
     const float amp   = cell.volume * cell.volume;                // gentle, musical volume curve
     const float theta = (clampT (cell.pan, -1.0f, 1.0f) + 1.0f) * 0.25f * 3.14159265f;
     const float norm  = 1.41421356f;                              // centre = unity per side
+    const float sr    = (float) sampleRate;
+    const double srcRatio = s->sampleRate / sampleRate;
+    const double pitchFactor = std::pow (2.0, (double) clampT (cell.pitch, kMinPitch, kMaxPitch) / 12.0);
+    stretchFactor = std::max (1.0e-3, stretchFactor);
 
     v->sample = s;
     v->slot = slot;
     v->chokeGroup = chokeGroup;
-    v->pos = 0.0;
-    v->inc = (s->sampleRate / sampleRate) * std::pow (2.0, (double) clampT (cell.pitch, kMinPitch, kMaxPitch) / 12.0);
+    v->order = ++voiceCounter;
+    v->regionStart = rs;
+    v->regionEnd = re;
+    v->loop = set.loop;
+    v->loopXfade = set.loop ? std::min ((double) kLoopXfadeSeconds * s->sampleRate, (re - rs) * 0.25) : 0.0;
     v->gainL = amp * std::cos (theta) * norm;
     v->gainR = amp * std::sin (theta) * norm;
+    v->slotGain = dbToGain (set.gainDb);
     v->env = 0.0f;
+    v->fadeInStep = 1.0f / std::max (antiClickInSamples, set.fadeInMs * 0.001f * sr);
+    v->endFadeSamples = std::max (antiClickOutSamples, set.fadeOutMs * 0.001f * sr);
+    v->releaseOnGateStep = 1.0f / std::max (kMinGateRelease * sr, set.fadeOutMs * 0.001f * sr);
     v->releasing = false;
     v->releaseStep = 0.0f;
-    v->order = ++voiceCounter;
+    v->gateRemaining = set.loop ? std::max<long long> (1, gate) : -1;
+    v->stretch = -1;
+    v->pos = rs;
+    v->inc = srcRatio * pitchFactor / stretchFactor;
+
+    if (set.pitchMode == PitchMode::independent)
+    {
+        const int idx = allocateStretcher();
+        if (idx >= 0)
+        {
+            // The stretcher runs at the engine rate, so a different file rate is corrected
+            // inside the transpose factor; the time-stretch comes from the input rate.
+            auto& st = *stretchers[(size_t) idx];
+            v->stretch = idx;
+            v->inRate = srcRatio / stretchFactor;
+            v->inAcc = 0.0;
+            v->inPos = (long long) rs;
+            v->tailRemaining = -1;
+            v->inFadeLen = (float) std::max (1.0, (double) v->endFadeSamples * v->inRate);
+            st.stretcher.setTransposeFactor ((float) (srcRatio * pitchFactor));
+
+            const int preRoll = std::min (kStretchMaxInput, st.stretcher.outputSeekLength ((float) v->inRate));
+            v->stretchLag = (long long) std::ceil (preRoll / v->inRate);
+            fillStretchInput (*v, st, preRoll);
+            float* ins[2] = { st.in[0].data(), st.in[1].data() };
+            st.stretcher.outputSeek (ins, preRoll);
+            st.outRead = kStretchChunk;
+        }
+    }
 }
 
-void Engine::fireColumn (int col) noexcept
+void Engine::triggerCell (int row, const CellValue& c, double stretchFactor, long long gate) noexcept
+{
+    startVoice (row, row, c, stretchFactor, gate);
+}
+
+void Engine::fireColumn (int col, double sps) noexcept
 {
     playheadColumn.store (col, std::memory_order_relaxed);
+    const double stepBeats = getNoteLength (quantizeIndex.load (std::memory_order_relaxed)).beats;
+
     for (int row = 0; row < kNumRows; ++row)
     {
+        ratchets[(size_t) row].active = false;   // a new step always takes over its row
+
         const CellValue c = pattern.get (row, col);
-        if (c.active)
-            startVoice (row, row, c);
+        if (! c.active) continue;
+        if (c.probability < 1.0f && nextRandom01() >= c.probability) continue;
+
+        if (c.timing < 0)
+        {
+            triggerCell (row, c, 1.0, (long long) std::ceil (sps));
+            continue;
+        }
+
+        const double ratio = getNoteLength (c.timing).beats / stepBeats;
+        const double len = sps * ratio;
+        if (ratio < 1.0 - 1.0e-9)
+        {
+            // Shorter than the grid: repeat inside the step (ratchet / beat repeat).
+            const int hits = std::max (1, (int) std::floor (1.0 / ratio + 1.0e-9));
+            triggerCell (row, c, 1.0, (long long) std::ceil (len));
+            if (hits > 1)
+            {
+                auto& r = ratchets[(size_t) row];
+                r.active = true;
+                r.samplesUntil = len;
+                r.interval = len;
+                r.remaining = hits - 1;
+                r.cell = c;
+                r.gate = (long long) std::ceil (len);
+            }
+        }
+        else if (ratio > 1.0 + 1.0e-9)
+        {
+            // Longer than the grid: stretch the sound to match (tape slows down, independent keeps pitch).
+            triggerCell (row, c, ratio, (long long) std::ceil (len));
+        }
+        else
+        {
+            triggerCell (row, c, 1.0, (long long) std::ceil (sps));
+        }
+    }
+}
+
+//==============================================================================
+float Engine::readRegion (const Voice& v, const float* data, double pos) const noexcept
+{
+    const long long n = v.sample->numFrames;
+    if (v.loop && v.loopXfade > 0.0 && pos >= v.regionEnd - v.loopXfade)
+    {
+        const double into = pos - (v.regionEnd - v.loopXfade);
+        const float t = (float) (into / v.loopXfade);
+        return (1.0f - t) * readCubic (data, n, pos) + t * readCubic (data, n, v.regionStart + into);
+    }
+    return readCubic (data, n, pos);
+}
+
+void Engine::fillStretchInput (Voice& v, StretchSlot& s, int frames) noexcept
+{
+    const SampleData& smp = *v.sample;
+    const float* dl = smp.left();
+    const float* dr = smp.right();
+    const long long rs = (long long) v.regionStart, re = (long long) v.regionEnd;
+    const long long xf = (long long) v.loopXfade;
+    const long long period = std::max<long long> (1, re - rs - xf);
+
+    for (int i = 0; i < frames; ++i)
+    {
+        float l = 0.0f, r = 0.0f;
+        if (v.loop)
+        {
+            l = readRegion (v, dl, (double) v.inPos);
+            r = (dr == dl) ? l : readRegion (v, dr, (double) v.inPos);
+            if (++v.inPos >= re) v.inPos -= period;
+        }
+        else
+        {
+            if (v.inPos < re)
+            {
+                const float g = std::min (1.0f, (float) (re - v.inPos) / v.inFadeLen);
+                l = dl[v.inPos] * g;
+                r = dr[v.inPos] * g;
+            }
+            ++v.inPos;
+        }
+        s.in[0][(size_t) i] = l;
+        s.in[1][(size_t) i] = r;
+    }
+}
+
+void Engine::renderTapeVoice (Voice& v, float* L, float* R, int n) noexcept
+{
+    const float* dl = v.sample->left();
+    const float* dr = v.sample->right();
+    const double period = std::max (1.0, v.regionEnd - v.regionStart - v.loopXfade);
+    const float target = dbToGain (slotSettings[(size_t) v.slot].gainDb.load (std::memory_order_relaxed));
+
+    for (int i = 0; i < n; ++i)
+    {
+        if (! v.loop && v.pos >= v.regionEnd) { freeVoice (v); return; }
+
+        if (v.gateRemaining > 0 && --v.gateRemaining == 0) releaseVoiceSteps (v, v.releaseOnGateStep);
+        if (v.releasing)
+        {
+            v.env -= v.releaseStep;
+            if (v.env <= 0.0f) { freeVoice (v); return; }
+        }
+        else if (v.env < 1.0f)
+        {
+            v.env = std::min (1.0f, v.env + v.fadeInStep);
+        }
+        v.slotGain += clampT (target - v.slotGain, -slotGainStep, slotGainStep);
+
+        float endGain = 1.0f;
+        if (! v.loop)
+        {
+            const float remaining = (float) ((v.regionEnd - v.pos) / v.inc);
+            if (remaining < v.endFadeSamples) endGain = remaining / v.endFadeSamples;
+        }
+        const float g = v.env * endGain * v.slotGain;
+
+        const float sl = readRegion (v, dl, v.pos);
+        const float sr = (dr == dl) ? sl : readRegion (v, dr, v.pos);
+        L[i] += sl * v.gainL * g;
+        R[i] += sr * v.gainR * g;
+
+        v.pos += v.inc;
+        if (v.loop)
+            while (v.pos >= v.regionEnd) v.pos -= period;
+    }
+}
+
+void Engine::renderStretchVoice (Voice& v, float* L, float* R, int n) noexcept
+{
+    auto& s = *stretchers[(size_t) v.stretch];
+    const float target = dbToGain (slotSettings[(size_t) v.slot].gainDb.load (std::memory_order_relaxed));
+
+    for (int i = 0; i < n; ++i)
+    {
+        if (s.outRead >= kStretchChunk)
+        {
+            // Generate the next fixed-size chunk, so the result never depends on the host's block size.
+            if (v.tailRemaining == 0) { freeVoice (v); return; }
+            v.inAcc += kStretchChunk * v.inRate;
+            const int nIn = std::min (kStretchMaxInput, (int) v.inAcc);
+            v.inAcc -= nIn;
+            fillStretchInput (v, s, nIn);
+            float* ins[2]  = { s.in[0].data(), s.in[1].data() };
+            float* outs[2] = { s.out[0], s.out[1] };
+            s.stretcher.process (ins, nIn, outs, kStretchChunk);
+            s.outRead = 0;
+
+            // The stretcher reads ahead of what it plays by the pre-roll, so once the input has
+            // run out there is still that much (in output time) to come.
+            if (! v.loop && v.tailRemaining < 0 && (double) v.inPos >= v.regionEnd)
+                v.tailRemaining = v.stretchLag + 2 * kStretchChunk;
+            if (v.tailRemaining > 0)
+                v.tailRemaining = std::max<long long> (0, v.tailRemaining - kStretchChunk);
+        }
+
+        if (v.gateRemaining > 0 && --v.gateRemaining == 0) releaseVoiceSteps (v, v.releaseOnGateStep);
+        if (v.releasing)
+        {
+            v.env -= v.releaseStep;
+            if (v.env <= 0.0f) { freeVoice (v); return; }
+        }
+        else if (v.env < 1.0f)
+        {
+            v.env = std::min (1.0f, v.env + v.fadeInStep);
+        }
+        v.slotGain += clampT (target - v.slotGain, -slotGainStep, slotGainStep);
+
+        const float g = v.env * v.slotGain;
+        L[i] += s.out[0][s.outRead] * v.gainL * g;
+        R[i] += s.out[1][s.outRead] * v.gainR * g;
+        ++s.outRead;
     }
 }
 
@@ -251,37 +601,8 @@ void Engine::renderVoices (float* L, float* R, int n) noexcept
     for (auto& v : voices)
     {
         if (v.sample == nullptr) continue;
-
-        const SampleData& s = *v.sample;
-        const float* dl = s.left();
-        const float* dr = s.right();
-        const long long frames = s.numFrames;
-        const double last = (double) (frames - 1);
-
-        for (int i = 0; i < n; ++i)
-        {
-            if (v.pos >= last) { v.sample = nullptr; break; }
-
-            if (v.releasing)
-            {
-                v.env -= v.releaseStep;
-                if (v.env <= 0.0f) { v.sample = nullptr; break; }
-            }
-            else if (v.env < 1.0f)
-            {
-                v.env = std::min (1.0f, v.env + fadeInStep);
-            }
-
-            const float remaining = (float) ((last - v.pos) / v.inc);
-            const float endGain = remaining < endFadeSamples ? remaining / endFadeSamples : 1.0f;
-            const float g = v.env * endGain;
-
-            const float sl = readCubic (dl, frames, v.pos);
-            const float sr = (dr == dl) ? sl : readCubic (dr, frames, v.pos);
-            L[i] += sl * v.gainL * g;
-            R[i] += sr * v.gainR * g;
-            v.pos += v.inc;
-        }
+        if (v.stretch >= 0) renderStretchVoice (v, L, R, n);
+        else                renderTapeVoice (v, L, R, n);
     }
 }
 
@@ -314,6 +635,7 @@ void Engine::handleTransport() noexcept
         for (auto& v : voices)
             if (v.sample != nullptr && v.chokeGroup != kAuditionGroup)
                 releaseVoice (v, kStopSeconds);
+        for (auto& r : ratchets) r.active = false;
         column = -1;
         playheadColumn.store (-1, std::memory_order_relaxed);
     }
@@ -336,34 +658,62 @@ void Engine::process (float* L, float* R, int n) noexcept
     {
         const AuditionRequest& a = fifo[(size_t) r];
         if (a.slot >= 0 && a.slot < kNumSlots)
-            startVoice (a.slot, kAuditionGroup, { true, a.volume, a.pan, a.pitch });
+            startVoice (a.slot, kAuditionGroup, { true, a.volume, a.pan, a.pitch, 1.0f, -1 }, 1.0,
+                        (long long) (kAuditionGateSeconds * sampleRate));
         fifoRead.store ((r + 1) % kFifoSize, std::memory_order_release);
     }
 
-    // Tempo / quantize changes keep the current position inside the step.
+    // Tempo / quantize changes keep the current position inside the step (and inside repeats).
     const double sps = std::max (1.0, getSamplesPerStep());
     if (lastSamplesPerStep > 0.0 && sps != lastSamplesPerStep && wasPlaying && column >= 0)
-        samplesToNextStep *= sps / lastSamplesPerStep;
+    {
+        const double k = sps / lastSamplesPerStep;
+        samplesToNextStep *= k;
+        for (auto& r : ratchets)
+            if (r.active) { r.samplesUntil *= k; r.interval *= k; }
+    }
     lastSamplesPerStep = sps;
 
-    // Render in segments split exactly at step boundaries (sample-accurate triggering).
+    // Render in segments split exactly at step boundaries and repeat hits (sample-accurate).
+    // The tiny tolerance makes an event that falls exactly on a sample fire on that sample.
     int i = 0;
     while (i < n)
     {
-        // The tiny tolerance makes a boundary that falls exactly on a sample fire on that
-        // sample, whatever rounding the running sum picked up.
-        if (wasPlaying && samplesToNextStep <= 1.0e-6)
+        if (wasPlaying)
         {
-            column = (column + 1) % kNumSteps;
-            fireColumn (column);
-            samplesToNextStep += sps;
+            if (samplesToNextStep <= kEps)
+            {
+                column = (column + 1) % kNumSteps;
+                fireColumn (column, sps);
+                samplesToNextStep += sps;
+            }
+            for (int row = 0; row < kNumRows; ++row)
+            {
+                auto& r = ratchets[(size_t) row];
+                if (r.active && r.samplesUntil <= kEps)
+                {
+                    triggerCell (row, r.cell, 1.0, r.gate);
+                    r.samplesUntil += r.interval;
+                    if (--r.remaining <= 0) r.active = false;
+                }
+            }
         }
+
         int seg = n - i;
         if (wasPlaying)
-            seg = std::min (seg, std::max (1, (int) std::ceil (samplesToNextStep - 1.0e-6)));
+        {
+            seg = std::min (seg, std::max (1, (int) std::ceil (samplesToNextStep - kEps)));
+            for (const auto& r : ratchets)
+                if (r.active) seg = std::min (seg, std::max (1, (int) std::ceil (r.samplesUntil - kEps)));
+        }
 
         renderVoices (L + i, R + i, seg);
-        if (wasPlaying) samplesToNextStep -= seg;
+        if (wasPlaying)
+        {
+            samplesToNextStep -= seg;
+            for (auto& r : ratchets)
+                if (r.active) r.samplesUntil -= seg;
+        }
         i += seg;
     }
 

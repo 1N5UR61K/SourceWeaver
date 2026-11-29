@@ -23,7 +23,23 @@ A 32 × 32 grid sample sequencer. Columns = time (32 steps = 2 bars at 1/16), ro
   and Alt-click to go back to 120.
 - Brightness = volume, colour = pitch (blue/purple lower, teal normal, orange higher), the dark tick = pan.
 
-Not in Phase 1 yet: saving, probability, per-step timing, slot settings and MIDI. See `PLAN.md`, section 13.
+- **Mono** (next to the tools): only one step per column. Drawing a step removes the others in that column.
+
+## Phase 2: shaping sounds and timing
+- **Sound panel** (right side): click a row name to pick which sound it shows.
+  - Waveform with **trim handles** (drag them; double-click to reset).
+  - **One-shot / Loop**: a looped sound repeats between the handles for as long as the step lasts.
+  - **Tape / Independent**: Tape = pitch changes speed (like a sampler). Independent = pitch and length are
+    separate (time-stretcher).
+  - **Cut / Overlap** (+ max notes): whether a new note stops the previous one in that row.
+  - **Gain**, **Fade in**, **Fade out**.
+- **Chance** per step: how likely it is to play each time round. A dot in the step's corner shows it.
+- **Timing** per step: shorter than the grid = the step **repeats** inside its column (dashes along the
+  bottom). Longer than the grid = the sound is **stretched** (a bar along the bottom).
+- Set them with the **Timing** and **Chance** tools (click or drag over steps, right-click to reset),
+  or Ctrl-click a step for its pop-up. The Timing tool also has *Random repeat / stretch* choices.
+
+Not in yet: saving, the Select/Move/Line/Function/Mutate/Curve tools, and MIDI. See `PLAN.md`, section 13.
 
 ## For developers
 ```

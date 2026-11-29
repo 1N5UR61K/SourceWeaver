@@ -1,5 +1,6 @@
 #include "GridView.h"
 #include "Look.h"
+#include "source/Timing.h"
 
 using src::kNumSteps;
 using src::kNumRows;
@@ -53,6 +54,7 @@ void GridView::paint (juce::Graphics& g)
     const float gap = cellSize >= 6.0f ? 1.0f : 0.0f;
     const float inner = cellSize - gap;
     const int playCol = proc.getEngine().getPlayheadColumn();
+    const double stepBeats = src::getNoteLength (proc.getEngine().getQuantizeIndex()).beats;
 
     for (int row = 0; row < kNumRows; ++row)
     {
@@ -78,6 +80,34 @@ void GridView::paint (juce::Graphics& g)
                 const float tx = x + (c.pan + 1.0f) * 0.5f * (inner - tickW);
                 g.setColour (juce::Colours::black.withAlpha (0.55f));
                 g.fillRect (tx, y + inner * 0.2f, tickW, inner * 0.6f);
+
+                // Chance below 100 %: a corner dot that gets fainter as the chance drops.
+                if (c.probability < 0.995f)
+                {
+                    const float d = juce::jmax (3.0f, inner * 0.24f);
+                    g.setColour (juce::Colours::white.withAlpha (0.35f + 0.6f * (1.0f - c.probability)));
+                    g.fillEllipse (x + inner - d - 1.0f, y + 1.0f, d, d);
+                }
+
+                // Own timing: dashes along the bottom for repeats, a solid bar for stretch.
+                if (c.timing >= 0)
+                {
+                    const double ratio = src::getNoteLength (c.timing).beats / stepBeats;
+                    const float h = juce::jmax (2.0f, inner * 0.13f);
+                    g.setColour (juce::Colours::black.withAlpha (0.7f));
+                    if (ratio < 0.999)
+                    {
+                        const int hits = juce::jlimit (2, 8, (int) std::floor (1.0 / ratio + 1.0e-9));
+                        const float w = inner / (float) (hits * 2 - 1);
+                        for (int k = 0; k < hits; ++k)
+                            g.fillRect (x + (float) (k * 2) * w, y + inner - h, w, h);
+                    }
+                    else if (ratio > 1.001)
+                    {
+                        g.fillRect (x, y + inner - h, inner, h);
+                        g.fillRect (x + inner - h, y + inner - h * 2.5f, h, h * 2.5f);
+                    }
+                }
             }
 
             const float f = flash[(size_t) (row * kNumSteps + col)];
@@ -154,7 +184,49 @@ void GridView::eraseAt (int row, int col)
                 pattern.set (r, c, {});
 }
 
-void GridView::applyAlongLine (int r0, int c0, int r1, int c1, bool erase)
+int GridView::pickTiming()
+{
+    if (timingChoice >= -1) return timingChoice;
+
+    // Random choices: pick a note length shorter (repeat) and/or longer (stretch) than the grid.
+    const double stepBeats = src::getNoteLength (proc.getEngine().getQuantizeIndex()).beats;
+    juce::Array<int> options;
+    for (int i = 0; i < src::getNumNoteLengths(); ++i)
+    {
+        const double ratio = src::getNoteLength (i).beats / stepBeats;
+        const bool shorter = ratio < 0.999 && ratio >= 1.0 / 8.0;   // up to 8 repeats per step
+        const bool longer  = ratio > 1.001 && ratio <= 8.0;         // up to 8x stretch
+        if ((timingChoice == kTimingRandomRepeat && shorter)
+            || (timingChoice == kTimingRandomStretch && longer)
+            || (timingChoice == kTimingRandomAny && (shorter || longer)))
+            options.add (i);
+    }
+    return options.isEmpty() ? -1 : options[random.nextInt (options.size())];
+}
+
+void GridView::applyAt (int row, int col)
+{
+    switch (gesture)
+    {
+        case Gesture::paint: placeCell (row, col); return;
+        case Gesture::erase: eraseAt (row, col);   return;
+        default: break;
+    }
+
+    auto c = pattern.get (row, col);
+    if (! c.active) return;   // timing and chance only change steps that exist
+    switch (gesture)
+    {
+        case Gesture::setTiming:   c.timing = pickTiming(); break;
+        case Gesture::resetTiming: c.timing = -1; break;
+        case Gesture::setChance:   c.probability = chanceValue; break;
+        case Gesture::resetChance: c.probability = 1.0f; break;
+        default: return;
+    }
+    pattern.set (row, col, c);
+}
+
+void GridView::applyAlongLine (int r0, int c0, int r1, int c1)
 {
     // Bresenham line so fast drags don't leave gaps.
     int dr = std::abs (r1 - r0), dc = std::abs (c1 - c0);
@@ -163,7 +235,7 @@ void GridView::applyAlongLine (int r0, int c0, int r1, int c1, bool erase)
     int r = r0, c = c0;
     for (;;)
     {
-        if (erase) eraseAt (r, c); else placeCell (r, c);
+        applyAt (r, c);
         if (r == r1 && c == c1) break;
         const int e2 = 2 * err;
         if (e2 > -dr) { err -= dr; c += sc; }
@@ -181,7 +253,15 @@ void GridView::mouseDown (const juce::MouseEvent& e)
     auto& history = proc.getHistory();
     history.begin();
 
-    if (e.mods.isPopupMenu() || tool == Tool::erase)
+    if (tool == Tool::timing || tool == Tool::chance)
+    {
+        // Paint a timing / chance onto existing steps; right-click puts them back to normal.
+        const bool reset = e.mods.isPopupMenu();
+        gesture = tool == Tool::timing ? (reset ? Gesture::resetTiming : Gesture::setTiming)
+                                       : (reset ? Gesture::resetChance : Gesture::setChance);
+        applyAt (row, col);
+    }
+    else if (e.mods.isPopupMenu() || tool == Tool::erase)
     {
         gesture = Gesture::erase;
         eraseAt (row, col);
@@ -242,10 +322,10 @@ void GridView::mouseDrag (const juce::MouseEvent& e)
         pattern.set (editRow, editCol, c);
         if (onHover) onHover (editRow, editCol);
     }
-    else if (gesture == Gesture::paint || gesture == Gesture::erase)
+    else if (gesture != Gesture::none)
     {
         if (row != lastRow || col != lastCol)
-            applyAlongLine (lastRow, lastCol, row, col, gesture == Gesture::erase);
+            applyAlongLine (lastRow, lastCol, row, col);
         lastRow = row; lastCol = col;
         hoverRow = row; hoverCol = col;
         if (onHover) onHover (row, col);
