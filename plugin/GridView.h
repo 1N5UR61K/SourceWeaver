@@ -17,6 +17,8 @@ public:
     void setEraserSize (int cells)      { eraserSize = juce::jlimit (1, 16, cells); }
     void setVariation (float amount01)  { variation = juce::jlimit (0.0f, 1.0f, amount01); }
     void setGuide (bool on)             { guide = on; repaint(); }
+    /** Mono: drawing allows only one step per column (the newest one wins). */
+    void setMono (bool on)              { mono = on; }
 
     /** Called with (row, column) under the mouse, or (-1, -1) when it leaves. */
     std::function<void (int, int)> onHover;
@@ -53,6 +55,7 @@ private:
     int eraserSize = 1;
     float variation = 0.0f;
     bool guide = true;
+    bool mono = false;
 
     float cellSize = 10.0f;
     juce::Point<float> origin;

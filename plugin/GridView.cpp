@@ -126,6 +126,11 @@ void GridView::placeCell (int row, int col)
     auto existing = pattern.get (row, col);
     if (existing.active) return;
 
+    // Mono: only one step per column, so drawing a new one removes the others in that column.
+    if (mono)
+        for (int r = 0; r < kNumRows; ++r)
+            if (r != row) pattern.set (r, col, {});
+
     const auto r = [this] { return random.nextFloat() * 2.0f - 1.0f; };
     src::CellValue c;
     c.active = true;

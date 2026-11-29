@@ -178,6 +178,12 @@ SourcererEditor::SourcererEditor (SourcererProcessor& p)
     drawButton.onClick  = [this] { selectTool (GridView::Tool::draw); };
     eraseButton.onClick = [this] { selectTool (GridView::Tool::erase); };
 
+    monoButton.setClickingTogglesState (true);
+    monoButton.setTooltip ("Mono: only one step per column. Drawing a step removes any other step\n"
+                           "in that column, so each moment plays a single sound (good for melodies and wave sequences).");
+    monoButton.onClick = [this] { grid.setMono (monoButton.getToggleState()); };
+    addAndMakeVisible (monoButton);
+
     styleLabel (eraserLabel, "Size");
     addAndMakeVisible (eraserLabel);
     eraserSize.setSliderStyle (juce::Slider::LinearHorizontal);
@@ -279,6 +285,8 @@ void SourcererEditor::resized()
     drawButton.setBounds (tools.removeFromLeft (60));
     tools.removeFromLeft (4);
     eraseButton.setBounds (tools.removeFromLeft (60));
+    tools.removeFromLeft (8);
+    monoButton.setBounds (tools.removeFromLeft (54));
     eraserLabel.setBounds (tools.removeFromLeft (38));
     eraserSize.setBounds (tools.removeFromLeft (110));
     variationLabel.setBounds (tools.removeFromLeft (66));

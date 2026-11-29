@@ -89,7 +89,7 @@ private:
     juce::TextButton sourceButton { "Source" };
     juce::Slider volume;
 
-    juce::TextButton drawButton { "Draw" }, eraseButton { "Eraser" };
+    juce::TextButton drawButton { "Draw" }, eraseButton { "Eraser" }, monoButton { "Mono" };
     juce::Label eraserLabel, variationLabel;
     juce::Slider eraserSize, variation;
     juce::TextButton clearGridButton { "Clear Grid" };
