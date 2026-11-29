@@ -164,8 +164,8 @@ void SourcererProcessor::clearSlot (int slot)
 {
     if (! juce::isPositiveAndBelow (slot, src::kNumSlots)) return;
     engine.setSample (slot, nullptr);
-    slotNames[(size_t) slot] = {};
-    slotFiles[(size_t) slot] = {};
+    slotNames[(size_t) slot] = juce::String();
+    slotFiles[(size_t) slot] = juce::File();
     sendChangeMessage();
 }
 
@@ -174,8 +174,8 @@ void SourcererProcessor::clearSource()
     for (int s = 0; s < src::kNumSlots; ++s)
     {
         engine.setSample (s, nullptr);
-        slotNames[(size_t) s] = {};
-        slotFiles[(size_t) s] = {};
+        slotNames[(size_t) s] = juce::String();
+        slotFiles[(size_t) s] = juce::File();
     }
     sendChangeMessage();
 }
