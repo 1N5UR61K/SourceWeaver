@@ -77,10 +77,10 @@ bool SourcererProcessor::isAudioFile (const juce::File& f) const
     return f.existsAsFile() && f.hasFileExtension ("wav;aif;aiff;flac");
 }
 
-juce::Array<juce::File> SourcererProcessor::findAudioFiles (const juce::File& folder) const
+juce::Array<juce::File> SourcererProcessor::findAudioFiles (const juce::File& folder, bool includeSubfolders) const
 {
     juce::Array<juce::File> result;
-    for (const auto& entry : juce::RangedDirectoryIterator (folder, false, "*", juce::File::findFiles))
+    for (const auto& entry : juce::RangedDirectoryIterator (folder, includeSubfolders, "*", juce::File::findFiles))
         if (isAudioFile (entry.getFile()))
             result.add (entry.getFile());
 
@@ -133,7 +133,7 @@ int SourcererProcessor::addFiles (const juce::Array<juce::File>& files, juce::St
         while (slot < src::kNumSlots && ! isSlotEmpty (slot)) ++slot;
         if (slot >= src::kNumSlots)
         {
-            errors.add ("The Source is full (64 slots), so some files were skipped.");
+            errors.add ("The Source is full (" + juce::String (src::kNumSlots) + " slots), so some files were skipped.");
             break;
         }
         const auto err = loadIntoSlot (slot, f);
@@ -156,6 +156,90 @@ int SourcererProcessor::loadFilesAt (int firstSlot, const juce::Array<juce::File
         const auto err = loadIntoSlot (slot, f);
         if (err.isEmpty()) { ++loaded; ++slot; }
         else errors.add (err);
+    }
+    return loaded;
+}
+
+int SourcererProcessor::randomFromFolderTree (const juce::File& folder, juce::StringArray& errors)
+{
+    auto candidates = findAudioFiles (folder, true);
+    if (candidates.isEmpty())
+    {
+        errors.add ("No audio files (.wav, .aif, .flac) in that folder or its subfolders.");
+        return 0;
+    }
+
+    // Shuffle, then take files until all slots are filled (skipping any that fail to load).
+    for (int i = candidates.size() - 1; i > 0; --i)
+        candidates.swap (i, random.nextInt (i + 1));
+
+    int slot = 0;
+    for (const auto& f : candidates)
+    {
+        if (slot >= src::kNumSlots) break;
+        if (loadIntoSlot (slot, f).isEmpty()) ++slot;
+    }
+    for (int s = slot; s < src::kNumSlots; ++s) clearSlot (s);
+
+    if (slot < src::kNumSlots)
+        errors.add ("Only found " + juce::String (slot) + " usable files, so some rows are empty.");
+    return slot;
+}
+
+juce::File SourcererProcessor::getSlicesFolder()
+{
+    return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
+        .getChildFile ("Sourcerer").getChildFile ("Waves");
+}
+
+int SourcererProcessor::sliceFileIntoSource (const juce::File& file, juce::StringArray& errors, const juce::File& outputRoot)
+{
+    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+    if (reader == nullptr) { errors.add (file.getFileName() + ": not a readable audio file."); return 0; }
+
+    const auto maxFrames = (juce::int64) (20.0 * 60.0 * reader->sampleRate);   // up to 20 minutes
+    const auto total = juce::jmin (reader->lengthInSamples, maxFrames);
+    const auto sliceLen = total / src::kNumSlots;
+    if (sliceLen < 64) { errors.add (file.getFileName() + ": too short to cut into " + juce::String (src::kNumSlots) + " slices."); return 0; }
+
+    const int channels = juce::jmin (2, (int) reader->numChannels);
+    const auto outDir = outputRoot.getChildFile (file.getFileNameWithoutExtension() + " slices");
+    if (! outDir.createDirectory())
+    {
+        errors.add ("Could not create the folder " + outDir.getFullPathName());
+        return 0;
+    }
+
+    juce::WavAudioFormat wav;
+    juce::AudioBuffer<float> buf (channels, (int) sliceLen);
+    int loaded = 0;
+    for (int s = 0; s < src::kNumSlots; ++s)
+    {
+        buf.clear();
+        reader->read (&buf, 0, (int) sliceLen, (juce::int64) s * sliceLen, true, channels > 1);
+
+        const auto out = outDir.getChildFile (file.getFileNameWithoutExtension() + " "
+                                              + juce::String (s + 1).paddedLeft ('0', 2) + ".wav");
+        out.deleteFile();
+        std::unique_ptr<juce::OutputStream> stream (new juce::FileOutputStream (out));
+        if (! static_cast<juce::FileOutputStream*> (stream.get())->openedOk())
+        {
+            errors.add ("Could not write " + out.getFullPathName());
+            continue;
+        }
+        auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions()
+                                                       .withSampleRate (reader->sampleRate)
+                                                       .withNumChannels (channels)
+                                                       .withBitsPerSample (24));
+        if (writer == nullptr || ! writer->writeFromAudioSampleBuffer (buf, 0, buf.getNumSamples()))
+        {
+            errors.add ("Could not write " + out.getFullPathName());
+            continue;
+        }
+        writer.reset();   // closes the file
+
+        const auto err = loadIntoSlot (s, out);
+        if (err.isEmpty()) ++loaded; else errors.add (err);
     }
     return loaded;
 }

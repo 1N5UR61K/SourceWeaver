@@ -1,8 +1,13 @@
 #include "GridView.h"
 #include "Look.h"
 
-using src::kNumCols;
+using src::kNumSteps;
 using src::kNumRows;
+
+namespace
+{
+constexpr int kGuideArea = 8;   // the guide splits the 32 x 32 grid into 4 x 4 areas of 8 x 8
+}
 
 GridView::GridView (SourcererProcessor& p)
     : proc (p), pattern (p.getEngine().getPattern())
@@ -16,8 +21,8 @@ GridView::GridView (SourcererProcessor& p)
 void GridView::resized()
 {
     const float side = (float) juce::jmin (getWidth(), getHeight());
-    cellSize = std::floor (side / (float) kNumCols);
-    const float used = cellSize * (float) kNumCols;
+    cellSize = std::floor (side / (float) kNumSteps);
+    const float used = cellSize * (float) kNumSteps;
     origin = { std::floor (((float) getWidth() - used) * 0.5f), std::floor (((float) getHeight() - used) * 0.5f) };
 }
 
@@ -31,7 +36,7 @@ bool GridView::cellAt (juce::Point<float> p, int& row, int& col) const
 {
     col = (int) std::floor ((p.x - origin.x) / cellSize);
     row = (int) std::floor ((p.y - origin.y) / cellSize);
-    return row >= 0 && row < kNumRows && col >= 0 && col < kNumCols;
+    return row >= 0 && row < kNumRows && col >= 0 && col < kNumSteps;
 }
 
 void GridView::updateCursor()
@@ -51,7 +56,7 @@ void GridView::paint (juce::Graphics& g)
 
     for (int row = 0; row < kNumRows; ++row)
     {
-        for (int col = 0; col < kNumCols; ++col)
+        for (int col = 0; col < kNumSteps; ++col)
         {
             const float x = origin.x + (float) col * cellSize;
             const float y = origin.y + (float) row * cellSize;
@@ -59,7 +64,7 @@ void GridView::paint (juce::Graphics& g)
 
             if (! c.active)
             {
-                const bool alt = guide && (((row / 16) + (col / 16)) % 2 == 1);
+                const bool alt = guide && (((row / kGuideArea) + (col / kGuideArea)) % 2 == 1);
                 g.setColour (alt ? look::cellOffAlt : look::cellOff);
                 g.fillRect (x, y, inner, inner);
             }
@@ -75,7 +80,7 @@ void GridView::paint (juce::Graphics& g)
                 g.fillRect (tx, y + inner * 0.2f, tickW, inner * 0.6f);
             }
 
-            const float f = flash[(size_t) (row * kNumCols + col)];
+            const float f = flash[(size_t) (row * kNumSteps + col)];
             if (f > 0.02f)
             {
                 g.setColour (juce::Colours::white.withAlpha (f * 0.75f));
@@ -84,17 +89,17 @@ void GridView::paint (juce::Graphics& g)
         }
     }
 
-    // Grid guide: beat lines every 4 steps, stronger lines around the 4x4 areas.
+    // Grid guide: beat lines every 4 steps, stronger lines around the 4 x 4 areas.
     if (guide && gap > 0.0f)
     {
-        const float used = cellSize * (float) kNumCols;
-        for (int i = 4; i < kNumCols; i += 4)
+        const float used = cellSize * (float) kNumSteps;
+        for (int i = 4; i < kNumSteps; i += 4)
         {
-            const bool bar = i % 16 == 0;
-            g.setColour (bar ? look::lineBar : look::lineBeat);
+            const bool area = i % kGuideArea == 0;
+            g.setColour (area ? look::lineBar : look::lineBeat);
             const float pos = (float) i * cellSize - 1.0f;
             g.fillRect (origin.x + pos, origin.y, 1.0f, used);
-            if (bar) g.fillRect (origin.x, origin.y + pos, used, 1.0f);
+            if (area) g.fillRect (origin.x, origin.y + pos, used, 1.0f);
         }
     }
 
@@ -140,7 +145,7 @@ void GridView::eraseAt (int row, int col)
     const int r0 = row - (size - 1) / 2, c0 = col - (size - 1) / 2;
     for (int r = r0; r < r0 + size; ++r)
         for (int c = c0; c < c0 + size; ++c)
-            if (r >= 0 && r < kNumRows && c >= 0 && c < kNumCols)
+            if (r >= 0 && r < kNumRows && c >= 0 && c < kNumSteps)
                 pattern.set (r, c, {});
 }
 
@@ -167,6 +172,10 @@ void GridView::mouseDown (const juce::MouseEvent& e)
     gesture = Gesture::none;
     if (! cellAt (e.position, row, col)) return;
 
+    // Everything one mouse gesture changes becomes a single undo step (committed on mouse up).
+    auto& history = proc.getHistory();
+    history.begin();
+
     if (e.mods.isPopupMenu() || tool == Tool::erase)
     {
         gesture = Gesture::erase;
@@ -175,6 +184,7 @@ void GridView::mouseDown (const juce::MouseEvent& e)
     else if (e.mods.isCtrlDown() || e.mods.isCommandDown())
     {
         placeCell (row, col);
+        history.commit();   // the settings pop-up records its own undo step
         if (onCellDialog) onCellDialog (row, col, getCellBounds (row, col));
     }
     else if (pattern.get (row, col).active)
@@ -200,7 +210,7 @@ void GridView::mouseDrag (const juce::MouseEvent& e)
     int row, col;
     cellAt (e.position, row, col);   // drags outside the grid stick to its edge
     row = juce::jlimit (0, kNumRows - 1, row);
-    col = juce::jlimit (0, kNumCols - 1, col);
+    col = juce::jlimit (0, kNumSteps - 1, col);
 
     if (gesture == Gesture::editAxes)
     {
@@ -241,6 +251,8 @@ void GridView::mouseDrag (const juce::MouseEvent& e)
 void GridView::mouseUp (const juce::MouseEvent&)
 {
     gesture = Gesture::none;
+    proc.getHistory().commit();
+    if (onEdited) onEdited();
 }
 
 void GridView::mouseMove (const juce::MouseEvent& e)
@@ -269,14 +281,14 @@ void GridView::timerCallback()
     if (playCol >= 0 && playCol != lastPlayhead)
     {
         // At fast tempos several columns can pass between two screen refreshes.
-        int steps = lastPlayhead < 0 ? 1 : (playCol - lastPlayhead + kNumCols) % kNumCols;
-        steps = juce::jlimit (1, kNumCols, steps);
+        int steps = lastPlayhead < 0 ? 1 : (playCol - lastPlayhead + kNumSteps) % kNumSteps;
+        steps = juce::jlimit (1, kNumSteps, steps);
         for (int s = steps - 1; s >= 0; --s)
         {
-            const int col = (playCol - s + kNumCols) % kNumCols;
+            const int col = (playCol - s + kNumSteps) % kNumSteps;
             for (int row = 0; row < kNumRows; ++row)
                 if (pattern.get (row, col).active)
-                    flash[(size_t) (row * kNumCols + col)] = 1.0f;
+                    flash[(size_t) (row * kNumSteps + col)] = 1.0f;
         }
     }
     lastPlayhead = playCol;

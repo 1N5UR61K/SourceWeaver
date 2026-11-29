@@ -35,9 +35,9 @@ void RowList::paint (juce::Graphics& g)
             g.setColour (look::panel.brighter (0.15f));
             g.fillRect (area);
         }
-        else if (row % 16 == 0 || row % 4 == 0)
+        else if (row % 8 == 0 || row % 4 == 0)
         {
-            g.setColour (look::panel.withAlpha (row % 16 == 0 ? 0.9f : 0.4f));
+            g.setColour (look::panel.withAlpha (row % 8 == 0 ? 0.9f : 0.4f));
             g.fillRect (area);
         }
 

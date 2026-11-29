@@ -5,36 +5,34 @@
 #include "RowList.h"
 #include "Look.h"
 
-/** Slider that moves in fine steps when you hold Ctrl as you start dragging. */
-class FineSlider : public juce::Slider
+/** A number you drag up/down or scroll to change, or double-click to type.
+    Hold Ctrl for fine steps. */
+class NumberBox : public juce::Label
 {
 public:
-    double fineStepPerPixel = 0.05;
+    NumberBox (double minValue, double maxValue, double coarsePerPixel, double finePerPixel);
 
-    void mouseDown (const juce::MouseEvent& e) override
-    {
-        fineDrag = e.mods.isCtrlDown() && isEnabled();
-        if (! fineDrag) { juce::Slider::mouseDown (e); return; }
-        fineStart = getValue();
-        fineAnchorX = e.position.x;
-        if (onDragStart) onDragStart();
-    }
-    void mouseDrag (const juce::MouseEvent& e) override
-    {
-        if (! fineDrag) { juce::Slider::mouseDrag (e); return; }
-        setValue (fineStart + (e.position.x - fineAnchorX) * fineStepPerPixel);
-    }
-    void mouseUp (const juce::MouseEvent& e) override
-    {
-        if (! fineDrag) { juce::Slider::mouseUp (e); return; }
-        fineDrag = false;
-        if (onDragEnd) onDragEnd();
-    }
+    void   setValue (double v, juce::NotificationType = juce::sendNotification);
+    double getValue() const { return value; }
+    void   setDefaultValue (double v) { defaultValue = v; }
+
+    std::function<void()> onValueChange;
+
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    void paint (juce::Graphics&) override;
 
 private:
-    bool fineDrag = false;
-    double fineStart = 0.0;
-    float fineAnchorX = 0.0f;
+    void textWasEdited() override;
+    juce::String format (double v) const;
+
+    double minV, maxV, coarse, fine;
+    double value = 0.0, defaultValue = 0.0, dragStart = 0.0;
+    float  anchorY = 0.0f;
+    bool   dragged = false;
 };
 
 //==============================================================================
@@ -60,10 +58,19 @@ private:
 
     void togglePlay();
     void updatePlayButton();
+    void updateUndoButtons();
+    void doUndo();
+    void doRedo();
+    void editPattern (const std::function<void()>& change);   // one undo step
+
+    void showSourceMenu();
     void chooseFiles();
     void chooseFolder();
+    void chooseRandomFolder();
+    void rerollRandom();
+    void chooseFileToSlice();
     void chooseFileForRow (int row);
-    void reportErrors (const juce::StringArray& errors);
+    void reportErrors (const juce::StringArray& errors, const juce::String& title = "Some files were not loaded");
     void confirm (const juce::String& title, const juce::String& message, const juce::String& okText,
                   std::function<void()> action);
     void setHoverText (int row, int col);
@@ -74,24 +81,25 @@ private:
     look::LookAndFeel lnf;
 
     juce::TextButton playButton { "Play" };
+    juce::TextButton undoButton { "Undo" }, redoButton { "Redo" };
     juce::TextButton guideButton { "Guide" };
     juce::Label quantizeLabel, tempoLabel, volumeLabel;
     juce::ComboBox quantize;
-    FineSlider tempo;
+    NumberBox tempo { src::kMinTempo, src::kMaxTempo, 0.5, 0.02 };
+    juce::TextButton sourceButton { "Source" };
     juce::Slider volume;
 
     juce::TextButton drawButton { "Draw" }, eraseButton { "Eraser" };
     juce::Label eraserLabel, variationLabel;
     juce::Slider eraserSize, variation;
-    juce::TextButton addFilesButton { "Add Files" }, addFolderButton { "Add Folder" },
-                     clearSourceButton { "Clear Source" }, clearGridButton { "Clear Grid" };
+    juce::TextButton clearGridButton { "Clear Grid" };
 
     RowList rowList;
     GridView grid;
     juce::String statusText;
     int lastVoiceCount = -1;
 
-    juce::File lastFolder;
+    juce::File lastFolder, randomFolder;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::TooltipWindow tooltips { this, 600 };
 

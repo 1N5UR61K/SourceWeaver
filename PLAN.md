@@ -21,9 +21,9 @@ versions will live side by side.
 ---
 
 ## 1. Concept
-A sample sequencer built on a **64 × 64 grid**. The grid is scanned continuously from left to right.
-- **Column** = when a step plays (64 columns = 4 bars at the default 1/16 grid).
-- **Row** = which sound plays (row *n* plays slot *n* of the **Source**, a kit of 64 samples).
+A sample sequencer built on a **32 × 32 grid** (changed from 64 × 64 on 2026-11-29: bigger, easier cells). The grid is scanned continuously from left to right.
+- **Column** = when a step plays (32 columns = 2 bars at the default 1/16 grid).
+- **Row** = which sound plays (row *n* plays slot *n* of the **Source**, a kit of 32 samples).
 - Each active cell has **Volume (y), Pan (x), Pitch (z), Probability** and its own **Timing** (repeat / stretch).
 - Uses: glitchy percussion, slow ambient textures, wave sequences, additive/granular-style tone clouds.
 
@@ -48,12 +48,12 @@ Instrument plugin: stereo out (optionally 16 stereo outs later for per-row routi
 ```
 Project
  ├─ Source (shared by all 16 patterns)
- │    └─ 64 Slots
+ │    └─ 32 Slots
  ├─ 16 Patterns
  │    ├─ tempo (1–360 BPM) or "sync to host"
  │    ├─ main quantize (grid step length)
- │    ├─ length: 1–64 columns (default 64), so patterns can be shortened, e.g. 48 steps for 3/4
- │    └─ 64 × 64 Cells
+ │    ├─ length: 1–32 columns (default 32), so patterns can be shortened, e.g. 24 steps for 3/4
+ │    └─ 32 × 32 Cells
  └─ global: master volume, MIDI mappings, current pattern
 ```
 
@@ -83,7 +83,7 @@ Project
 ## 4. Sound engine
 **Timing**
 - Column length = main quantize (1/16 by default). Doubling the quantize doubles the speed, as in the briefing.
-- **Pattern length** is adjustable per pattern (1–64 columns). The playhead wraps at the end, and the columns
+- **Pattern length** is adjustable per pattern (1–32 columns). The playhead wraps at the end, and the columns
   after the end are greyed out (kept, not deleted). Export WAV/MIDI uses the pattern length.
 - Sample-accurate scheduling. In a DAW, follow the host transport (position, tempo, play/stop) when the pattern is
   set to sync. Otherwise use the pattern tempo.
@@ -112,8 +112,8 @@ Project
 Create a Source in 4 ways (with sample audition while browsing):
 1. **Add files** → fill the first free slots.
 2. **Add folder** → every .wav in the folder fills the free slots.
-3. **Random from folder tree** → scan the folder and its subfolders, then pick 64 at random.
-4. **Slice one long file** → cut it into 64 equal slices, saved as .wav files and assigned to the 64 slots.
+3. **Random from folder tree** → scan the folder and its subfolders, then pick 32 at random (replaces the whole Source; a "Re-roll" menu item picks again from the same folder).
+4. **Slice one long file** → cut it into 32 equal slices, saved as .wav files (in `Documents/Sourcerer/Waves/<name> slices/`) and assigned to the 32 slots.
 
 **"Slice longer samples to grid"** is a checkbox for options 1–3. Any sample longer than a chosen length (1 step /
 1 beat / 1 bar of the current grid) is cut into slices of that length, and the slices fill the following free slots
@@ -126,11 +126,11 @@ references the wave files only), **Load Source** (also by dropping a `.src` file
 ---
 
 ## 6. Main window
-- **Top bar:** Play, Record (standalone), Grid guide on/off (4×4 areas), Quantize (scrollable), Pattern length, Undo/Redo,
-  Source, Patterns, New/Save/Load Pattern, Export WAV, Export MIDI, Tempo slider (1–360, Ctrl for fine), Volume.
+- **Top bar:** Play, Record (standalone), Undo/Redo, Grid guide on/off (4×4 areas of 8×8), Quantize (scrollable), Pattern length,
+  Source, Patterns, New/Save/Load Pattern, Export WAV, Export MIDI, Tempo **number box** (1–360: drag up/down or scroll, double-click to type, Ctrl for fine; no slider), Volume.
 - **Tool bar:** Draw, Line, Eraser (size 1–16), Select, Move, Function, Mutate, Drum Pattern, Curve,
   Repeat/Stretch, plus the shared **Variation %** control.
-- **The grid:** a fast custom-drawn 64×64 view. Brightness shows volume, a small tick shows pan, colour tint shows
+- **The grid:** a fast custom-drawn 32×32 view. Brightness shows volume, a small tick shows pan, colour tint shows
   pitch, a corner dot shows probability < 100 %, and a pattern mark shows a custom timing. There's a playhead
   column, and cells flash when they fire.
 - **Editing a cell's axes:** drag on an active cell. Up/down = volume, left/right = pan, Alt + drag = pitch.
@@ -174,7 +174,7 @@ Goal: endless new patterns that *behave* like real drum-machine patterns.
 1. Choose a style (or "Any"), Density, and Wildness (how far to depart from the typical).
 2. Roll each role's 16 steps from the probability tables, then apply musical rules (anchor the backbeat in most
    styles, avoid kick+snare clashes unless the style does it, keep hats regular).
-3. Build 4 bars (64 columns): bar 1 = A, bar 2 = A or A′, bar 3 = A or B, bar 4 = a variation or a **fill** from the
+3. Build 2 bars (32 columns): bar 1 = A, bar 2 = A, A′, B, or a variation ending in a **fill** from the
    Rolls family. Add occasional ratchets (Repeat timing) and ghost notes (low volume).
 4. **Role → row mapping:** slots are auto-tagged by file name (kick/bd, snare/sd, clap, hat, ride, crash, tom,
    rim, cowbell, shaker…) and the owner can override a tag in the Source window. Untagged rows are left alone.
@@ -185,7 +185,7 @@ Goal: endless new patterns that *behave* like real drum-machine patterns.
 ## 9. MIDI
 - **Note input** (optional): incoming notes switch cells on at the current playhead column, with velocity → volume.
   Row selection works by note number, or by MIDI channel as in the briefing: channels 1–16 address 16 rows, and a
-  **Bank** switch (1–4) moves to the next set of 16, so all 64 rows can be reached.
+  **Bank** switch (1–2) moves to the next set of 16, so all 32 rows can be reached.
 - **CC → y / x / z** of the selected cells (or of the row addressed by the channel).
 - **MIDI Learn everywhere:** right-click any control → Learn → move a knob or fader. Mappings are saved with the
   project and the plugin state.
@@ -206,7 +206,7 @@ Goal: endless new patterns that *behave* like real drum-machine patterns.
 ## 11. Export & recording
 - **Export WAV:** renders exactly one pattern offline (faster than real time) at 44.1/48 kHz and 16/24/32-bit
   stereo. Tails can optionally be included.
-- **Export MIDI:** format 1, with 64 tracks (one per row) named after the slots, one pattern long.
+- **Export MIDI:** format 1, with 32 tracks (one per row) named after the slots, one pattern long.
 - **Drag & drop:** drag the WAV or MIDI export straight from the plugin into a DAW track.
 - **Record (standalone):** records the live output to `Output/`.
 
@@ -222,10 +222,10 @@ Goal: endless new patterns that *behave* like real drum-machine patterns.
 ## 13. Build phases (each ends with a test version for the owner)
 | # | Phase | The owner can… |
 |---|---|---|
-| 1 | Engine + grid + basic Source (add files/folder), Draw/Erase, per-cell volume/pan/pitch, tempo, quantize, play | draw patterns and hear them |
+| 1 ✅ | Engine + 32×32 grid + all 4 Source creation modes, Draw/Erase, per-cell volume/pan/pitch, tempo, quantize, play, **Undo/Redo**, tooltips | draw patterns and hear them |
 | 2 | Slot settings (one-shot/loop, Tape/Independent pitch, Cut/Overlap, fades, trim), probability, Repeat/Stretch timing | shape sounds and timing |
-| 3 | Select / Move / Line / Function / Mutate / Curve tools, Undo/Redo, tooltips | edit fast, perform live |
-| 4 | 16 patterns + pattern window, pattern length, host sync, save/load (pattern, source, project), plugin state, all 4 Source creation modes, slice-to-grid | build full projects |
+| 3 | Select / Move / Line / Function / Mutate / Curve tools | edit fast, perform live |
+| 4 | 16 patterns + pattern window, pattern length, host sync, save/load (pattern, source, project), plugin state, slice-to-grid | build full projects |
 | 5 | Drum generator (statistics learned from the book) | generate endless beats |
 | 6 | MIDI note/CC input, banks, MIDI Learn, Export WAV/MIDI, drag & drop, standalone recording, preferences | integrate with DAW and controllers |
 | 7 | Mac + Linux builds, polish, performance pass | use it everywhere |
@@ -235,8 +235,11 @@ Goal: endless new patterns that *behave* like real drum-machine patterns.
 
 ## 14. Decisions confirmed by the owner (2026-11-29)
 1. Slice to grid: long samples are cut into pieces that fill the next free slots (§5).
-2. MIDI channels 1–16 address **rows**, with 4 banks reaching all 64.
+2. MIDI channels 1–16 address **rows**, with 2 banks reaching all 32.
 3. Pitch range ±24 semitones.
-4. Patterns are **shortenable** (1–64 columns per pattern).
+4. Patterns are **shortenable** (1–32 columns per pattern).
 5. Name: **Sourcerer**.
 6. Formats: VST3, AU, Standalone; Windows first, then Mac and Linux. No AAX.
+7. Grid is **32 × 32** (32 sounds × 32 steps), not 64 × 64.
+8. Tempo is a number box (drag / scroll / type), not a slider.
+9. Undo/Redo and all 4 Source creation modes were moved into Phase 1.

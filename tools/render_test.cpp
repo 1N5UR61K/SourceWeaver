@@ -128,12 +128,12 @@ void testTiming (double sr, float bpm, const char* quant)
     e.setTempo (bpm);
     e.setQuantizeIndex (findNoteLength (quant));
     e.setSample (0, makeSample (sr, 0.002, 1, genMarker));   // shorter than any step tested
-    for (int c = 0; c < kNumCols; ++c) e.getPattern().set (0, c, on());
+    for (int c = 0; c < kNumSteps; ++c) e.getPattern().set (0, c, on());
     e.setPlaying (true);
 
     const double sps = e.getSamplesPerStep();
     // Stop just before the pattern loops back to step 1.
-    const Stereo out = render (e, (long long) std::ceil (sps * 64 - 1e-6), 333);
+    const Stereo out = render (e, (long long) std::ceil (sps * kNumSteps - 1e-6), 333);
 
     int found = 0, worst = 0;
     bool silent = true;
@@ -149,9 +149,9 @@ void testTiming (double sr, float bpm, const char* quant)
         silent = ! nz;
     }
     char buf[160];
-    std::snprintf (buf, sizeof buf, "timing %.0f BPM %s @%.0f Hz: %d/64 onsets, worst error %d samples",
-                   (double) bpm, quant, sr, found, worst);
-    check (found == 64 && worst == 0, buf);
+    std::snprintf (buf, sizeof buf, "timing %.0f BPM %s @%.0f Hz: %d/%d onsets, worst error %d samples",
+                   (double) bpm, quant, sr, found, kNumSteps, worst);
+    check (found == kNumSteps && worst == 0, buf);
 }
 
 void buildBeat (Engine& e, double sr)
@@ -161,7 +161,7 @@ void buildBeat (Engine& e, double sr)
     e.setSample (2, makeSample (44100.0, 0.08, 2, genHat));   // different sample rate on purpose
     e.setSample (3, makeSample (sr, 3.0, 2, genPad));
     auto& p = e.getPattern();
-    for (int c = 0; c < kNumCols; ++c)
+    for (int c = 0; c < kNumSteps; ++c)
     {
         if (c % 4 == 0) p.set (0, c, on (0.95f));
         if (c % 8 == 4) p.set (1, c, on (0.8f, 0.1f));
@@ -182,7 +182,7 @@ void testBeatAndBlockSizes (double sr)
         e.setTempo (123.4f);
         buildBeat (e, sr);
         e.setPlaying (true);
-        const Stereo out = render (e, (long long) (e.getSamplesPerStep() * 64 * 2), b);
+        const Stereo out = render (e, (long long) (e.getSamplesPerStep() * kNumSteps * 2), b);
         if (ref.L.empty())
         {
             ref = out;
@@ -212,12 +212,12 @@ void testStress (double sr)
     for (int s = 0; s < kNumSlots; ++s)
         e.setSample (s, makeSample (sr, 0.25 + 0.01 * s, s % 2 + 1, s % 3 == 0 ? genKick : (s % 3 == 1 ? genPad : genHat)));
     for (int r = 0; r < kNumRows; ++r)
-        for (int c = 0; c < kNumCols; ++c)
+        for (int c = 0; c < kNumSteps; ++c)
             e.getPattern().set (r, c, on (1.0f, (r % 2 ? 1.0f : -1.0f), (c % 2) ? kMaxPitch : kMinPitch));
     e.setMasterVolume (1.0f);
     e.setPlaying (true);
     const Stereo out = render (e, (long long) sr * 3, 256);
-    check (allFinite (out), "stress (64x64 cells, 360 BPM, 1/128, +/-24 st): no NaN/Inf");
+    check (allFinite (out), "stress (32x32 cells, 360 BPM, 1/128, +/-24 st): no NaN/Inf");
     check (peak (out) <= 1.0f, "stress: limiter keeps peak within 0 dBFS (" + std::to_string (peak (out)) + ")");
     check (rms (out) > 0.01f, "stress: not silent");
     save (out, "render_stress.wav", (int) sr);
@@ -230,7 +230,7 @@ void testClicks (double sr)
     e.prepare (sr, 128);
     e.setTempo (140.0f);
     e.setSample (0, makeSample (sr, 2.0, 1, genSine));
-    for (int c = 0; c < kNumCols; ++c) e.getPattern().set (0, c, on (1.0f, 0.0f, (c % 3) * 0.37f));
+    for (int c = 0; c < kNumSteps; ++c) e.getPattern().set (0, c, on (1.0f, 0.0f, (c % 3) * 0.37f));
     e.setPlaying (true);
     Stereo a = render (e, (long long) (e.getSamplesPerStep() * 9.5), 128);
     e.setPlaying (false);
@@ -315,11 +315,26 @@ void testAuditionAndVoices (double sr)
     Engine f;
     f.prepare (sr, 512);
     f.setSample (0, makeSample (sr, 3.0, 1, genPad));
-    for (int c = 0; c < kNumCols; ++c) f.getPattern().set (0, c, on());
+    for (int c = 0; c < kNumSteps; ++c) f.getPattern().set (0, c, on());
     f.setPlaying (true);
     render (f, (long long) (f.getSamplesPerStep() * 8.5), 512);
     check (f.getNumActiveVoices() <= 2, "cut mode: a row never piles up voices ("
            + std::to_string (f.getNumActiveVoices()) + " active)");
+}
+void testPatternState()
+{
+    // Undo/redo relies on capture/restore giving back exactly the same pattern.
+    Pattern p;
+    p.set (3, 7, on (0.3f, -0.4f, 5.5f));
+    p.set (kNumRows - 1, kNumSteps - 1, on (1.0f, 1.0f, kMinPitch));
+    const auto before = p.capture();
+    p.clear();
+    check (p.capture() != before, "undo state: clearing changes the pattern");
+    p.restore (before);
+    const auto c = p.get (3, 7);
+    check (p.capture() == before && c.active && std::fabs (c.pitch - 5.5f) < 0.001f && std::fabs (c.pan + 0.4f) < 0.0001f,
+           "undo state: restore brings back every cell exactly");
+    check (! p.get (kNumRows, 0).active && ! p.get (0, kNumSteps).active, "pattern: out-of-range cells are ignored");
 }
 } // namespace
 
@@ -338,6 +353,7 @@ int main (int argc, char** argv)
     testPitch (sr);
     testSampleSwap (sr);
     testAuditionAndVoices (sr);
+    testPatternState();
 
     std::printf (failures == 0 ? "ALL CHECKS PASSED\n" : "%d CHECK(S) FAILED\n", failures);
     return failures == 0 ? 0 : 1;

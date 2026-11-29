@@ -4,6 +4,8 @@
 CellEditor::CellEditor (SourcererProcessor& p, int r, int c)
     : proc (p), row (r), col (c), original (p.getEngine().getPattern().get (r, c))
 {
+    proc.getHistory().begin();
+
     const auto name = proc.isSlotEmpty (row) ? juce::String ("(empty slot)") : proc.getSlotName (row);
     title.setText ("Row " + juce::String (row + 1) + "  " + name + "   |   Step " + juce::String (col + 1),
                    juce::dontSendNotification);
@@ -43,6 +45,11 @@ CellEditor::CellEditor (SourcererProcessor& p, int r, int c)
     addAndMakeVisible (revert);
 
     setSize (380, 170);
+}
+
+CellEditor::~CellEditor()
+{
+    proc.getHistory().commit();
 }
 
 void CellEditor::push()

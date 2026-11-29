@@ -5,7 +5,7 @@
 #include <array>
 #include <functional>
 
-/** The 64 x 64 step grid: drawing, erasing, per-cell volume/pan/pitch dragging. */
+/** The 32 x 32 step grid: drawing, erasing, per-cell volume/pan/pitch dragging. */
 class GridView : public juce::Component, private juce::Timer
 {
 public:
@@ -20,6 +20,8 @@ public:
 
     /** Called with (row, column) under the mouse, or (-1, -1) when it leaves. */
     std::function<void (int, int)> onHover;
+    /** After each mouse gesture (so the window can refresh Undo/Redo). */
+    std::function<void()> onEdited;
     /** Ctrl-click on a cell. */
     std::function<void (int, int, juce::Rectangle<int>)> onCellDialog;
 
@@ -64,6 +66,6 @@ private:
 
     int hoverRow = -1, hoverCol = -1;
     int lastPlayhead = -1;
-    std::array<float, src::kNumRows * src::kNumCols> flash {};
+    std::array<float, src::kNumRows * src::kNumSteps> flash {};
     juce::Random random;
 };

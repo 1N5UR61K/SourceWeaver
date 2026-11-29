@@ -8,6 +8,7 @@ class CellEditor : public juce::Component
 {
 public:
     CellEditor (SourcererProcessor&, int row, int col);
+    ~CellEditor() override;   // records one undo step for everything changed in the pop-up
 
     void paint (juce::Graphics&) override;
     void resized() override;

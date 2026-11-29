@@ -8,7 +8,7 @@
 - Uses Windows, GitHub Desktop, and a DAW for testing plugins.
 
 ## The project
-- **Sourcerer**: a 64×64 grid sample sequencer. The full spec is in `PLAN.md`.
+- **Sourcerer**: a 32×32 grid sample sequencer. The full spec is in `PLAN.md`.
   Follow its phases in order, and finish each phase with a build the owner can test.
 - Later we'll integrate **Strata FX** (the owner's multi-module effects plugin, JUCE + a portable `core/` DSP library).
 

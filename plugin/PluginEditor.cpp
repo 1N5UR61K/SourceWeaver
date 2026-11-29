@@ -14,6 +14,91 @@ void styleLabel (juce::Label& l, const juce::String& text)
 }
 } // namespace
 
+//==============================================================================
+NumberBox::NumberBox (double minValue, double maxValue, double coarsePerPixel, double finePerPixel)
+    : minV (minValue), maxV (maxValue), coarse (coarsePerPixel), fine (finePerPixel)
+{
+    setEditable (false, true, false);   // double-click to type
+    setJustificationType (juce::Justification::centred);
+    setColour (juce::Label::textColourId, look::text);
+    setColour (juce::Label::backgroundColourId, look::background);
+    setColour (juce::Label::outlineColourId, look::lineBar);
+    setColour (juce::Label::backgroundWhenEditingColourId, look::background);
+    setColour (juce::Label::textWhenEditingColourId, look::text);
+    setColour (juce::Label::outlineWhenEditingColourId, look::accent);
+    setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+    setFont (juce::FontOptions (15.0f));
+}
+
+juce::String NumberBox::format (double v) const
+{
+    const double rounded = std::round (v);
+    return std::abs (v - rounded) < 0.005 ? juce::String ((int) rounded) : juce::String (v, 2);
+}
+
+void NumberBox::setValue (double v, juce::NotificationType n)
+{
+    v = juce::jlimit (minV, maxV, std::round (v * 100.0) / 100.0);
+    const bool changed = v != value;
+    value = v;
+    setText (format (v), juce::dontSendNotification);
+    if (changed && n != juce::dontSendNotification && onValueChange) onValueChange();
+}
+
+void NumberBox::mouseDown (const juce::MouseEvent& e)
+{
+    dragStart = value;
+    anchorY = e.position.y;
+    dragged = false;
+    if (e.mods.isAltDown()) setValue (defaultValue);   // Alt-click = back to default
+}
+
+void NumberBox::mouseDrag (const juce::MouseEvent& e)
+{
+    if (e.mods.isAltDown()) return;
+    const double perPixel = e.mods.isCtrlDown() ? fine : coarse;
+    dragged = true;
+    setValue (dragStart + (anchorY - e.position.y) * perPixel);
+    // Re-anchor so switching Ctrl on/off mid-drag doesn't jump.
+    dragStart = value;
+    anchorY = e.position.y;
+}
+
+void NumberBox::mouseUp (const juce::MouseEvent&) {}
+
+void NumberBox::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    juce::Label::mouseDoubleClick (e);
+}
+
+void NumberBox::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
+{
+    const float d = std::abs (w.deltaY) > std::abs (w.deltaX) ? w.deltaY : -w.deltaX;
+    if (d == 0.0f) return;
+    const double step = e.mods.isCtrlDown() ? 0.1 : 1.0;
+    setValue (value + (d > 0 ? step : -step));
+}
+
+void NumberBox::textWasEdited()
+{
+    const auto t = getText().retainCharacters ("0123456789.,").replaceCharacter (',', '.');
+    if (t.isNotEmpty()) setValue (t.getDoubleValue());
+    else setValue (value, juce::dontSendNotification);
+}
+
+void NumberBox::paint (juce::Graphics& g)
+{
+    juce::Label::paint (g);
+    // Small up/down arrows to hint that it can be dragged.
+    auto r = getLocalBounds().toFloat().removeFromRight (12.0f).reduced (2.0f, 8.0f);
+    juce::Path p;
+    p.addTriangle (r.getCentreX(), r.getY(), r.getRight(), r.getCentreY() - 1.0f, r.getX(), r.getCentreY() - 1.0f);
+    p.addTriangle (r.getX(), r.getCentreY() + 1.0f, r.getRight(), r.getCentreY() + 1.0f, r.getCentreX(), r.getBottom());
+    g.setColour (look::textDim);
+    g.fillPath (p);
+}
+
+//==============================================================================
 SourcererEditor::SourcererEditor (SourcererProcessor& p)
     : AudioProcessorEditor (p), proc (p), rowList (p), grid (p)
 {
@@ -22,14 +107,20 @@ SourcererEditor::SourcererEditor (SourcererProcessor& p)
     lastFolder = juce::File::getSpecialLocation (juce::File::userMusicDirectory);
 
     //--- top bar --------------------------------------------------------------
-    playButton.setClickingTogglesState (false);
     playButton.setTooltip ("Start / stop the sequencer (Space bar).");
     playButton.onClick = [this] { togglePlay(); };
     addAndMakeVisible (playButton);
 
+    undoButton.setTooltip ("Undo the last change to the grid (Ctrl+Z). Works while playing.");
+    undoButton.onClick = [this] { doUndo(); };
+    redoButton.setTooltip ("Redo (Ctrl+Y or Ctrl+Shift+Z).");
+    redoButton.onClick = [this] { doRedo(); };
+    addAndMakeVisible (undoButton);
+    addAndMakeVisible (redoButton);
+
     guideButton.setClickingTogglesState (true);
     guideButton.setToggleState (true, juce::dontSendNotification);
-    guideButton.setTooltip ("Show beat lines and the 4 x 4 areas (each area = 16 steps x 16 rows).");
+    guideButton.setTooltip ("Show beat lines and the 4 x 4 areas (each area = 8 steps x 8 rows).");
     guideButton.onClick = [this] { grid.setGuide (guideButton.getToggleState()); };
     addAndMakeVisible (guideButton);
 
@@ -39,23 +130,24 @@ SourcererEditor::SourcererEditor (SourcererProcessor& p)
         quantize.addItem (src::getNoteLength (i).name, i + 1);
     quantize.setSelectedId (engine.getQuantizeIndex() + 1, juce::dontSendNotification);
     quantize.setScrollWheelEnabled (true);
-    quantize.setTooltip ("Length of one step (one column). 1/16 = 4 bars across the grid.\n"
+    quantize.setTooltip ("Length of one step (one column). At 1/16 the 32 steps are 2 bars.\n"
                          "T = triplet, D = dotted. Scroll the mouse wheel over it to change quickly.");
     quantize.onChange = [this] { proc.getEngine().setQuantizeIndex (quantize.getSelectedId() - 1); };
     addAndMakeVisible (quantize);
 
     styleLabel (tempoLabel, "BPM");
     addAndMakeVisible (tempoLabel);
-    tempo.setSliderStyle (juce::Slider::LinearHorizontal);
-    tempo.setTextBoxStyle (juce::Slider::TextBoxLeft, false, 56, 22);
-    tempo.setRange (src::kMinTempo, src::kMaxTempo, 0.01);
-    tempo.setNumDecimalPlacesToDisplay (2);
     tempo.setValue (engine.getTempo(), juce::dontSendNotification);
-    tempo.setDoubleClickReturnValue (true, src::kDefaultTempo);
-    tempo.setTooltip ("Tempo, 1 to 360 BPM. Hold Ctrl while dragging for fine steps.\n"
-                      "Double-click to go back to 120. You can also type a value.");
+    tempo.setDefaultValue (src::kDefaultTempo);
+    tempo.setTooltip ("Tempo, 1 to 360 BPM.\nDrag up/down or scroll to change it (hold Ctrl for fine steps).\n"
+                      "Double-click to type a value. Alt-click goes back to 120.");
     tempo.onValueChange = [this] { proc.getEngine().setTempo ((float) tempo.getValue()); };
     addAndMakeVisible (tempo);
+
+    sourceButton.setTooltip ("Fill the Source (the 32 sounds, one per row): add files or a folder,\n"
+                             "pick at random from a folder tree, or slice one long file.");
+    sourceButton.onClick = [this] { showSourceMenu(); };
+    addAndMakeVisible (sourceButton);
 
     styleLabel (volumeLabel, "Volume");
     addAndMakeVisible (volumeLabel);
@@ -107,24 +199,9 @@ SourcererEditor::SourcererEditor (SourcererProcessor& p)
     variation.onValueChange = [this] { grid.setVariation ((float) variation.getValue() / 100.0f); };
     addAndMakeVisible (variation);
 
-    addFilesButton.setTooltip ("Add audio files to the first empty rows of the Source.");
-    addFilesButton.onClick = [this] { chooseFiles(); };
-    addFolderButton.setTooltip ("Add every audio file in a folder to the empty rows of the Source.");
-    addFolderButton.onClick = [this] { chooseFolder(); };
-    clearSourceButton.setTooltip ("Remove all samples from the Source (the steps on the grid stay).");
-    clearSourceButton.onClick = [this]
-    {
-        confirm ("Clear Source", "Remove all 64 samples from the Source?\nThe steps on the grid are kept.", "Clear",
-                 [this] { proc.clearSource(); });
-    };
-    clearGridButton.setTooltip ("Remove every step from the grid (the samples stay).");
-    clearGridButton.onClick = [this]
-    {
-        confirm ("Clear Grid", "Remove every step from the grid?\n(Undo arrives in a later version.)", "Clear",
-                 [this] { proc.getEngine().getPattern().clear(); grid.repaint(); });
-    };
-    for (auto* b : { &addFilesButton, &addFolderButton, &clearSourceButton, &clearGridButton })
-        addAndMakeVisible (*b);
+    clearGridButton.setTooltip ("Remove every step from the grid (the samples stay). You can undo it.");
+    clearGridButton.onClick = [this] { editPattern ([this] { proc.getEngine().getPattern().clear(); }); };
+    addAndMakeVisible (clearGridButton);
 
     //--- grid + rows ----------------------------------------------------------
     rowList.onLoadRequest = [this] (int row) { chooseFileForRow (row); };
@@ -132,23 +209,24 @@ SourcererEditor::SourcererEditor (SourcererProcessor& p)
     addAndMakeVisible (rowList);
 
     grid.onHover = [this] (int row, int col) { setHoverText (row, col); };
+    grid.onEdited = [this] { updateUndoButtons(); };
     grid.onCellDialog = [this] (int row, int col, juce::Rectangle<int> cellArea)
     {
         auto editor = std::make_unique<CellEditor> (proc, row, col);
-        juce::CallOutBox::launchAsynchronously (std::move (editor),
-                                                getLocalArea (&grid, cellArea), this);
+        juce::CallOutBox::launchAsynchronously (std::move (editor), getLocalArea (&grid, cellArea), this);
     };
     addAndMakeVisible (grid);
 
     proc.addChangeListener (this);
     updatePlayButton();
+    updateUndoButtons();
     setHoverText (-1, -1);
     startTimerHz (15);
 
     setWantsKeyboardFocus (true);
     setResizable (true, true);
-    setResizeLimits (700, 600, 2400, 1800);
-    setSize (820, 760);
+    setResizeLimits (760, 560, 2400, 1800);
+    setSize (860, 780);
 }
 
 SourcererEditor::~SourcererEditor()
@@ -181,34 +259,31 @@ void SourcererEditor::resized()
     auto area = getLocalBounds();
 
     auto top = area.removeFromTop (kTopBar).reduced (kMargin, 6);
-    playButton.setBounds (top.removeFromLeft (70));
-    top.removeFromLeft (6);
-    guideButton.setBounds (top.removeFromLeft (60));
+    playButton.setBounds (top.removeFromLeft (64));
+    top.removeFromLeft (8);
+    undoButton.setBounds (top.removeFromLeft (52));
+    top.removeFromLeft (2);
+    redoButton.setBounds (top.removeFromLeft (52));
+    top.removeFromLeft (8);
+    guideButton.setBounds (top.removeFromLeft (56));
+    quantizeLabel.setBounds (top.removeFromLeft (40));
+    quantize.setBounds (top.removeFromLeft (78));
+    tempoLabel.setBounds (top.removeFromLeft (40));
+    tempo.setBounds (top.removeFromLeft (70));
     top.removeFromLeft (10);
-    quantizeLabel.setBounds (top.removeFromLeft (36));
-    quantize.setBounds (top.removeFromLeft (80));
-    top.removeFromLeft (10);
-    volume.setBounds (top.removeFromRight (150));
-    volumeLabel.setBounds (top.removeFromRight (56));
-    top.removeFromRight (10);
-    tempoLabel.setBounds (top.removeFromLeft (36));
-    tempo.setBounds (top);
+    sourceButton.setBounds (top.removeFromLeft (70));
+    volume.setBounds (top.removeFromRight (130));
+    volumeLabel.setBounds (top.removeFromRight (54));
 
     auto tools = area.removeFromTop (kToolBar).reduced (kMargin, 6);
     drawButton.setBounds (tools.removeFromLeft (60));
     tools.removeFromLeft (4);
     eraseButton.setBounds (tools.removeFromLeft (60));
     eraserLabel.setBounds (tools.removeFromLeft (38));
-    eraserSize.setBounds (tools.removeFromLeft (100));
+    eraserSize.setBounds (tools.removeFromLeft (110));
     variationLabel.setBounds (tools.removeFromLeft (66));
-    variation.setBounds (tools.removeFromLeft (130));
-    clearGridButton.setBounds (tools.removeFromRight (80));
-    tools.removeFromRight (4);
-    clearSourceButton.setBounds (tools.removeFromRight (90));
-    tools.removeFromRight (4);
-    addFolderButton.setBounds (tools.removeFromRight (80));
-    tools.removeFromRight (4);
-    addFilesButton.setBounds (tools.removeFromRight (74));
+    variation.setBounds (tools.removeFromLeft (150));
+    clearGridButton.setBounds (tools.removeFromRight (84));
 
     area.removeFromBottom (kStatusBar);
     area.reduce (kMargin, kMargin);
@@ -223,7 +298,14 @@ void SourcererEditor::resized()
 
 bool SourcererEditor::keyPressed (const juce::KeyPress& key)
 {
+    const auto mods = key.getModifiers();
     if (key == juce::KeyPress::spaceKey) { togglePlay(); return true; }
+    if (mods.isCommandDown() && key.getKeyCode() == 'Z')
+    {
+        if (mods.isShiftDown()) doRedo(); else doUndo();
+        return true;
+    }
+    if (mods.isCommandDown() && key.getKeyCode() == 'Y') { doRedo(); return true; }
     return false;
 }
 
@@ -241,6 +323,34 @@ void SourcererEditor::updatePlayButton()
     playButton.setButtonText (playing ? "Stop" : "Play");
     playButton.setColour (juce::TextButton::buttonColourId,
                           playing ? look::accent.darker (0.3f) : look::panel.brighter (0.1f));
+}
+
+void SourcererEditor::updateUndoButtons()
+{
+    undoButton.setEnabled (proc.getHistory().canUndo());
+    redoButton.setEnabled (proc.getHistory().canRedo());
+}
+
+void SourcererEditor::doUndo()
+{
+    if (proc.getHistory().undo()) grid.repaint();
+    updateUndoButtons();
+}
+
+void SourcererEditor::doRedo()
+{
+    if (proc.getHistory().redo()) grid.repaint();
+    updateUndoButtons();
+}
+
+void SourcererEditor::editPattern (const std::function<void()>& change)
+{
+    auto& h = proc.getHistory();
+    h.begin();
+    change();
+    h.commit();
+    grid.repaint();
+    updateUndoButtons();
 }
 
 void SourcererEditor::selectTool (GridView::Tool t)
@@ -271,6 +381,7 @@ void SourcererEditor::setHoverText (int row, int col)
 void SourcererEditor::timerCallback()
 {
     updatePlayButton();
+    updateUndoButtons();
     const int v = proc.getEngine().getNumActiveVoices();
     if (v != lastVoiceCount)
     {
@@ -285,6 +396,38 @@ void SourcererEditor::changeListenerCallback (juce::ChangeBroadcaster*)
 }
 
 //==============================================================================
+void SourcererEditor::showSourceMenu()
+{
+    juce::PopupMenu m;
+    m.addSectionHeader ("Fill the Source (" + juce::String (src::kNumSlots) + " sounds)");
+    m.addItem (1, "Add files...  (fills the empty rows)");
+    m.addItem (2, "Add folder...  (fills the empty rows)");
+    m.addItem (3, "Random from folder tree...  (replaces all)");
+    if (randomFolder.isDirectory())
+        m.addItem (4, "Re-roll random from \"" + randomFolder.getFileName() + "\"");
+    m.addItem (5, "Slice one long file into " + juce::String (src::kNumSlots) + "...  (replaces all)");
+    m.addSeparator();
+    m.addItem (6, "Clear Source");
+
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&sourceButton),
+                     [this] (int result)
+                     {
+                         switch (result)
+                         {
+                             case 1: chooseFiles(); break;
+                             case 2: chooseFolder(); break;
+                             case 3: chooseRandomFolder(); break;
+                             case 4: rerollRandom(); break;
+                             case 5: chooseFileToSlice(); break;
+                             case 6:
+                                 confirm ("Clear Source", "Remove all samples from the Source?\nThe steps on the grid are kept.",
+                                          "Clear", [this] { proc.clearSource(); });
+                                 break;
+                             default: break;
+                         }
+                     });
+}
+
 void SourcererEditor::chooseFiles()
 {
     chooser = std::make_unique<juce::FileChooser> ("Add samples to the Source", lastFolder, proc.getAudioWildcard());
@@ -320,6 +463,50 @@ void SourcererEditor::chooseFolder()
                           });
 }
 
+void SourcererEditor::chooseRandomFolder()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Pick a folder: sounds are chosen at random from it and all its subfolders",
+                                                   randomFolder.isDirectory() ? randomFolder : lastFolder);
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                          [this] (const juce::FileChooser& fc)
+                          {
+                              const auto folder = fc.getResult();
+                              if (! folder.isDirectory()) return;
+                              randomFolder = folder;
+                              rerollRandom();
+                          });
+}
+
+void SourcererEditor::rerollRandom()
+{
+    if (! randomFolder.isDirectory()) return;
+    juce::StringArray errors;
+    {
+        juce::MouseCursor::showWaitCursor();
+        proc.randomFromFolderTree (randomFolder, errors);
+        juce::MouseCursor::hideWaitCursor();
+    }
+    reportErrors (errors, "Random Source");
+}
+
+void SourcererEditor::chooseFileToSlice()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Pick one long file to cut into " + juce::String (src::kNumSlots) + " slices",
+                                                   lastFolder, proc.getAudioWildcard());
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [this] (const juce::FileChooser& fc)
+                          {
+                              const auto file = fc.getResult();
+                              if (! file.existsAsFile()) return;
+                              lastFolder = file.getParentDirectory();
+                              juce::StringArray errors;
+                              juce::MouseCursor::showWaitCursor();
+                              proc.sliceFileIntoSource (file, errors);
+                              juce::MouseCursor::hideWaitCursor();
+                              reportErrors (errors, "Slicing");
+                          });
+}
+
 void SourcererEditor::chooseFileForRow (int row)
 {
     const auto start = proc.getSlotFile (row).existsAsFile() ? proc.getSlotFile (row) : lastFolder;
@@ -337,7 +524,7 @@ void SourcererEditor::chooseFileForRow (int row)
                           });
 }
 
-void SourcererEditor::reportErrors (const juce::StringArray& errors)
+void SourcererEditor::reportErrors (const juce::StringArray& errors, const juce::String& title)
 {
     if (errors.isEmpty()) return;
     juce::StringArray shown;
@@ -345,7 +532,7 @@ void SourcererEditor::reportErrors (const juce::StringArray& errors)
     if (errors.size() > 10) shown.add ("...and " + juce::String (errors.size() - 10) + " more.");
     juce::AlertWindow::showAsync (juce::MessageBoxOptions()
                                       .withIconType (juce::MessageBoxIconType::WarningIcon)
-                                      .withTitle ("Some files were not loaded")
+                                      .withTitle (title)
                                       .withMessage (shown.joinIntoString ("\n"))
                                       .withButton ("OK")
                                       .withAssociatedComponent (this),

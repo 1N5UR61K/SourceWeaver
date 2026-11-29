@@ -40,3 +40,8 @@ target_link_libraries(Sourcerer
   PUBLIC
     juce::juce_recommended_config_flags
     juce::juce_recommended_lto_flags)
+
+option(SRC_BUILD_PLUGIN_TEST "Headless test app for the plugin classes" ON)
+if (SRC_BUILD_PLUGIN_TEST)
+  add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../tools/plugin_test ${CMAKE_BINARY_DIR}/plugin_test)
+endif()

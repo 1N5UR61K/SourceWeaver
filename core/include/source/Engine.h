@@ -15,9 +15,9 @@
 
 namespace src
 {
-constexpr int kNumRows  = 64;
-constexpr int kNumCols  = 64;
-constexpr int kNumSlots = kNumRows;
+constexpr int kNumRows   = 32;          // sounds (one Source slot each)
+constexpr int kNumSteps  = 32;          // 2 bars at the default 1/16 grid
+constexpr int kNumSlots  = kNumRows;
 constexpr int kMaxVoices = 128;
 
 constexpr float kMinPitch = -24.0f;
@@ -49,20 +49,31 @@ struct CellValue
     float pitch  = 0.0f;   // semitones, -24..+24
 };
 
-/** 64 x 64 cells, each packed into one lock-free 64-bit atomic. */
+/** 32 rows x 32 steps. Each cell is one lock-free 64-bit atomic. */
 class Pattern
 {
 public:
+    /** A plain copy of the whole pattern, used for undo/redo. */
+    struct State
+    {
+        std::array<uint64_t, kNumRows * kNumSteps> cells {};
+        bool operator== (const State& o) const { return cells == o.cells; }
+        bool operator!= (const State& o) const { return ! (*this == o); }
+    };
+
     Pattern();
-    CellValue get (int row, int col) const;
-    void      set (int row, int col, const CellValue& v);
+    CellValue get (int row, int step) const;
+    void      set (int row, int step, const CellValue& v);
     void      clear();
+
+    State capture() const;
+    void  restore (const State&);
 
     static uint64_t  pack (const CellValue& v);
     static CellValue unpack (uint64_t bits);
 
 private:
-    std::array<std::atomic<uint64_t>, kNumRows * kNumCols> cells;
+    std::array<std::atomic<uint64_t>, kNumRows * kNumSteps> cells;
 };
 
 //==============================================================================
@@ -88,7 +99,7 @@ public:
     int   getQuantizeIndex() const         { return quantizeIndex.load(); }
     void  setMasterVolume (float gain01)   { masterVolume.store (gain01); }
     float getMasterVolume() const          { return masterVolume.load(); }
-    /** Column the playhead is on, or -1 when stopped. */
+    /** Step the playhead is on (0-31), or -1 when stopped. */
     int   getPlayheadColumn() const        { return playheadColumn.load(); }
 
     //--- pattern --------------------------------------------------------------

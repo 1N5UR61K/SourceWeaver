@@ -69,21 +69,33 @@ CellValue Pattern::unpack (uint64_t b)
     return v;
 }
 
-CellValue Pattern::get (int row, int col) const
+CellValue Pattern::get (int row, int step) const
 {
-    if (row < 0 || row >= kNumRows || col < 0 || col >= kNumCols) return {};
-    return unpack (cells[(size_t) (row * kNumCols + col)].load (std::memory_order_relaxed));
+    if (row < 0 || row >= kNumRows || step < 0 || step >= kNumSteps) return {};
+    return unpack (cells[(size_t) (row * kNumSteps + step)].load (std::memory_order_relaxed));
 }
 
-void Pattern::set (int row, int col, const CellValue& v)
+void Pattern::set (int row, int step, const CellValue& v)
 {
-    if (row < 0 || row >= kNumRows || col < 0 || col >= kNumCols) return;
-    cells[(size_t) (row * kNumCols + col)].store (pack (v), std::memory_order_relaxed);
+    if (row < 0 || row >= kNumRows || step < 0 || step >= kNumSteps) return;
+    cells[(size_t) (row * kNumSteps + step)].store (pack (v), std::memory_order_relaxed);
 }
 
 void Pattern::clear()
 {
     for (auto& c : cells) c.store (0, std::memory_order_relaxed);
+}
+
+Pattern::State Pattern::capture() const
+{
+    State s;
+    for (size_t i = 0; i < cells.size(); ++i) s.cells[i] = cells[i].load (std::memory_order_relaxed);
+    return s;
+}
+
+void Pattern::restore (const State& s)
+{
+    for (size_t i = 0; i < cells.size(); ++i) cells[i].store (s.cells[i], std::memory_order_relaxed);
 }
 
 //==============================================================================
@@ -342,7 +354,7 @@ void Engine::process (float* L, float* R, int n) noexcept
         // sample, whatever rounding the running sum picked up.
         if (wasPlaying && samplesToNextStep <= 1.0e-6)
         {
-            column = (column + 1) % kNumCols;
+            column = (column + 1) % kNumSteps;
             fireColumn (column);
             samplesToNextStep += sps;
         }
