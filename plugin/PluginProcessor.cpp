@@ -15,12 +15,15 @@ SourcererProcessor::SourcererProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true))
 {
     formats.registerBasicFormats();
-    startTimerHz (10);
+    loadPreferences();
+    startTimerHz (30);
 }
 
 SourcererProcessor::~SourcererProcessor()
 {
     stopTimer();
+    stopRecording();
+    recThread.stopThread (2000);
 }
 
 void SourcererProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
@@ -38,7 +41,6 @@ bool SourcererProcessor::isBusesLayoutSupported (const BusesLayout& layouts) con
 void SourcererProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
-    midi.clear();   // MIDI input arrives in phase 6
 
     // Where the DAW is (the standalone app has no DAW to follow).
     src::HostPosition hp;
@@ -56,25 +58,71 @@ void SourcererProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
                     hp.ppq = *ppq;
                 }
             }
-    engine.setHostPosition (hp);
-
+    // Render up to each incoming note, so notes are heard (and recorded) exactly where they were played.
+    // Controllers go to a queue for the message thread.
     const int n = buffer.getNumSamples();
+    int done = 0;
+    for (const auto meta : midi)
+    {
+        const auto m = meta.getMessage();
+        if (m.isNoteOn())
+        {
+            const int at = juce::jlimit (done, n, meta.samplePosition);
+            renderSegment (buffer, done, at - done, hp);
+            done = at;
+            handleNoteOn (m);
+        }
+        else if (m.isController())
+        {
+            int s1, n1, s2, n2;
+            ccFifo.prepareToWrite (1, s1, n1, s2, n2);
+            if (n1 > 0)
+                ccQueue[(size_t) s1] = { (uint8_t) m.getChannel(), (uint8_t) m.getControllerNumber(), (uint8_t) m.getControllerValue() };
+            ccFifo.finishedWrite (n1);
+        }
+    }
+    renderSegment (buffer, done, n - done, hp);
+    for (int ch = 2; ch < buffer.getNumChannels(); ++ch) buffer.clear (ch, 0, n);
+    midi.clear();
+
+    // Recording the output (standalone). No locks: the writer is only deleted once we're out of here.
+    recBusy.store (1);
+    if (auto* w = recWriter.load())
+    {
+        const float* chans[2] = { buffer.getReadPointer (0), buffer.getReadPointer (juce::jmin (1, buffer.getNumChannels() - 1)) };
+        w->write (chans, n);
+    }
+    recBusy.store (0);
+}
+
+void SourcererProcessor::renderSegment (juce::AudioBuffer<float>& buffer, int start, int len, const src::HostPosition& hp) noexcept
+{
+    if (len <= 0) return;
+    // The DAW's position moves on with the audio inside the block.
+    auto hostAt = [&] (int offset)
+    {
+        auto h = hp;
+        if (h.valid && h.playing) h.ppq += (double) offset * h.bpm / (60.0 * engine.getSampleRate());
+        return h;
+    };
+
     const int channels = buffer.getNumChannels();
     if (channels >= 2)
     {
-        engine.process (buffer.getWritePointer (0), buffer.getWritePointer (1), n);
-        for (int ch = 2; ch < channels; ++ch) buffer.clear (ch, 0, n);
+        engine.setHostPosition (hostAt (start));
+        engine.process (buffer.getWritePointer (0) + start, buffer.getWritePointer (1) + start, len);
     }
     else if (channels == 1)
     {
         // Mono host: render in chunks that fit the scratch buffer, then fold to mono.
-        float* out = buffer.getWritePointer (0);
+        float* out = buffer.getWritePointer (0) + start;
         const int chunk = (int) scratch.size();
-        for (int pos = 0; pos < n; pos += chunk)
+        for (int pos = 0; pos < len; pos += chunk)
         {
-            const int len = juce::jmin (chunk, n - pos);
-            engine.process (out + pos, scratch.data(), len);
-            for (int i = 0; i < len; ++i) out[pos + i] = 0.5f * (out[pos + i] + scratch[(size_t) i]);
+            const int l = juce::jmin (chunk, len - pos);
+            engine.setHostPosition (hostAt (start + pos));
+            engine.process (out + pos, scratch.data(), l);
+            for (int i = 0; i < l; ++i) out[pos + i] = 0.5f * (out[pos + i] + scratch[(size_t) i]);
         }
     }
 }
@@ -622,6 +670,7 @@ juce::ValueTree SourcererProcessor::projectToTree (const juce::File& savedAs)
     for (int p = 0; p < src::kNumPatterns; ++p)
         patterns.appendChild (patternToTree (p, savedAs), nullptr);
     t.appendChild (patterns, nullptr);
+    t.appendChild (mappingsToTree(), nullptr);
     return t;
 }
 
@@ -632,6 +681,7 @@ juce::String SourcererProcessor::loadProjectTree (const juce::ValueTree& t, cons
     engine.setMasterVolume ((float) t.getProperty ("masterVolume", 0.8f));
     engine.setSyncToHost ((bool) t.getProperty ("syncToHost", true));
     sliceToGrid = (SliceToGrid) juce::jlimit (0, 3, (int) t.getProperty ("sliceToGrid", 0));
+    loadMappings (t.getChildWithName ("MidiMap"));   // a project without mappings keeps the current ones
 
     for (int p = 0; p < src::kNumPatterns; ++p)
     {

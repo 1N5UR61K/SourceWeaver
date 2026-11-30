@@ -244,7 +244,7 @@ All generators are deterministic per seed, with a "Roll" button for a new one (s
 | 3 ✅ | Select / Move / Line / Function / Mutate / Curve tools | edit fast, perform live |
 | 4 ✅ | 16 patterns + pattern window, pattern length, host sync, save/load (pattern, source, project), plugin state, slice-to-grid | build full projects |
 | 5 ✅ | Generate menu: Drum generator (statistics learned from the book) + Euclidean, Fibonacci, random walk, density, automata, Markov, polymeter (§8b) | generate endless beats |
-| 6 | MIDI note/CC input, banks, MIDI Learn, Export WAV/MIDI, drag & drop, standalone recording, preferences | integrate with DAW and controllers |
+| 6 ✅ | MIDI note/CC input, banks, MIDI Learn, Export WAV/MIDI, drag & drop, standalone recording, preferences | integrate with DAW and controllers |
 | 7 | Mac + Linux builds, polish, performance pass | use it everywhere |
 | 8 | Strata FX integration | full instrument + FX |
 
@@ -283,4 +283,18 @@ All generators are deterministic per seed, with a "Roll" button for a new one (s
     per row (right-click a row name); they're saved with the Source/project. All generators work through one
     "Generate" box per generator with a **Write to** choice (selection / selected rows / all rows with sounds /
     every row); 2-D generators (drums, random walk, automaton) default to all rows with sounds, the others to the
-    selected rows.
+    selected rows. The drum generator can also play on any rows in order (owner's request: 1st row = kick part,
+    2nd = snare, 3rd = closed hat...).
+16. Phase 6 details (Claude's choices, open to change):
+    - MIDI Learn is a mode (MIDI → MIDI Learn) that outlines the learnable controls, rather than a right-click
+      on each control, because right-click already does other things.
+    - Learnable controls: Play/Stop, BPM (40–240), Grid, Steps, Volume, Pattern, MIDI bank.
+    - Notes are heard live and, with "Record notes" on, land on the nearest step. A note played just before a step
+      isn't heard twice.
+    - Step knobs (default CC 16/17/18) edit the selected steps, or the channel's row in channel mode.
+    - MIDI settings are preferences kept for all projects; MIDI Learn links are saved with the project/DAW state.
+    - Export WAV "ends cleanly" renders the pattern twice and keeps the second pass, so it loops seamlessly.
+    - Export MIDI: note mode uses the row's note; channel mode uses the row's channel and the step's pitch.
+    - Drag & drop files are made in Documents/Sourcerer/Output.
+    - The Rec button exists in the standalone app only.
+    - Default window: 1220×800.

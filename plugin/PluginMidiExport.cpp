@@ -1,0 +1,501 @@
+// Phase 6: MIDI input (notes, CCs, banks, MIDI Learn), export (WAV / MIDI / drag files) and
+// recording the output (standalone). Part of SourcererProcessor.
+#include "PluginProcessor.h"
+#include "source/Timing.h"
+
+namespace
+{
+juce::PropertiesFile::Options prefsOptions()
+{
+    juce::PropertiesFile::Options o;
+    o.applicationName = "Sourcerer";
+    o.filenameSuffix = ".prefs";
+    o.folderName = "Sourcerer";
+    o.osxLibrarySubFolder = "Application Support";
+    return o;
+}
+
+constexpr double kMaxTailSeconds = 30.0;
+} // namespace
+
+//==============================================================================
+// Preferences
+//==============================================================================
+void SourcererProcessor::loadPreferences()
+{
+    juce::PropertiesFile p (prefsOptions());
+    midiRowMode.store (juce::jlimit (0, 1, p.getIntValue ("midiRowMode", 0)));
+    midiLowestNote.store (juce::jlimit (0, 127 - 31, p.getIntValue ("midiLowestNote", 36)));
+    midiVelocity.store (p.getBoolValue ("midiVelocity", true));
+    midiCcVolume.store (juce::jlimit (0, 127, p.getIntValue ("midiCcVolume", 16)));
+    midiCcPan.store (juce::jlimit (0, 127, p.getIntValue ("midiCcPan", 17)));
+    midiCcPitch.store (juce::jlimit (0, 127, p.getIntValue ("midiCcPitch", 18)));
+}
+
+void SourcererProcessor::savePreferences()
+{
+    juce::PropertiesFile p (prefsOptions());
+    p.setValue ("midiRowMode", midiRowMode.load());
+    p.setValue ("midiLowestNote", midiLowestNote.load());
+    p.setValue ("midiVelocity", midiVelocity.load());
+    p.setValue ("midiCcVolume", midiCcVolume.load());
+    p.setValue ("midiCcPan", midiCcPan.load());
+    p.setValue ("midiCcPitch", midiCcPitch.load());
+    p.saveIfNeeded();
+}
+
+SourcererProcessor::MidiSettings SourcererProcessor::getMidiSettings() const
+{
+    MidiSettings s;
+    s.rowMode = midiRowMode.load();
+    s.lowestNote = midiLowestNote.load();
+    s.velocityToVolume = midiVelocity.load();
+    s.ccVolume = midiCcVolume.load();
+    s.ccPan = midiCcPan.load();
+    s.ccPitch = midiCcPitch.load();
+    return s;
+}
+
+void SourcererProcessor::setMidiSettings (const MidiSettings& s)
+{
+    midiRowMode.store (juce::jlimit (0, 1, s.rowMode));
+    midiLowestNote.store (juce::jlimit (0, 127 - 31, s.lowestNote));
+    midiVelocity.store (s.velocityToVolume);
+    midiCcVolume.store (juce::jlimit (0, 127, s.ccVolume));
+    midiCcPan.store (juce::jlimit (0, 127, s.ccPan));
+    midiCcPitch.store (juce::jlimit (0, 127, s.ccPitch));
+    savePreferences();
+}
+
+//==============================================================================
+// Notes
+//==============================================================================
+int SourcererProcessor::midiRow (int channel, int note) const
+{
+    if (midiRowMode.load() == 1)
+    {
+        if (channel < 1 || channel > 16) return -1;
+        return (channel - 1) + 16 * midiBank.load();
+    }
+    const int row = note - midiLowestNote.load();
+    return juce::isPositiveAndBelow (row, src::kNumRows) ? row : -1;
+}
+
+src::CellValue SourcererProcessor::midiCell (int note, int velocity) const
+{
+    src::CellValue c;
+    c.active = true;
+    c.volume = midiVelocity.load() ? juce::jlimit (0.05f, 1.0f, (float) velocity / 127.0f) : 0.8f;
+    if (midiRowMode.load() == 1) c.pitch = (float) juce::jlimit (-24, 24, note - 60);   // channel mode: the note is the pitch
+    return c;
+}
+
+int SourcererProcessor::midiNoteForRow (int row, float pitch, int& channel) const
+{
+    if (midiRowMode.load() == 1)
+    {
+        channel = row % 16 + 1;
+        return juce::jlimit (0, 127, 60 + (int) std::lround (pitch));
+    }
+    channel = 1;
+    return juce::jlimit (0, 127, midiLowestNote.load() + row);
+}
+
+void SourcererProcessor::handleNoteOn (const juce::MidiMessage& m) noexcept
+{
+    const int row = midiRow (m.getChannel(), m.getNoteNumber());
+    if (row < 0) return;
+    const auto cell = midiCell (m.getNoteNumber(), m.getVelocity());
+    engine.playNote (row, cell);
+    if (! recordNotes.load()) return;
+
+    src::CellValue previous;
+    const int col = engine.recordNote (row, cell, &previous);
+    if (col < 0) return;
+    int s1, n1, s2, n2;
+    recFifo.prepareToWrite (1, s1, n1, s2, n2);
+    if (n1 > 0) recQueue[(size_t) s1] = { engine.getPlayingPattern(), row, col, previous };
+    recFifo.finishedWrite (n1);
+}
+
+//==============================================================================
+// Controllers and MIDI Learn
+//==============================================================================
+juce::String SourcererProcessor::learnTargetName (LearnTarget t)
+{
+    switch (t)
+    {
+        case LearnTarget::play:    return "Play / Stop";
+        case LearnTarget::tempo:   return "BPM";
+        case LearnTarget::grid:    return "Grid";
+        case LearnTarget::steps:   return "Steps";
+        case LearnTarget::volume:  return "Volume";
+        case LearnTarget::pattern: return "Pattern";
+        case LearnTarget::bank:    return "MIDI bank";
+        case LearnTarget::numTargets: break;
+    }
+    return {};
+}
+
+void SourcererProcessor::forgetMapping (LearnTarget t)
+{
+    mappings.erase (std::remove_if (mappings.begin(), mappings.end(), [t] (const MidiMapping& m) { return m.target == t; }),
+                    mappings.end());
+    sendChangeMessage();
+}
+
+juce::String SourcererProcessor::mappingText (LearnTarget t) const
+{
+    for (const auto& m : mappings)
+        if (m.target == t) return "CC " + juce::String (m.cc) + " ch " + juce::String (m.channel);
+    return {};
+}
+
+void SourcererProcessor::handleControlChange (int channel, int cc, int value)
+{
+    if (learning != LearnTarget::numTargets)
+    {
+        const auto t = learning;
+        mappings.erase (std::remove_if (mappings.begin(), mappings.end(), [&] (const MidiMapping& m)
+                                        { return m.target == t || (m.channel == channel && m.cc == cc); }),
+                        mappings.end());
+        mappings.push_back ({ channel, cc, t });
+        learning = LearnTarget::numTargets;
+        sendChangeMessage();
+        return;
+    }
+
+    bool used = false;
+    for (const auto m : mappings)   // a copy: applying may change things
+        if (m.channel == channel && m.cc == cc)
+        {
+            applyLearnTarget (m.target, (float) value / 127.0f);
+            used = true;
+        }
+    if (used) return;
+
+    const int which = cc == 0 ? -1 : cc == midiCcVolume.load() ? 0 : cc == midiCcPan.load() ? 1 : cc == midiCcPitch.load() ? 2 : -1;
+    if (which < 0) return;
+    const float v = (float) value / 127.0f;
+
+    // Knob moves on steps: one undo step per burst of turning.
+    if (! ccEditOpen && ! history.isEditing()) { history.begin(); ccEditOpen = true; }
+    lastCcEditMs = juce::Time::getMillisecondCounter();
+
+    if (onCellControl && onCellControl (which, v)) return;   // the editor changed the selected steps
+    if (midiRowMode.load() != 1) return;
+    const int row = (channel - 1) + 16 * midiBank.load();
+    auto& pat = engine.getPattern();
+    for (int c = 0; c < src::kNumSteps; ++c)
+    {
+        auto cell = pat.get (row, c);
+        if (! cell.active) continue;
+        if (which == 0) cell.volume = v;
+        if (which == 1) cell.pan = v * 2.0f - 1.0f;
+        if (which == 2) cell.pitch = (float) std::lround (v * 48.0f - 24.0f);
+        pat.set (row, c, cell);
+    }
+}
+
+void SourcererProcessor::applyLearnTarget (LearnTarget t, float v)
+{
+    switch (t)
+    {
+        case LearnTarget::play:
+            if (v >= 0.5f && lastPlayValue < 0.5f) engine.setPlaying (! engine.isPlaying());   // press = toggle
+            lastPlayValue = v;
+            break;
+        case LearnTarget::tempo:   engine.setTempo (std::round ((40.0f + v * 200.0f) * 2.0f) / 2.0f); break;   // 40-240
+        case LearnTarget::grid:    engine.setQuantizeIndex ((int) std::lround (v * (float) (src::getNumNoteLengths() - 1))); break;
+        case LearnTarget::steps:   engine.setPatternLength (1 + (int) std::lround (v * (float) (src::kNumSteps - 1))); break;
+        case LearnTarget::volume:  engine.setMasterVolume (v); break;
+        case LearnTarget::pattern: selectPattern (juce::jmin (src::kNumPatterns - 1, (int) (v * (float) src::kNumPatterns))); break;
+        case LearnTarget::bank:    setMidiBank (v >= 0.5f ? 1 : 0); break;
+        case LearnTarget::numTargets: break;
+    }
+    sendChangeMessage();
+}
+
+juce::ValueTree SourcererProcessor::mappingsToTree() const
+{
+    juce::ValueTree t ("MidiMap");
+    for (const auto& m : mappings)
+    {
+        juce::ValueTree e ("Map");
+        e.setProperty ("channel", m.channel, nullptr);
+        e.setProperty ("cc", m.cc, nullptr);
+        e.setProperty ("target", (int) m.target, nullptr);
+        t.appendChild (e, nullptr);
+    }
+    return t;
+}
+
+void SourcererProcessor::loadMappings (const juce::ValueTree& t)
+{
+    if (! t.isValid()) return;
+    mappings.clear();
+    for (const auto& e : t)
+    {
+        const int target = e.getProperty ("target", -1);
+        if (target < 0 || target >= (int) LearnTarget::numTargets) continue;
+        mappings.push_back ({ (int) e.getProperty ("channel", 1), (int) e.getProperty ("cc", 0), (LearnTarget) target });
+    }
+}
+
+//==============================================================================
+// The message-thread side: CCs from the queue, recorded notes -> undo steps
+//==============================================================================
+void SourcererProcessor::timerCallback()
+{
+    engine.collectGarbage();
+    const auto now = juce::Time::getMillisecondCounter();
+
+    {
+        int s1, n1, s2, n2;
+        ccFifo.prepareToRead (ccFifo.getNumReady(), s1, n1, s2, n2);
+        for (int i = 0; i < n1; ++i) { const auto& e = ccQueue[(size_t) (s1 + i)]; handleControlChange (e.channel, e.cc, e.value); }
+        for (int i = 0; i < n2; ++i) { const auto& e = ccQueue[(size_t) (s2 + i)]; handleControlChange (e.channel, e.cc, e.value); }
+        ccFifo.finishedRead (n1 + n2);
+    }
+    if (ccEditOpen && now - lastCcEditMs > 800)
+    {
+        ccEditOpen = false;
+        history.commit();
+        sendChangeMessage();
+    }
+
+    {
+        int s1, n1, s2, n2;
+        recFifo.prepareToRead (recFifo.getNumReady(), s1, n1, s2, n2);
+        std::vector<RecordedNote> notes;
+        for (int i = 0; i < n1; ++i) notes.push_back (recQueue[(size_t) (s1 + i)]);
+        for (int i = 0; i < n2; ++i) notes.push_back (recQueue[(size_t) (s2 + i)]);
+        recFifo.finishedRead (n1 + n2);
+        if (! notes.empty())
+        {
+            if (burstOpen && notes.front().pattern != burstPattern) burstOpen = false;   // switched pattern: start again
+            if (! burstOpen)
+            {
+                // The pattern as it was before these notes: put back what they replaced (newest first).
+                burstOpen = true;
+                burstPattern = notes.front().pattern;
+                burstBefore = engine.getPattern (burstPattern).capture();
+                for (auto it = notes.rbegin(); it != notes.rend(); ++it)
+                    if (it->pattern == burstPattern)
+                        burstBefore.cells[(size_t) (it->row * src::kNumSteps + it->col)] = src::Pattern::pack (it->previous);
+            }
+            lastRecordedMs = now;
+        }
+    }
+    if (burstOpen && (now - lastRecordedMs > 1500 || ! recordNotes.load()))
+    {
+        burstOpen = false;
+        if (burstPattern == engine.getSelectedPattern() && ! history.isEditing())
+            history.pushUndo (burstBefore);
+        sendChangeMessage();
+    }
+}
+
+//==============================================================================
+// Export
+//==============================================================================
+juce::String SourcererProcessor::suggestedExportName (int pattern) const
+{
+    const auto base = projectFile != juce::File() ? projectFile.getFileNameWithoutExtension() : juce::String ("Sourcerer");
+    return base + " pattern " + juce::String (pattern + 1);
+}
+
+juce::String SourcererProcessor::renderPattern (int pattern, const ExportOptions& opt, juce::AudioBuffer<float>& out)
+{
+    pattern = juce::jlimit (0, src::kNumPatterns - 1, pattern);
+    auto off = std::make_unique<src::Engine>();
+    constexpr int block = 512;
+    off->prepare (opt.sampleRate, block);
+    for (int s = 0; s < src::kNumSlots; ++s)
+    {
+        if (const auto* d = engine.getSample (s)) off->setSample (s, std::make_unique<src::SampleData> (*d));
+        off->setSlotSettings (s, engine.getSlotSettings (s));
+    }
+    off->getPattern (0).restore (engine.getPattern (pattern).capture());
+    const float bpm = engine.isUsingHostTempo() ? engine.getEffectiveTempo() : engine.getTempo (pattern);
+    off->setTempo (0, bpm);
+    off->setQuantizeIndex (0, engine.getQuantizeIndex (pattern));
+    off->setPatternLength (0, engine.getPatternLength (pattern));
+    off->setMasterVolume (engine.getMasterVolume());
+    off->setSyncToHost (false);
+    off->setRandomSeed (0x5eed);
+    off->setPlaying (true);
+
+    const auto frames = (long long) std::llround (engine.getPatternLength (pattern) * off->getSamplesPerStep());
+    if (frames <= 0) return "The pattern has no length.";
+    const auto maxTail = (long long) (kMaxTailSeconds * opt.sampleRate);
+
+    std::vector<float> L, R;
+    auto renderMore = [&] (long long count)
+    {
+        const auto from = (long long) L.size();
+        L.resize ((size_t) (from + count));
+        R.resize ((size_t) (from + count));
+        for (long long p = from; p < from + count; p += block)
+        {
+            const int n = (int) std::min<long long> (block, from + count - p);
+            off->process (L.data() + p, R.data() + p, n);
+        }
+    };
+
+    long long start = 0, length = frames;
+    if (opt.ringOut)
+    {
+        // One pass, then no new steps: let what's sounding ring out (until quiet, at most 30 s).
+        renderMore (frames);
+        off->getPattern (0).clear();
+        long long quietFor = 0, tail = 0;
+        const auto quietNeeded = (long long) (0.2 * opt.sampleRate);
+        while (tail < maxTail && quietFor < quietNeeded)
+        {
+            const auto from = (long long) L.size();
+            renderMore (block);
+            tail += block;
+            float peak = 0.0f;
+            for (auto i = from; i < (long long) L.size(); ++i) peak = std::max ({ peak, std::abs (L[(size_t) i]), std::abs (R[(size_t) i]) });
+            quietFor = peak < 1.0e-4f ? quietFor + block : 0;
+        }
+        length = (long long) L.size() - std::max (0LL, quietFor - (long long) (0.05 * opt.sampleRate));
+    }
+    else
+    {
+        // Two passes, keep the second: sounds still ringing at the end are heard at the start,
+        // so the file loops seamlessly.
+        renderMore (frames * 2);
+        start = frames;
+    }
+
+    out.setSize (2, (int) length);
+    out.copyFrom (0, 0, L.data() + start, (int) length);
+    out.copyFrom (1, 0, R.data() + start, (int) length);
+    return {};
+}
+
+juce::String SourcererProcessor::exportWav (int pattern, const ExportOptions& opt, const juce::File& file)
+{
+    juce::AudioBuffer<float> buf;
+    const auto err = renderPattern (pattern, opt, buf);
+    if (err.isNotEmpty()) return err;
+
+    file.deleteFile();
+    std::unique_ptr<juce::OutputStream> stream (new juce::FileOutputStream (file));
+    if (! static_cast<juce::FileOutputStream*> (stream.get())->openedOk()) return "Could not write " + file.getFullPathName();
+    juce::WavAudioFormat wav;
+    auto options = juce::AudioFormatWriterOptions().withSampleRate (opt.sampleRate).withNumChannels (2)
+                                                   .withBitsPerSample (opt.bits == 16 ? 16 : opt.bits == 32 ? 32 : 24);
+    if (opt.bits == 32) options = options.withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint);
+    auto writer = wav.createWriterFor (stream, options);
+    if (writer == nullptr || ! writer->writeFromAudioSampleBuffer (buf, 0, buf.getNumSamples()))
+        return "Could not write " + file.getFullPathName();
+    return {};
+}
+
+juce::String SourcererProcessor::exportMidi (int pattern, const juce::File& file)
+{
+    pattern = juce::jlimit (0, src::kNumPatterns - 1, pattern);
+    constexpr int ppq = 960;
+    juce::MidiFile mf;
+    mf.setTicksPerQuarterNote (ppq);
+
+    const float bpm = engine.isUsingHostTempo() ? engine.getEffectiveTempo() : engine.getTempo (pattern);
+    const double stepBeats = src::getNoteLength (engine.getQuantizeIndex (pattern)).beats;
+    const int length = engine.getPatternLength (pattern);
+    const double endTick = length * stepBeats * ppq;
+
+    juce::MidiMessageSequence conductor;
+    auto name = juce::MidiMessage::textMetaEvent (3, suggestedExportName (pattern));
+    conductor.addEvent (name, 0.0);
+    conductor.addEvent (juce::MidiMessage::tempoMetaEvent ((int) std::lround (60000000.0 / bpm)), 0.0);
+    conductor.addEvent (juce::MidiMessage::timeSignatureMetaEvent (4, 4), 0.0);
+    conductor.addEvent (juce::MidiMessage::endOfTrack(), endTick);
+    mf.addTrack (conductor);
+
+    const auto& pat = engine.getPattern (pattern);
+    for (int row = 0; row < src::kNumRows; ++row)
+    {
+        juce::MidiMessageSequence track;
+        const auto trackName = isSlotEmpty (row) && getSlotName (row).isEmpty() ? "Row " + juce::String (row + 1) : getSlotName (row);
+        track.addEvent (juce::MidiMessage::textMetaEvent (3, trackName), 0.0);
+        for (int col = 0; col < length; ++col)
+        {
+            const auto c = pat.get (row, col);
+            if (! c.active) continue;
+            int channel = 1;
+            const int note = midiNoteForRow (row, c.pitch, channel);
+            const auto vel = (juce::uint8) juce::jlimit (1, 127, (int) std::lround (c.volume * 127.0f));
+            const double start = col * stepBeats * ppq;
+            // Repeat timing = several notes inside the step; stretch = one longer note.
+            double len = stepBeats * ppq;
+            int hits = 1;
+            if (c.timing >= 0)
+            {
+                const double t = src::getNoteLength (c.timing).beats * ppq;
+                if (t < len - 1.0e-6) hits = std::max (1, (int) std::floor (len / t + 1.0e-9));
+                len = t;
+            }
+            for (int h = 0; h < hits; ++h)
+            {
+                const double on = start + h * len;
+                track.addEvent (juce::MidiMessage::noteOn (channel, note, vel), on);
+                track.addEvent (juce::MidiMessage::noteOff (channel, note), on + std::max (1.0, len - 1.0));
+            }
+        }
+        track.updateMatchedPairs();
+        track.addEvent (juce::MidiMessage::endOfTrack(), endTick);
+        mf.addTrack (track);
+    }
+
+    file.deleteFile();
+    juce::FileOutputStream os (file);
+    if (! os.openedOk() || ! mf.writeTo (os, 1)) return "Could not write " + file.getFullPathName();
+    return {};
+}
+
+juce::File SourcererProcessor::makeDragFile (int pattern, bool midi, juce::String& error)
+{
+    const auto dir = getUserFolder ("Output");
+    auto file = dir.getChildFile (suggestedExportName (pattern) + (midi ? ".mid" : ".wav"));
+    if (file.exists() && ! file.deleteFile()) file = dir.getNonexistentChildFile (suggestedExportName (pattern), midi ? ".mid" : ".wav");
+    ExportOptions opt;
+    opt.sampleRate = engine.getSampleRate() > 0.0 ? engine.getSampleRate() : 48000.0;
+    error = midi ? exportMidi (pattern, file) : exportWav (pattern, opt, file);
+    return error.isEmpty() ? file : juce::File();
+}
+
+//==============================================================================
+// Recording the output (standalone)
+//==============================================================================
+juce::String SourcererProcessor::startRecording (const juce::File& file)
+{
+    stopRecording();
+    file.getParentDirectory().createDirectory();
+    file.deleteFile();
+    std::unique_ptr<juce::OutputStream> stream (new juce::FileOutputStream (file));
+    if (! static_cast<juce::FileOutputStream*> (stream.get())->openedOk()) return "Could not write " + file.getFullPathName();
+    juce::WavAudioFormat wav;
+    const double sr = engine.getSampleRate() > 0.0 ? engine.getSampleRate() : 48000.0;
+    auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (sr).withNumChannels (2)
+                                                                               .withBitsPerSample (24));
+    if (writer == nullptr) return "Could not write " + file.getFullPathName();
+    if (! recThread.isThreadRunning()) recThread.startThread();
+    recWriterOwner = std::make_unique<juce::AudioFormatWriter::ThreadedWriter> (writer.release(), recThread, 32768);
+    recFile = file;
+    recStart = juce::Time::getCurrentTime();
+    recWriter.store (recWriterOwner.get());
+    sendChangeMessage();
+    return {};
+}
+
+void SourcererProcessor::stopRecording()
+{
+    if (recWriterOwner == nullptr) return;
+    recWriter.store (nullptr);
+    while (recBusy.load() != 0) juce::Thread::yield();   // the audio thread finishes its current write
+    recWriterOwner.reset();                              // flushes and closes the file
+    sendChangeMessage();
+}

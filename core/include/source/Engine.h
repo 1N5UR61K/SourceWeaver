@@ -191,6 +191,13 @@ public:
     /** Play one sound right now (for previewing a slot or a cell). [msg] */
     void audition (int slot, float volume, float pan, float pitch);
 
+    /** MIDI input, audio thread only (call right before process() for that moment).
+        playNote plays a row's sound now, like a drum pad (a new note in the row takes over, as a step would).
+        recordNote also switches the step on at the nearest column of the playing pattern;
+        returns that column, or -1 when not running. */
+    void playNote (int slot, const CellValue& cell) noexcept;
+    int  recordNote (int row, const CellValue& cell, CellValue* previous = nullptr) noexcept;
+
     //--- info -----------------------------------------------------------------
     int  getNumActiveVoices() const        { return activeVoices.load(); }
     double getSampleRate() const           { return sampleRate; }
@@ -327,6 +334,7 @@ private:
     double lastSamplesPerStep = 0.0;
     std::array<Voice, kMaxVoices> voices {};
     std::array<Ratchet, kNumRows> ratchets {};
+    std::array<int, kNumRows> skipColumn = [] { std::array<int, kNumRows> a {}; a.fill (-1); return a; }();
     std::vector<std::unique_ptr<StretchSlot>> stretchers;   // sized in prepare()
     uint64_t voiceCounter = 0;
     uint64_t randomSeed = 0x9E3779B97F4A7C15ull, rng = 0x9E3779B97F4A7C15ull;

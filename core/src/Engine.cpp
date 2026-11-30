@@ -290,6 +290,34 @@ void Engine::audition (int slot, float volume, float pan, float pitch)
 }
 
 //==============================================================================
+void Engine::playNote (int slot, const CellValue& cell) noexcept
+{
+    if (slot < 0 || slot >= kNumSlots) return;
+    const double sps = wasPlaying ? playingSamplesPerStep() : sampleRate * 0.125;
+    triggerCell (slot, cell, 1.0, (long long) std::ceil (sps));
+}
+
+int Engine::recordNote (int row, const CellValue& cell, CellValue* previous) noexcept
+{
+    if (row < 0 || row >= kNumRows || ! wasPlaying || column < 0) return -1;
+    // Round to the nearest step: late in a step = the next one (then skip it once, it was heard live).
+    const double sps = playingSamplesPerStep();
+    int col = column;
+    const bool early = samplesToNextStep < sps * 0.5;
+    if (early)
+    {
+        col = column + 1;
+        if (col >= patLength[(size_t) playIdx].load (std::memory_order_relaxed)) col = 0;
+    }
+    CellValue c = cell;
+    c.active = true;
+    if (previous != nullptr) *previous = patterns[(size_t) playIdx].get (row, col);
+    patterns[(size_t) playIdx].set (row, col, c);
+    skipColumn[(size_t) row] = early ? col : -1;
+    return col;
+}
+
+//==============================================================================
 float Engine::nextRandom01() noexcept
 {
     // xorshift64*: fast, allocation-free, and repeatable from the seed.
@@ -456,6 +484,12 @@ void Engine::fireColumn (int col, double sps) noexcept
 
         const CellValue c = pattern.get (row, col);
         if (! c.active) continue;
+        if (skipColumn[(size_t) row] == col)
+        {
+            // Just recorded from MIDI a moment early (and already heard live): don't play it twice.
+            skipColumn[(size_t) row] = -1;
+            continue;
+        }
         if (c.probability < 1.0f && nextRandom01() >= c.probability) continue;
 
         if (c.timing < 0)
@@ -672,6 +706,7 @@ void Engine::handleTransport (int numSamples) noexcept
         column = -1;
         samplesToNextStep = 0.0;   // fire column 0 on the very first sample
         for (auto& r : ratchets) r.active = false;
+        skipColumn.fill (-1);
     }
     else if (! play && wasPlaying)
     {

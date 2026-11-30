@@ -98,7 +98,30 @@ A 32 × 32 grid sample sequencer. Columns = time (32 steps = 2 bars at 1/16), ro
   - **Polymeter**: each row loops its first few steps at its own length (5, 6, 7...).
 - The **File** button is now the first button, top left.
 
-Not in yet: MIDI and export. See `PLAN.md`, section 13.
+## Phase 6: MIDI, export, recording
+- **Playing from MIDI**: incoming notes play the rows like drum pads, exactly in time. Velocity sets the volume.
+  - *By note* (default): C1 (note 36) plays row 1, C#1 row 2 ... G3 row 32.
+  - *By channel*: MIDI channels 1-16 play rows 1-16, and the note sets the pitch (C3 = no change).
+    **Bank 2** moves the channels to rows 17-32.
+- **MIDI button**:
+  - **Record notes into the pattern**: while it plays, what you play is written onto the nearest step
+    (one Undo takes back a whole take).
+  - **Bank 1 / 2** (channel mode).
+  - **MIDI Learn**: the controls a knob can move light up. Click one, then move a knob, fader or button:
+    Play/Stop, BPM, Grid, Steps, Volume, Pattern, MIDI bank. Right-click a control to unlink it; Done or Esc
+    to finish. The links are saved with the project.
+  - **MIDI settings**: by note or by channel, the note for row 1, whether velocity sets volume, and three
+    "step knobs" (CC 16/17/18 by default). These change volume, pan and pitch of the selected steps, or in
+    channel mode the steps of the channel's row. They're kept for every project.
+- **Export .wav / .mid** (top bar): click to save the shown pattern, or **drag the button** straight into a DAW
+  track or a folder.
+  - WAV: 44.1 or 48 kHz, 16 / 24 / 32-bit float, rendered faster than real time. *Ends cleanly* makes a perfect
+    loop (sounds still ringing at the end are heard at the start); *Let sounds ring out* adds the tail.
+  - MIDI: one track per row, named after its sound.
+- **Rec** (standalone app): records what you hear to `Documents\Sourcerer\Output`. Click again to stop.
+- **Guide** moved to the tool bar to make room.
+
+Not in yet: Mac and Linux builds. See `PLAN.md`, section 13.
 
 ## For developers
 ```

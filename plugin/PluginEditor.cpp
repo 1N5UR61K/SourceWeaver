@@ -1,4 +1,4 @@
-﻿#include "PluginEditor.h"
+#include "PluginEditor.h"
 #include "CellEditor.h"
 #include "source/Timing.h"
 
@@ -188,6 +188,37 @@ SourcererEditor::SourcererEditor (SourcererProcessor& p)
     generateButton.onClick = [this] { showGenerateMenu(); };
     addAndMakeVisible (generateButton);
 
+    //--- Phase 6: MIDI, export, recording ----------------------------------------
+    midiButton.setTooltip ("MIDI: record notes into the pattern, choose the bank, MIDI Learn\n"
+                           "(link knobs and faders to controls), and MIDI settings.");
+    midiButton.onClick = [this] { showMidiMenu(); };
+    addAndMakeVisible (midiButton);
+
+    recButton.setTooltip ("Record what you hear to a .wav file in Documents\\Sourcerer\\Output.\nClick again to stop.");
+    recButton.onClick = [this] { toggleRecording(); };
+    addChildComponent (recButton);
+    recButton.setVisible (proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone);
+
+    styleLabel (exportLabel, "Export");
+    addAndMakeVisible (exportLabel);
+    wavButton.setTooltip ("Export this pattern as a .wav file (click),\nor drag it straight into a DAW track or a folder.");
+    midButton.setTooltip ("Export this pattern as a MIDI file, one track per row (click),\nor drag it straight into a DAW track or a folder.");
+    wavButton.onClick = [this] { exportWavDialog(); };
+    midButton.onClick = [this] { exportMidiDialog(); };
+    auto dragFile = [this] (bool midiFile)
+    {
+        juce::String err;
+        const auto f = proc.makeDragFile (proc.getEngine().getSelectedPattern(), midiFile, err);
+        if (err.isNotEmpty()) reportErrors ({ err }, "Export failed");
+        return f;
+    };
+    wavButton.onDragOut = [dragFile] { return dragFile (false); };
+    midButton.onDragOut = [dragFile] { return dragFile (true); };
+    addAndMakeVisible (wavButton);
+    addAndMakeVisible (midButton);
+
+    proc.onCellControl = [this] (int which, float v) { return applyCellControl (which, v); };
+
     styleLabel (volumeLabel, "Volume");
     addAndMakeVisible (volumeLabel);
     volume.setSliderStyle (juce::Slider::LinearHorizontal);
@@ -347,8 +378,8 @@ SourcererEditor::SourcererEditor (SourcererProcessor& p)
 
     setWantsKeyboardFocus (true);
     setResizable (true, true);
-    setResizeLimits (1000, 600, 2600, 1800);
-    setSize (1140, 780);
+    setResizeLimits (1160, 640, 2600, 1800);
+    setSize (1220, 800);
     selectTool (GridView::Tool::draw);
     refreshPatternControls();
 
@@ -360,6 +391,8 @@ SourcererEditor::SourcererEditor (SourcererProcessor& p)
 
 SourcererEditor::~SourcererEditor()
 {
+    proc.onCellControl = nullptr;
+    proc.learn (SourcererProcessor::LearnTarget::numTargets);
     proc.removeChangeListener (this);
     setLookAndFeel (nullptr);
 }
@@ -391,12 +424,12 @@ void SourcererEditor::resized()
     fileButton.setBounds (top.removeFromLeft (52));   // first thing, top-left (right under the window's Options)
     top.removeFromLeft (10);
     playButton.setBounds (top.removeFromLeft (64));
+    if (recButton.isVisible()) { top.removeFromLeft (2); recButton.setBounds (top.removeFromLeft (58)); }
     top.removeFromLeft (8);
     undoButton.setBounds (top.removeFromLeft (52));
     top.removeFromLeft (2);
     redoButton.setBounds (top.removeFromLeft (52));
-    top.removeFromLeft (8);
-    guideButton.setBounds (top.removeFromLeft (56));
+    top.removeFromLeft (4);
     quantizeLabel.setBounds (top.removeFromLeft (38));
     quantize.setBounds (top.removeFromLeft (76));
     tempoLabel.setBounds (top.removeFromLeft (38));
@@ -409,8 +442,15 @@ void SourcererEditor::resized()
     sourceButton.setBounds (top.removeFromLeft (70));
     top.removeFromLeft (4);
     generateButton.setBounds (top.removeFromLeft (78));
-    volume.setBounds (top.removeFromRight (112));
-    volumeLabel.setBounds (top.removeFromRight (52));
+    top.removeFromLeft (4);
+    midiButton.setBounds (top.removeFromLeft (52));
+    top.removeFromLeft (4);
+    exportLabel.setBounds (top.removeFromLeft (48));
+    wavButton.setBounds (top.removeFromLeft (46));
+    top.removeFromLeft (2);
+    midButton.setBounds (top.removeFromLeft (48));
+    volume.setBounds (top.removeFromRight (104));
+    volumeLabel.setBounds (top.removeFromRight (juce::jlimit (0, 52, top.getWidth() - 4)));
 
     auto tools = area.removeFromTop (kToolBar).reduced (kMargin, 6);
     for (auto* b : { &drawButton, &lineButton, &eraseButton, &selectButton, &moveButton, &timingButton, &chanceButton })
@@ -427,6 +467,8 @@ void SourcererEditor::resized()
     mutateButton.setBounds (tools.removeFromRight (60));
     tools.removeFromRight (2);
     functionButton.setBounds (tools.removeFromRight (68));
+    tools.removeFromRight (8);
+    guideButton.setBounds (tools.removeFromRight (56));
     tools.removeFromRight (6);
 
     // The options area shows the settings of the selected tool.
@@ -464,11 +506,13 @@ void SourcererEditor::resized()
     const auto gridCell0 = grid.getCellBounds (0, 0);
     rowList.setBounds (rows.getX(), area.getY(), rows.getWidth(), area.getHeight());
     rowList.setLayout ((float) gridCell0.getY(), grid.getCellSize());
+    if (learnOverlay != nullptr) learnOverlay->setBounds (getLocalBounds());
 }
 
 bool SourcererEditor::keyPressed (const juce::KeyPress& key)
 {
     const auto mods = key.getModifiers();
+    if (learnOverlay != nullptr && key == juce::KeyPress::escapeKey) { setLearnMode (false); return true; }
     if (key == juce::KeyPress::spaceKey) { togglePlay(); return true; }
     if (mods.isCommandDown() && key.getKeyCode() == 'Z')
     {
@@ -614,6 +658,255 @@ void SourcererEditor::openGenerator (src::GenKind kind)
 }
 
 //==============================================================================
+// Phase 6: MIDI, export, recording
+//==============================================================================
+void SourcererEditor::showMidiMenu()
+{
+    const auto ms = proc.getMidiSettings();
+    juce::PopupMenu m;
+    m.addSectionHeader (ms.rowMode == 0 ? "Notes from " + juce::MidiMessage::getMidiNoteName (ms.lowestNote, true, true, 3)
+                                              + " up play rows 1-32"
+                                        : juce::String ("MIDI channels 1-16 play rows, the note sets the pitch"));
+    m.addItem (1, "Record notes into the pattern (while playing)", true, proc.getRecordNotes());
+    m.addSeparator();
+    m.addItem (2, "Bank 1: channels play rows 1-16", ms.rowMode == 1, proc.getMidiBank() == 0);
+    m.addItem (3, "Bank 2: channels play rows 17-32", ms.rowMode == 1, proc.getMidiBank() == 1);
+    m.addSeparator();
+    m.addItem (4, "MIDI Learn (link knobs and faders)...");
+    m.addItem (5, "MIDI settings...");
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&midiButton),
+                     [safe = juce::Component::SafePointer<SourcererEditor> (this)] (int r)
+                     {
+                         if (safe == nullptr) return;
+                         auto& p = safe->proc;
+                         if (r == 1) p.setRecordNotes (! p.getRecordNotes());
+                         if (r == 2 || r == 3) p.setMidiBank (r - 2);
+                         if (r == 4) safe->setLearnMode (true);
+                         if (r == 5) safe->showMidiSettings();
+                         safe->midiButton.setToggleState (p.getRecordNotes(), juce::dontSendNotification);
+                     });
+}
+
+void SourcererEditor::showMidiSettings()
+{
+    const auto ms = proc.getMidiSettings();
+    auto* w = new juce::AlertWindow ("MIDI settings", "How incoming MIDI plays Sourcerer. These settings are kept for every project.",
+                                     juce::MessageBoxIconType::NoIcon, this);
+    w->addComboBox ("mode", { "By note: each note plays a row", "By channel: channels 1-16 play rows, the note sets the pitch" },
+                    "Notes choose rows");
+    w->getComboBoxComponent ("mode")->setSelectedItemIndex (ms.rowMode);
+    juce::StringArray notes;
+    for (int n = 0; n <= 127 - 31; ++n) notes.add (juce::MidiMessage::getMidiNoteName (n, true, true, 3) + "  (" + juce::String (n) + ")");
+    w->addComboBox ("low", notes, "By note: the note for row 1");
+    w->getComboBoxComponent ("low")->setSelectedItemIndex (ms.lowestNote);
+    w->addComboBox ("vel", { "Sets the step's volume", "Ignored (always 80%)" }, "Velocity");
+    w->getComboBoxComponent ("vel")->setSelectedItemIndex (ms.velocityToVolume ? 0 : 1);
+    juce::StringArray ccs { "Off" };
+    for (int c = 1; c <= 119; ++c) ccs.add ("CC " + juce::String (c));
+    const std::pair<const char*, int> ccFields[] = { { "Knob for step volume", ms.ccVolume }, { "Knob for step pan", ms.ccPan },
+                                                     { "Knob for step pitch", ms.ccPitch } };
+    int k = 0;
+    for (auto& [label, value] : ccFields)
+    {
+        const auto id = "cc" + juce::String (k++);
+        w->addComboBox (id, ccs, label);
+        w->getComboBoxComponent (id)->setSelectedItemIndex (juce::jlimit (0, 119, value));
+    }
+    w->addTextBlock ("The step knobs change the selected steps (or, by channel, the row the channel plays).");
+    w->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([this, w] (int result)
+    {
+        if (result == 1)
+        {
+            SourcererProcessor::MidiSettings s;
+            s.rowMode = w->getComboBoxComponent ("mode")->getSelectedItemIndex();
+            s.lowestNote = w->getComboBoxComponent ("low")->getSelectedItemIndex();
+            s.velocityToVolume = w->getComboBoxComponent ("vel")->getSelectedItemIndex() == 0;
+            s.ccVolume = w->getComboBoxComponent ("cc0")->getSelectedItemIndex();
+            s.ccPan = w->getComboBoxComponent ("cc1")->getSelectedItemIndex();
+            s.ccPitch = w->getComboBoxComponent ("cc2")->getSelectedItemIndex();
+            proc.setMidiSettings (s);
+        }
+    }), true);
+}
+
+bool SourcererEditor::applyCellControl (int which, float v)
+{
+    const auto& sel = grid.getSelection();
+    if (! sel.any()) return false;
+    auto& pat = proc.getEngine().getPattern();
+    for (int r = 0; r < src::kNumRows; ++r)
+        for (int c = 0; c < src::kNumSteps; ++c)
+        {
+            if (! sel.get (r, c)) continue;
+            auto cell = pat.get (r, c);
+            if (! cell.active) continue;
+            if (which == 0) cell.volume = v;
+            if (which == 1) cell.pan = v * 2.0f - 1.0f;
+            if (which == 2) cell.pitch = (float) std::lround (v * 48.0f - 24.0f);
+            pat.set (r, c, cell);
+        }
+    grid.repaint();
+    return true;
+}
+
+void SourcererEditor::exportWavDialog()
+{
+    auto* w = new juce::AlertWindow ("Export WAV", "Pattern " + juce::String (proc.getEngine().getSelectedPattern() + 1)
+                                                       + ", rendered faster than real time.",
+                                     juce::MessageBoxIconType::NoIcon, this);
+    w->addComboBox ("rate", { "44.1 kHz", "48 kHz" }, "Sample rate");
+    w->getComboBoxComponent ("rate")->setSelectedItemIndex (1);
+    w->addComboBox ("bits", { "16-bit", "24-bit", "32-bit float" }, "Bit depth");
+    w->getComboBoxComponent ("bits")->setSelectedItemIndex (1);
+    w->addComboBox ("end", { "Ends cleanly: ready to loop (tails continue at the start)", "Let sounds ring out at the end" }, "Ending");
+    w->addButton ("Export...", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([this, w] (int result)
+    {
+        if (result != 1) return;
+        SourcererProcessor::ExportOptions opt;
+        opt.sampleRate = w->getComboBoxComponent ("rate")->getSelectedItemIndex() == 0 ? 44100.0 : 48000.0;
+        opt.bits = std::array<int, 3> { 16, 24, 32 }[(size_t) juce::jlimit (0, 2, w->getComboBoxComponent ("bits")->getSelectedItemIndex())];
+        opt.ringOut = w->getComboBoxComponent ("end")->getSelectedItemIndex() == 1;
+        const int pattern = proc.getEngine().getSelectedPattern();
+        chooser = std::make_unique<juce::FileChooser> ("Export WAV", SourcererProcessor::getUserFolder ("Output")
+                                                                         .getChildFile (proc.suggestedExportName (pattern) + ".wav"), "*.wav");
+        chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                  | juce::FileBrowserComponent::warnAboutOverwriting,
+                              [this, opt, pattern] (const juce::FileChooser& fc)
+                              {
+                                  auto f = fc.getResult();
+                                  if (f == juce::File()) return;
+                                  f = f.withFileExtension ("wav");
+                                  const auto err = proc.exportWav (pattern, opt, f);
+                                  if (err.isNotEmpty()) reportErrors ({ err }, "Export failed");
+                                  else { statusText = "Saved " + f.getFullPathName(); repaint(); }
+                              });
+    }), true);
+}
+
+void SourcererEditor::exportMidiDialog()
+{
+    const int pattern = proc.getEngine().getSelectedPattern();
+    chooser = std::make_unique<juce::FileChooser> ("Export MIDI (one track per row)", SourcererProcessor::getUserFolder ("MIDI")
+                                                       .getChildFile (proc.suggestedExportName (pattern) + ".mid"), "*.mid");
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                              | juce::FileBrowserComponent::warnAboutOverwriting,
+                          [this, pattern] (const juce::FileChooser& fc)
+                          {
+                              auto f = fc.getResult();
+                              if (f == juce::File()) return;
+                              f = f.withFileExtension ("mid");
+                              const auto err = proc.exportMidi (pattern, f);
+                              if (err.isNotEmpty()) reportErrors ({ err }, "Export failed");
+                              else { statusText = "Saved " + f.getFullPathName(); repaint(); }
+                          });
+}
+
+void SourcererEditor::toggleRecording()
+{
+    if (proc.isRecording())
+    {
+        const auto f = proc.getRecordingFile();
+        proc.stopRecording();
+        statusText = "Recorded " + f.getFullPathName();
+        repaint();
+        return;
+    }
+    const auto name = "Sourcerer recording " + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S") + ".wav";
+    const auto err = proc.startRecording (SourcererProcessor::getUserFolder ("Output").getChildFile (name));
+    if (err.isNotEmpty()) reportErrors ({ err }, "Could not record");
+    recButton.setToggleState (proc.isRecording(), juce::dontSendNotification);
+}
+
+void SourcererEditor::setLearnMode (bool on)
+{
+    if (! on)
+    {
+        proc.learn (SourcererProcessor::LearnTarget::numTargets);
+        learnOverlay.reset();
+        return;
+    }
+    using T = SourcererProcessor::LearnTarget;
+    learnOverlay = std::make_unique<LearnOverlay> (proc, [safe = juce::Component::SafePointer<SourcererEditor> (this)]
+                                                   {
+                                                       if (safe != nullptr)
+                                                           juce::MessageManager::callAsync ([safe] { if (safe != nullptr) safe->setLearnMode (false); });
+                                                   });
+    learnOverlay->setTargets ({ { T::play, &playButton }, { T::tempo, &tempo }, { T::grid, &quantize }, { T::steps, &lengthBox },
+                                { T::volume, &volume }, { T::pattern, &patternStrip }, { T::bank, &midiButton } });
+    addAndMakeVisible (*learnOverlay);
+    learnOverlay->setBounds (getLocalBounds());
+    learnOverlay->toFront (true);
+}
+
+//==============================================================================
+LearnOverlay::LearnOverlay (SourcererProcessor& p, std::function<void()> onDone) : proc (p)
+{
+    done.onClick = std::move (onDone);
+    done.setTooltip ("Finish MIDI Learn (or press Esc).");
+    addAndMakeVisible (done);
+    setWantsKeyboardFocus (false);
+}
+
+juce::Rectangle<int> LearnOverlay::areaOf (juce::Component* c) const
+{
+    return getLocalArea (c, c->getLocalBounds()).expanded (2);
+}
+
+void LearnOverlay::resized()
+{
+    done.setBounds (getLocalBounds().removeFromBottom (24).removeFromRight (90).reduced (4, 2));
+}
+
+void LearnOverlay::paint (juce::Graphics& g)
+{
+    g.fillAll (juce::Colours::black.withAlpha (0.45f));
+    auto bar = getLocalBounds().removeFromBottom (24);
+    g.setColour (look::panel);
+    g.fillRect (bar);
+    g.setColour (look::accent);
+    g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+    const bool waiting = proc.getLearning() != SourcererProcessor::LearnTarget::numTargets;
+    g.drawText (waiting ? "MIDI Learn: now move a knob, fader or button on your controller..."
+                        : "MIDI Learn: click a control, then move a knob or fader. Right-click a control to unlink it.",
+                bar.reduced (8, 0), juce::Justification::centredLeft, true);
+
+    g.setFont (juce::FontOptions (11.0f));
+    for (auto& [t, c] : targets)
+    {
+        if (c == nullptr || ! c->isVisible()) continue;
+        const auto r = areaOf (c);
+        const bool isWaiting = proc.getLearning() == t;
+        g.setColour (look::accent.withAlpha (isWaiting ? 0.5f : 0.15f));
+        g.fillRect (r);
+        g.setColour (look::accent);
+        g.drawRect (r, isWaiting ? 2 : 1);
+        const auto text = proc.mappingText (t);
+        const auto label = isWaiting ? juce::String ("move a knob") : text.isNotEmpty() ? text : SourcererProcessor::learnTargetName (t);
+        auto tag = juce::Rectangle<int> (r.getX(), r.getBottom() + 1, juce::jmax (r.getWidth(), 70), 14);
+        g.setColour (look::background);
+        g.fillRect (tag);
+        g.setColour (text.isNotEmpty() || isWaiting ? look::accent : look::text);
+        g.drawText (label, tag, juce::Justification::centred, true);
+    }
+}
+
+void LearnOverlay::mouseDown (const juce::MouseEvent& e)
+{
+    for (auto& [t, c] : targets)
+        if (c != nullptr && areaOf (c).contains (e.getPosition()))
+        {
+            if (e.mods.isPopupMenu()) proc.forgetMapping (t);
+            else proc.learn (proc.getLearning() == t ? SourcererProcessor::LearnTarget::numTargets : t);
+            repaint();
+            return;
+        }
+}
+
+//==============================================================================
 void SourcererEditor::togglePlay()
 {
     auto& e = proc.getEngine();
@@ -729,6 +1022,13 @@ void SourcererEditor::timerCallback()
 {
     updatePlayButton();
     updateUndoButtons();
+    if (proc.isRecording())
+    {
+        const int secs = proc.getRecordingSeconds();
+        recButton.setButtonText (juce::String (juce::CharPointer_UTF8 ("\xe2\x97\x8f ")) + juce::String (secs / 60) + ":"
+                                 + juce::String (secs % 60).paddedLeft ('0', 2));
+    }
+    if (proc.getRecordNotes()) grid.repaint();   // notes arriving from MIDI
     auto& e = proc.getEngine();
     if (e.getSelectedPattern() != shownPattern || e.isUsingHostTempo() != shownHostTempo || e.isUsingHostTempo())
         refreshPatternControls();
@@ -753,6 +1053,9 @@ void SourcererEditor::changeListenerCallback (juce::ChangeBroadcaster*)
     patternStrip.repaint();
     grid.repaint();
     updateUndoButtons();
+    if (learnOverlay != nullptr) learnOverlay->repaint();
+    recButton.setToggleState (proc.isRecording(), juce::dontSendNotification);
+    if (! proc.isRecording()) recButton.setButtonText ("Rec");
 }
 
 void SourcererEditor::refreshPatternControls()

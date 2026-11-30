@@ -265,7 +265,7 @@ int main (int argc, char** argv)
     }
     {
         std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
-        ed->setSize (1140, 780);
+        ed->setSize (1220, 800);
         src::Selection shown;
         shown.addArea ({ 0, 8, 5, 8 });
         dynamic_cast<SourcererEditor&> (*ed).getGrid().setSelection (shown);
@@ -511,6 +511,203 @@ int main (int argc, char** argv)
             allWrite = allWrite && pat.capture() == start;
         }
         check (allWrite, "generators: all 8 write steps and undo cleanly " + which);
+        proc.newProject();
+    }
+
+    // 10. Phase 6: MIDI in, MIDI Learn, export, recording.
+    {
+        auto& eng = proc.getEngine();
+        auto& pat = eng.getPattern();
+        auto& h = proc.getHistory();
+        const auto savedMidi = proc.getMidiSettings();   // restored at the end (they're the user's preferences)
+        const auto dir = out.getChildFile ("phase6");
+        dir.deleteRecursively();
+        dir.createDirectory();
+        proc.newProject();
+        proc.loadIntoSlot (0, in.getChildFile ("long.wav"));
+        proc.loadIntoSlot (2, in.getChildFile ("long.wav"));
+        eng.setPlaying (false);
+
+        auto block = [&] (juce::MidiBuffer& m, int n = 256)
+        {
+            juce::AudioBuffer<float> b (2, n);
+            proc.processBlock (b, m);
+            return b;
+        };
+        auto silent = [] (const juce::AudioBuffer<float>& b, int from, int to)
+        {
+            for (int i = from; i < to; ++i) if (b.getSample (0, i) != 0.0f || b.getSample (1, i) != 0.0f) return false;
+            return true;
+        };
+        {
+            // Let anything still ringing from before die away.
+            juce::MidiBuffer none;
+            for (int i = 0; i < 400; ++i) block (none);
+        }
+
+        // Notes by note number: lowest note (C1 = 36) plays row 1, exactly where it was played.
+        auto ms = savedMidi;
+        ms.rowMode = 0; ms.lowestNote = 36; ms.velocityToVolume = true; ms.ccVolume = 16;
+        proc.setMidiSettings (ms);
+        {
+            juce::MidiBuffer m;
+            m.addEvent (juce::MidiMessage::noteOn (1, 36, (juce::uint8) 100), 100);
+            const auto b = block (m);
+            check (silent (b, 0, 100) && ! silent (b, 100, 256), "MIDI notes: a note plays its row at the exact sample");
+        }
+        check (proc.midiRow (1, 36) == 0 && proc.midiRow (1, 67) == 31 && proc.midiRow (1, 35) == -1 && proc.midiRow (1, 68) == -1,
+               "MIDI notes: C1 = row 1 ... G3 = row 32, others ignored");
+
+        // Recording notes while playing: they land in the pattern, and one Undo takes the take back.
+        pat.clear();
+        h.clearHistory();
+        proc.setRecordNotes (true);
+        eng.setPlaying (true);
+        juce::MidiBuffer none;
+        block (none);
+        {
+            juce::MidiBuffer m;
+            m.addEvent (juce::MidiMessage::noteOn (1, 38, (juce::uint8) 64), 10);
+            block (m);
+        }
+        proc.runMessageTasksForTest();
+        bool recorded = false;
+        for (int c = 0; c < 2; ++c) recorded = recorded || (pat.get (2, c).active && std::abs (pat.get (2, c).volume - 64.0f / 127.0f) < 0.01f);
+        proc.setRecordNotes (false);
+        proc.runMessageTasksForTest();
+        check (recorded && h.canUndo(), "MIDI record: a played note becomes a step (velocity = volume)");
+        h.undo();
+        check (! pat.get (2, 0).active && ! pat.get (2, 1).active, "MIDI record: Undo takes the recorded notes back");
+        eng.setPlaying (false);
+
+        // Channel mode: channel 3 = row 3, the note = the pitch; bank 2 = rows 17-32.
+        ms.rowMode = 1;
+        proc.setMidiSettings (ms);
+        const auto cell = proc.midiCell (62, 127);
+        proc.setMidiBank (1);
+        const int bankRow = proc.midiRow (3, 50);
+        proc.setMidiBank (0);
+        check (proc.midiRow (3, 50) == 2 && bankRow == 18 && std::abs (cell.pitch - 2.0f) < 0.01f && std::abs (cell.volume - 1.0f) < 0.01f,
+               "MIDI channels: channel 3 = row 3 (bank 2: row 19), D3 = +2 semitones");
+
+        // Step knobs (channel mode, nothing selected): CC 16 sets the volume of the steps in the channel's row.
+        pat.clear();
+        pat.set (2, 4, { true, 0.8f });
+        h.clearHistory();
+        proc.handleControlChange (3, 16, 32);
+        check (std::abs (pat.get (2, 4).volume - 32.0f / 127.0f) < 0.01f, "MIDI knobs: CC 16 changes the volume of the row's steps");
+        juce::Thread::sleep (900);
+        proc.runMessageTasksForTest();
+        check (h.canUndo(), "MIDI knobs: knob moves are one Undo step");
+
+        // MIDI Learn: the next knob moved is linked; saved with the project.
+        proc.learn (SourcererProcessor::LearnTarget::volume);
+        proc.handleControlChange (1, 21, 10);
+        proc.handleControlChange (1, 21, 127);
+        const bool learned = std::abs (eng.getMasterVolume() - 1.0f) < 0.001f && proc.mappingText (SourcererProcessor::LearnTarget::volume) == "CC 21 ch 1";
+        proc.learn (SourcererProcessor::LearnTarget::pattern);
+        proc.handleControlChange (2, 22, 0);
+        proc.handleControlChange (2, 22, 127);
+        check (learned && eng.getSelectedPattern() == 15, "MIDI Learn: links a knob to Volume and another to Pattern");
+        proc.selectPattern (0);
+        const auto projFile = dir.getChildFile ("learn.srcproj");
+        proc.saveToFile (proc.projectToTree (projFile), projFile);
+        proc.forgetMapping (SourcererProcessor::LearnTarget::volume);
+        proc.loadFile (projFile);
+        check (proc.mappingText (SourcererProcessor::LearnTarget::volume) == "CC 21 ch 1", "MIDI Learn: links are saved with the project");
+        proc.forgetMapping (SourcererProcessor::LearnTarget::volume);
+        proc.forgetMapping (SourcererProcessor::LearnTarget::pattern);
+
+        // Export WAV: one pattern, exact length, offline.
+        proc.selectPattern (0);
+        pat.clear();
+        pat.set (0, 0, { true, 0.8f });
+        eng.setTempo (120.0f);
+        eng.setQuantizeIndex (src::getDefaultQuantizeIndex());
+        eng.setPatternLength (16);   // 16 x 1/16 at 120 BPM = 2 seconds
+        SourcererProcessor::ExportOptions opt;
+        opt.sampleRate = 44100.0; opt.bits = 16;
+        const auto wavFile = dir.getChildFile ("loop.wav");
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        const auto err = proc.exportWav (0, opt, wavFile);
+        const auto ms1 = juce::Time::getMillisecondCounterHiRes() - t0;
+        juce::AudioFormatManager fm;
+        fm.registerBasicFormats();
+        {
+            std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (wavFile));
+            juce::AudioBuffer<float> b (2, 1000);
+            if (r != nullptr) r->read (&b, 0, 1000, 0, true, true);
+            check (err.isEmpty() && r != nullptr && r->lengthInSamples == 88200 && r->sampleRate == 44100.0 && r->bitsPerSample == 16
+                       && b.getMagnitude (0, 1000) > 0.01f,
+                   "export WAV: 2 s pattern = exactly 88200 frames at 44.1 kHz, 16-bit (" + juce::String (ms1, 0) + " ms)");
+        }
+        opt.ringOut = true; opt.bits = 32; opt.sampleRate = 48000.0;
+        const auto tailFile = dir.getChildFile ("tail.wav");
+        proc.exportWav (0, opt, tailFile);
+        {
+            std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (tailFile));
+            check (r != nullptr && r->lengthInSamples > 96000 && r->usesFloatingPointData && r->sampleRate == 48000.0,
+                   "export WAV ring out: longer than the pattern (the sound rings on), 32-bit float");
+        }
+
+        // Export MIDI: format 1, a conductor track + 32 named tracks.
+        pat.set (2, 4, { true, 0.5f });
+        const auto midFile = dir.getChildFile ("pattern.mid");
+        const auto merr = proc.exportMidi (0, midFile);
+        juce::MidiFile mf;
+        juce::FileInputStream mis (midFile);
+        const bool readOk = mis.openedOk() && mf.readFrom (mis);
+        bool noteOk = false;
+        juce::String trackName;
+        if (readOk && mf.getNumTracks() == 33)
+        {
+            for (const auto* e : *mf.getTrack (3))
+            {
+                if (e->message.isTrackNameEvent()) trackName = e->message.getTextFromTextMetaEvent();
+                if (e->message.isNoteOn()) noteOk = (int) std::lround (e->message.getTimeStamp()) == 4 * 240;
+            }
+        }
+        check (merr.isEmpty() && readOk && mf.getNumTracks() == 33 && noteOk && trackName == "long",
+               "export MIDI: 33 tracks, row 3 named after its sound, the step on beat 2");
+
+        // Drag file.
+        juce::String derr;
+        const auto drag = proc.makeDragFile (0, false, derr);
+        check (derr.isEmpty() && drag.existsAsFile() && drag.isAChildOf (SourcererProcessor::getUserFolder ("Output")),
+               "drag & drop: makes a fresh file in Documents\\Sourcerer\\Output");
+        drag.deleteFile();
+
+        // Recording the output.
+        const auto recFile = dir.getChildFile ("rec.wav");
+        check (proc.startRecording (recFile).isEmpty() && proc.isRecording(), "record: starts");
+        eng.setPlaying (true);
+        for (int i = 0; i < 100; ++i) block (none);
+        proc.stopRecording();
+        eng.setPlaying (false);
+        {
+            std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (recFile));
+            check (! proc.isRecording() && r != nullptr && r->lengthInSamples == 25600, "record: writes what was played (25600 frames)");
+        }
+
+        // MIDI Learn mode on screen.
+        {
+            std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
+            ed->setSize (1220, 800);
+            auto& se = dynamic_cast<SourcererEditor&> (*ed);
+            proc.learn (SourcererProcessor::LearnTarget::tempo);
+            se.startLearnForTest();
+            proc.handleControlChange (1, 30, 64);
+            se.startLearnForTest();
+            auto img = ed->createComponentSnapshot (ed->getLocalBounds());
+            juce::PNGImageFormat png;
+            auto f = out.getChildFile ("learn.png");
+            f.deleteFile();
+            juce::FileOutputStream os (f);
+            png.writeImageToStream (img, os);
+            check (se.isLearning() && proc.mappingText (SourcererProcessor::LearnTarget::tempo).isNotEmpty(), "MIDI Learn mode: drawn to learn.png");
+        }
+        proc.forgetMapping (SourcererProcessor::LearnTarget::tempo);
+        proc.setMidiSettings (savedMidi);
         proc.newProject();
     }
 

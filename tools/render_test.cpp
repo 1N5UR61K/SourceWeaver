@@ -787,6 +787,50 @@ void testHostSync (double sr)
         check (o.empty() && ! e.isRunning(), "host sync off: the DAW's play does not start it");
     }
 }
+
+void testMidiRecord (double sr)
+{
+    Engine e;
+    e.prepare (sr, 512);
+    e.setSample (0, makeSample (sr, 0.002, 1, genMarker));
+    e.setSample (1, makeSample (sr, 0.002, 1, genMarkerQuiet));
+    e.setPlaying (true);
+    const double sps = e.getSamplesPerStep();
+
+    Stereo out;
+    auto run = [&] (long long upTo)
+    {
+        const long long from = (long long) out.L.size();
+        out.L.resize ((size_t) upTo);
+        out.R.resize ((size_t) upTo);
+        for (long long p = from; p < upTo; p += 256)
+        {
+            const int n = (int) std::min<long long> (256, upTo - p);
+            e.process (out.L.data() + p, out.R.data() + p, n);
+        }
+    };
+    run ((long long) (2.2 * sps));
+    const int early = e.recordNote (1, on (0.5f));          // just after step 3 started: goes on step 3 (index 2)
+    e.playNote (1, on (0.5f));
+    const long long heardAt1 = (long long) out.L.size();
+    run ((long long) (2.8 * sps));
+    const int late = e.recordNote (1, on (0.5f));           // late in step 3: rounds to step 4 (index 3)
+    e.playNote (1, on (0.5f));
+    const long long heardAt2 = (long long) out.L.size();
+    run ((long long) std::ceil (36.5 * sps));
+
+    const auto quiet = onsets (out);   // only row 1 plays in this test
+    auto near = [] (long long a, long long b) { return std::llabs (a - b) <= 1; };
+    const long long step34 = (long long) std::ceil (34.0 * sps - 1e-6), step35 = (long long) std::ceil (35.0 * sps - 1e-6);
+    const bool ok = early == 2 && late == 3 && e.getPattern().get (1, 2).active && e.getPattern().get (1, 3).active
+                 && quiet.size() == 4 && near (quiet[0], heardAt1) && near (quiet[1], heardAt2)
+                 && near (quiet[2], step34) && near (quiet[3], step35);
+    check (ok, "MIDI record: notes land on the nearest step, heard at once, not twice (" + std::to_string (quiet.size()) + " quiet hits)");
+
+    Engine stopped;
+    stopped.prepare (sr, 512);
+    check (stopped.recordNote (0, on()) == -1, "MIDI record: nothing recorded while stopped");
+}
 } // namespace
 
 int main (int argc, char** argv)
@@ -821,6 +865,9 @@ int main (int argc, char** argv)
     testPatternLength (sr);
     testPatternSwitch (sr);
     testHostSync (sr);
+
+    std::printf ("Phase 6\n");
+    testMidiRecord (sr);
 
     std::printf (failures == 0 ? "ALL CHECKS PASSED\n" : "%d CHECK(S) FAILED\n", failures);
     return failures == 0 ? 0 : 1;

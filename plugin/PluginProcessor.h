@@ -124,8 +124,113 @@ public:
 
     void auditionSlot (int slot) { engine.audition (slot, 0.8f, 0.0f, 0.0f); }
 
+    //--- MIDI (Phase 6) ----------------------------------------------------------
+    /** How incoming notes pick a row. Saved as preferences (for every project). */
+    struct MidiSettings
+    {
+        int  rowMode = 0;          // 0 = by note (lowest note = row 1), 1 = by channel (ch 1-16 = rows, + bank)
+        int  lowestNote = 36;      // C1
+        bool velocityToVolume = true;
+        int  ccVolume = 16, ccPan = 17, ccPitch = 18;   // 0 = off
+    };
+    MidiSettings getMidiSettings() const;
+    void setMidiSettings (const MidiSettings&);   // also saves the preferences
+
+    /** The row a note goes to (-1 = none), and the step it makes. */
+    int midiRow (int channel, int note) const;
+    src::CellValue midiCell (int note, int velocity) const;
+    /** The note a row sends in Export MIDI (and its channel, 1-16). */
+    int midiNoteForRow (int row, float pitch, int& channel) const;
+
+    void setMidiBank (int b)           { midiBank.store (juce::jlimit (0, 1, b)); }
+    int  getMidiBank() const           { return midiBank.load(); }
+    /** Record notes into the pattern while it plays (one Undo step per burst of playing). */
+    void setRecordNotes (bool on)      { recordNotes.store (on); }
+    bool getRecordNotes() const        { return recordNotes.load(); }
+
+    /** MIDI Learn: controls a knob or fader can move. */
+    enum class LearnTarget { play, tempo, grid, steps, volume, pattern, bank, numTargets };
+    static juce::String learnTargetName (LearnTarget);
+    struct MidiMapping { int channel, cc; LearnTarget target; };
+    const std::vector<MidiMapping>& getMidiMappings() const { return mappings; }
+    /** The next knob/fader moved is linked to this target (numTargets = stop waiting). */
+    void learn (LearnTarget t)         { learning = t; }
+    LearnTarget getLearning() const    { return learning; }
+    void forgetMapping (LearnTarget t);
+    juce::String mappingText (LearnTarget t) const;   // e.g. "CC 21 ch 1", or "" if not linked
+    /** Called on the message thread for CC 'volume/pan/pitch' moves; return true if the editor used it
+        (on the selected steps). Otherwise, in channel mode, they change the row the channel points at. */
+    std::function<bool (int which, float value01)> onCellControl;   // which: 0 volume, 1 pan, 2 pitch
+
+    /** Feed a CC as if it came from MIDI (for tests; normally from processBlock). [msg] */
+    void handleControlChange (int channel, int cc, int value);
+    void runMessageTasksForTest() { timerCallback(); }
+    void applyLearnTarget (LearnTarget, float value01);
+
+    //--- export (Phase 6) ---------------------------------------------------------
+    struct ExportOptions
+    {
+        double sampleRate = 48000.0;
+        int    bits = 24;            // 16, 24, or 32 (float)
+        bool   ringOut = false;      // false = ends cleanly (tails wrap to the start, ready to loop)
+    };
+    /** Renders one pattern offline (faster than real time) into a buffer. */
+    juce::String renderPattern (int pattern, const ExportOptions&, juce::AudioBuffer<float>& out);
+    juce::String exportWav (int pattern, const ExportOptions&, const juce::File&);
+    juce::String exportMidi (int pattern, const juce::File&);
+    /** A ready-to-drag file in Documents/Sourcerer/Output (made fresh). */
+    juce::File makeDragFile (int pattern, bool midi, juce::String& error);
+    juce::String suggestedExportName (int pattern) const;
+
+    //--- recording the output (standalone) -------------------------------------------
+    juce::String startRecording (const juce::File&);
+    void stopRecording();
+    bool isRecording() const           { return recWriter.load() != nullptr; }
+    juce::File getRecordingFile() const { return recFile; }
+    int  getRecordingSeconds() const   { return isRecording() ? (int) (juce::Time::getCurrentTime() - recStart).inSeconds() : 0; }
+
 private:
-    void timerCallback() override { engine.collectGarbage(); }
+    void timerCallback() override;
+    void handleNoteOn (const juce::MidiMessage&) noexcept;
+    void renderSegment (juce::AudioBuffer<float>&, int start, int len, const src::HostPosition&) noexcept;
+    void loadPreferences();
+    void savePreferences();
+    juce::ValueTree mappingsToTree() const;
+    void loadMappings (const juce::ValueTree&);
+
+    // MIDI state shared with the audio thread.
+    std::atomic<int>  midiRowMode { 0 }, midiLowestNote { 36 }, midiBank { 0 };
+    std::atomic<bool> midiVelocity { true }, recordNotes { false };
+    std::atomic<int>  midiCcVolume { 16 }, midiCcPan { 17 }, midiCcPitch { 18 };
+
+    struct CCEvent { uint8_t channel, cc, value; };
+    struct RecordedNote { int pattern, row, col; src::CellValue previous; };
+    std::array<CCEvent, 512> ccQueue {};
+    juce::AbstractFifo ccFifo { 512 };
+    std::array<RecordedNote, 256> recQueue {};
+    juce::AbstractFifo recFifo { 256 };
+    std::atomic<int> ccQueueOverflow { 0 };
+
+    std::vector<MidiMapping> mappings;
+    LearnTarget learning = LearnTarget::numTargets;
+    float lastPlayValue = 0.0f;
+
+    // Record burst -> one undo step (message thread).
+    bool burstOpen = false;
+    int  burstPattern = -1;
+    src::Pattern::State burstBefore;
+    juce::uint32 lastRecordedMs = 0;
+    // CC edits on cells -> one undo step.
+    bool ccEditOpen = false;
+    juce::uint32 lastCcEditMs = 0;
+
+    // Recording the output.
+    juce::TimeSliceThread recThread { "Sourcerer recorder" };
+    std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> recWriterOwner;
+    std::atomic<juce::AudioFormatWriter::ThreadedWriter*> recWriter { nullptr };
+    std::atomic<int> recBusy { 0 };
+    juce::File recFile;
+    juce::Time recStart;
     void resetSlotInfo (int slot);
     bool writeWavSlice (juce::AudioFormatReader&, juce::int64 start, juce::int64 length, const juce::File& out,
                         juce::StringArray& errors);

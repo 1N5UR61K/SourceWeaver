@@ -39,6 +39,52 @@ private:
 };
 
 //==============================================================================
+/** A button you click (e.g. to export) or drag out of the window (e.g. into a DAW track). */
+class DragOutButton : public juce::TextButton
+{
+public:
+    using juce::TextButton::TextButton;
+    std::function<juce::File()> onDragOut;   // makes the file to drag (empty = nothing to drag)
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (dragging || e.getDistanceFromDragStart() < 8 || ! onDragOut) { juce::TextButton::mouseDrag (e); return; }
+        dragging = true;
+        setState (juce::Button::buttonNormal);
+        const auto f = onDragOut();
+        if (f.existsAsFile())
+            juce::DragAndDropContainer::performExternalDragDropOfFiles ({ f.getFullPathName() }, false, this);
+    }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (dragging) { dragging = false; setState (juce::Button::buttonNormal); return; }   // a drag is not a click
+        juce::TextButton::mouseUp (e);
+    }
+
+private:
+    bool dragging = false;
+};
+
+class SourcererEditor;
+
+/** MIDI Learn mode: covers the window, outlines the controls a knob can move, and links them. */
+class LearnOverlay : public juce::Component
+{
+public:
+    LearnOverlay (SourcererProcessor&, std::function<void()> onDone);
+    void setTargets (std::vector<std::pair<SourcererProcessor::LearnTarget, juce::Component*>> t) { targets = std::move (t); repaint(); }
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void resized() override;
+
+private:
+    SourcererProcessor& proc;
+    std::vector<std::pair<SourcererProcessor::LearnTarget, juce::Component*>> targets;
+    juce::TextButton done { "Done" };
+    juce::Rectangle<int> areaOf (juce::Component*) const;
+};
+
+//==============================================================================
 class SourcererEditor : public juce::AudioProcessorEditor,
                         public juce::FileDragAndDropTarget,
                         private juce::ChangeListener,
@@ -131,6 +177,23 @@ private:
     src::GenSettings genSettings;
     juce::TextButton generateButton { "Generate" };
     void showGenerateMenu();
+
+    // Phase 6: MIDI, export, recording.
+    juce::TextButton midiButton { "MIDI" }, recButton { "Rec" };
+    juce::Label exportLabel;
+    DragOutButton wavButton { ".wav" }, midButton { ".mid" };
+    std::unique_ptr<LearnOverlay> learnOverlay;
+    void showMidiMenu();
+    void showMidiSettings();
+    void exportWavDialog();
+    void exportMidiDialog();
+    void toggleRecording();
+    void setLearnMode (bool on);
+    bool applyCellControl (int which, float value01);
+public:
+    bool isLearning() const { return learnOverlay != nullptr; }
+    void startLearnForTest() { setLearnMode (true); }
+private:
 public:
     void openGenerator (src::GenKind);   // public for the headless test
 private:

@@ -27,6 +27,16 @@ public:
         redoStack.clear();
     }
 
+    /** Adds a ready-made "before" snapshot (for changes made outside begin/commit, e.g. MIDI recording). */
+    void pushUndo (const src::Pattern::State& before)
+    {
+        if (pattern->capture() == before) return;
+        undoStack.push_back (before);
+        if (undoStack.size() > kMaxSteps) undoStack.pop_front();
+        redoStack.clear();
+    }
+    bool isEditing() const { return hasPending; }
+
     bool canUndo() const { return ! undoStack.empty(); }
     bool canRedo() const { return ! redoStack.empty(); }
 
