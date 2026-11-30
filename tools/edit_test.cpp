@@ -164,24 +164,46 @@ int main()
         applyFunction (again, ag, Function::shuffleColumns, 42);
         check (again == b, "shuffle: the same seed gives the same result");
 
-        // Random switch: steps swap places inside the selection, none are added or lost.
+        // Random switch: steps trade columns, each keeping its row (sound) and values.
+        // The same columns still play (rhythm kept), but which sound plays when changes.
         CellGrid rnd {};
-        for (int c = 0; c < 8; ++c) rnd[(size_t) cellIndex (0, c * 2)] = on (0.1f * (float) (c + 1));
+        for (int k = 0; k < 8; ++k)
+        {
+            const int row = k % 4;
+            auto v = on (0.1f * (float) (row + 1), (float) row);   // values belong to the row's step
+            rnd[(size_t) cellIndex (row, k * 2)] = v;
+        }
         rnd[(size_t) cellIndex (20, 20)] = on();   // outside the selection
         Selection box; box.addArea ({ 0, 0, 4, 16 });
         auto sw = rnd; auto swSel = box;
         applyFunction (sw, swSel, Function::randomSwitch, 7, 1.0f);
-        int inBox = 0, moved = 0;
-        for (int r = 0; r < 4; ++r)
-            for (int c = 0; c < 16; ++c)
+        bool rhythmKept = true, rowCountsKept = true, valuesTravel = true;
+        int changedColumns = 0;
+        for (int c = 0; c < 16; ++c)
+        {
+            int before = 0, after = 0, rowBefore = -1, rowAfter = -1;
+            for (int r = 0; r < 4; ++r)
             {
-                inBox += active (sw, r, c) ? 1 : 0;
-                moved += active (sw, r, c) != active (rnd, r, c) ? 1 : 0;
+                if (active (rnd, r, c)) { ++before; rowBefore = r; }
+                if (active (sw, r, c))
+                {
+                    ++after; rowAfter = r;
+                    valuesTravel = valuesTravel && std::abs (at (sw, r, c).volume - 0.1f * (float) (r + 1)) < 1e-4f
+                                   && std::abs (at (sw, r, c).pitch - (float) r) < 1e-4f;
+                }
             }
-        float volSum = 0.0f;
-        for (auto& v : sw) if (v.active) volSum += v.volume;
-        check (inBox == 8 && moved > 0 && active (sw, 20, 20) && std::abs (volSum - (3.6f + 0.8f)) < 1e-3f,
-               "random switch: steps swap places inside the selection, none added or lost");
+            rhythmKept = rhythmKept && before == after;
+            changedColumns += rowBefore != rowAfter ? 1 : 0;
+        }
+        for (int r = 0; r < 4; ++r)
+        {
+            int before = 0, after = 0;
+            for (int c = 0; c < kNumSteps; ++c) { before += active (rnd, r, c) ? 1 : 0; after += active (sw, r, c) ? 1 : 0; }
+            rowCountsKept = rowCountsKept && before == after;
+        }
+        check (rhythmKept && rowCountsKept && valuesTravel && changedColumns > 0 && active (sw, 20, 20),
+               "random switch: same rhythm, each sound keeps its values, which sound plays when is shuffled ("
+                   + std::to_string (changedColumns) + " columns changed)");
         auto none = rnd; auto noneSel = box;
         applyFunction (none, noneSel, Function::randomSwitch, 7, 0.0f);
         check (none == rnd, "random switch 0%: nothing moves");

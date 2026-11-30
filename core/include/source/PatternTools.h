@@ -95,7 +95,7 @@ enum class Function
     rotate,          // 90 degrees clockwise inside the selection's rectangle
     shuffleRows,
     shuffleColumns,
-    randomSwitch     // active steps swap places at random inside the selection (amount = chance per step)
+    randomSwitch     // active steps trade columns at random (each keeps its row): rhythm stays, sounds shuffle
 };
 
 /** Applies a function to the selected cells (the selection follows them). */

@@ -192,7 +192,9 @@ int main (int argc, char** argv)
         int inSel = 0;
         for (int r = 2; r < 4; ++r)
             for (int c = 0; c < 4; ++c) inSel += pat.get (r, c).active ? 1 : 0;
-        check (inSel == 2 && activeCount() == 16, "random switch: steps swap places, none added or lost");
+        check (inSel == 2 && activeCount() == 16 && pat.get (2, 1).active && pat.get (3, 0).active
+               && std::abs (pat.get (3, 0).pitch - 5.0f) < 0.01f,
+               "random switch: the two steps trade columns, keeping their rows and values");
         h.undo();
 
         grid.cutSelection();

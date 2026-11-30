@@ -248,22 +248,37 @@ void applyFunction (CellGrid& g, Selection& sel, Function f, uint32_t seed, floa
         }
         case Function::randomSwitch:
         {
-            // Each active step (with chance = amount) swaps places with a random cell of the selection.
-            // Swapping keeps every step: they only move around inside the selection.
-            std::vector<int> places, steps;
+            // Each active step (with chance = amount) trades columns with another active step of the selection.
+            // Both keep their own row (sound) and values, so the same columns still play (the rhythm stays)
+            // but which sound plays when is shuffled.
+            struct Step { int row, col; };
+            std::vector<Step> steps;
             for (int r = 0; r < kNumRows; ++r)
                 for (int c = 0; c < kNumSteps; ++c)
-                    if (sel.get (r, c))
-                    {
-                        places.push_back (cellIndex (r, c));
-                        if (g[(size_t) cellIndex (r, c)].active) steps.push_back (cellIndex (r, c));
-                    }
-            if (places.size() < 2) break;
+                    if (sel.get (r, c) && g[(size_t) cellIndex (r, c)].active) steps.push_back ({ r, c });
+            if (steps.size() < 2) break;
+
             for (size_t k = 0; k < steps.size(); ++k)
             {
                 if (hashUnit (seed, (uint32_t) k, 13) >= amount) continue;
-                const int target = places[hashBits (seed, (uint32_t) k, 14) % (uint32_t) places.size()];
-                std::swap (g[(size_t) steps[k]], g[(size_t) target]);
+                const size_t j = hashBits (seed, (uint32_t) k, 14) % (uint32_t) steps.size();
+                auto& a = steps[k];
+                auto& b = steps[j];
+                if (j == k || a.col == b.col) continue;
+
+                // The two new spots must be in the selection and free (or be each other, on the same row).
+                const bool sameRow = a.row == b.row;
+                const bool aFree = sel.get (a.row, b.col) && (sameRow || ! g[(size_t) cellIndex (a.row, b.col)].active);
+                const bool bFree = sel.get (b.row, a.col) && (sameRow || ! g[(size_t) cellIndex (b.row, a.col)].active);
+                if (! aFree || ! bFree) continue;
+
+                const CellValue va = g[(size_t) cellIndex (a.row, a.col)];
+                const CellValue vb = g[(size_t) cellIndex (b.row, b.col)];
+                g[(size_t) cellIndex (a.row, a.col)] = CellValue {};
+                g[(size_t) cellIndex (b.row, b.col)] = CellValue {};
+                g[(size_t) cellIndex (a.row, b.col)] = va;
+                g[(size_t) cellIndex (b.row, a.col)] = vb;
+                std::swap (a.col, b.col);
             }
             break;
         }

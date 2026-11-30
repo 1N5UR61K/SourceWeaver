@@ -1,4 +1,4 @@
-#include "PluginEditor.h"
+﻿#include "PluginEditor.h"
 #include "CellEditor.h"
 #include "source/Timing.h"
 
@@ -475,7 +475,7 @@ void SourcererEditor::showFunctionMenu()
     juce::PopupMenu sw;
     sw.addItem (10, "Variation amount (" + juce::String (varPct) + "% of the steps)", varPct > 0);
     for (int pct : { 25, 50, 100 }) sw.addItem (10 + pct, juce::String (pct) + "% of the steps");
-    m.addSubMenu ("Random switch  (steps swap places at random)", sw);
+    m.addSubMenu ("Random switch  (steps trade places: same rhythm, sounds shuffled)", sw);
 
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&functionButton),
                      [safe = juce::Component::SafePointer<SourcererEditor> (this), varPct] (int r)
