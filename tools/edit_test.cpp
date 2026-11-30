@@ -1,9 +1,11 @@
 // Tests for the Phase 3 editing tools (core/PatternTools). No audio, no JUCE.
+#include "source/Generators.h"
 #include "source/PatternTools.h"
 #include "source/Timing.h"
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
 using namespace src;
@@ -335,6 +337,190 @@ int main()
             ok = ok && rep >= 0 && getNoteLength (rep).beats < 0.25 && str >= 0 && getNoteLength (str).beats > 0.25;
         }
         check (ok, "random timing: repeats are shorter than the grid, stretches longer");
+    }
+
+    // --- Generators (Phase 5) ------------------------------------------------------------
+    {
+        const CellValue tmpl = on();
+        auto rowHits = [] (const CellGrid& g, int r, int c0 = 0, int n = kNumSteps)
+        {
+            int k = 0; for (int c = c0; c < c0 + n; ++c) k += active (g, r, c) ? 1 : 0; return k;
+        };
+        CellGrid base {};
+        base[(size_t) cellIndex (20, 3)] = on (0.3f);   // outside every target below
+        GenTarget two { { 2, 5 }, 0, 16 };
+
+        const auto e = euclidean (8, 3, 0);
+        const auto er = euclidean (8, 3, 1);
+        check (e == std::vector<bool> { 1, 0, 0, 1, 0, 0, 1, 0 } && er == std::vector<bool> { 0, 1, 0, 0, 1, 0, 0, 1 },
+               "euclidean: 3 in 8 = x..x..x. and Rotate shifts it");
+
+        GenSettings s;
+        s.eSteps = 16; s.eHits = 4; s.eSpread = 1;
+        CellGrid g;
+        generate (GenKind::euclidean, s, g, base, two, tmpl, getDefaultQuantizeIndex());
+        check (rowHits (g, 2) == 4 && rowHits (g, 5) == 5 && active (g, 2, 0) && active (g, 2, 12) && active (g, 20, 3)
+                   && countActive (g) == 10, "euclidean: hits per row (+1 per row), only the target is written");
+
+        s = {}; s.eSteps = 5; s.eHits = 2;
+        GenTarget wide { { 0 }, 0, 32 };
+        generate (GenKind::euclidean, s, g, base, wide, tmpl, getDefaultQuantizeIndex());
+        bool loops = true;
+        for (int c = 5; c < 32; ++c) loops = loops && active (g, 0, c) == active (g, 0, c - 5);
+        check (loops && rowHits (g, 0) == 13, "euclidean: a 5-step rhythm keeps looping over 32 steps");
+
+        s = {}; s.fMode = 0; s.fDensity = 0.25f;
+        generate (GenKind::fibonacci, s, g, base, wide, tmpl, getDefaultQuantizeIndex());
+        const int goldenHits = rowHits (g, 0);
+        CellGrid g2;
+        generate (GenKind::fibonacci, s, g2, base, wide, tmpl, getDefaultQuantizeIndex());
+        s.seed = 99;
+        CellGrid g3;
+        generate (GenKind::fibonacci, s, g3, base, wide, tmpl, getDefaultQuantizeIndex());
+        check (goldenHits >= 7 && goldenHits <= 9 && g == g2 && g3 != g, "golden ratio: density is kept, same seed = same, Roll changes it");
+
+        s = {}; s.fMode = 1; s.fMaxGap = 8; s.seed = 7;   // seed 7 -> starts at the first gap, on step 0
+        generate (GenKind::fibonacci, s, g, base, wide, tmpl, getDefaultQuantizeIndex());
+        const int start = active (g, 0, 0) ? 0 : 1;
+        check (active (g, 0, start + 1) && active (g, 0, start + 2) && active (g, 0, start + 4) && active (g, 0, start + 7)
+                   && active (g, 0, start + 12) && active (g, 0, start + 20) && ! active (g, 0, start + 3),
+               "fibonacci gaps: 1, 1, 2, 3, 5, 8");
+
+        s = {}; s.wJump = 2; s.wRests = 0.0f;
+        GenTarget many { {}, 0, 32 };
+        for (int r = 4; r < 20; ++r) many.rows.push_back (r);
+        generate (GenKind::randomWalk, s, g, base, many, tmpl, getDefaultQuantizeIndex());
+        bool walk = true;
+        int prev = -1;
+        for (int c = 0; c < 32; ++c)
+        {
+            int n = 0, row = -1;
+            for (int r = 0; r < kNumRows; ++r) if (r != 20 && active (g, r, c)) { ++n; row = r; }
+            walk = walk && n == 1 && row >= 4 && row < 20 && (prev < 0 || std::abs (row - prev) <= 2);
+            prev = row;
+        }
+        check (walk, "random walk: one step per column, inside the rows, moves at most Jump rows");
+
+        s = {}; s.dDensity = 0.0f;
+        generate (GenKind::density, s, g, base, many, tmpl, getDefaultQuantizeIndex());
+        const bool none = countActive (g) == 1;
+        s.dDensity = 1.0f;
+        generate (GenKind::density, s, g, base, many, tmpl, getDefaultQuantizeIndex());
+        const bool all = countActive (g) == 16 * 32 + 1;
+        s.dDensity = 0.3f; s.dWeight = 1; s.dChance = 0.5f;
+        generate (GenKind::density, s, g, base, many, tmpl, getDefaultQuantizeIndex());
+        int down = 0, other = 0;
+        bool chances = true;
+        for (int r = 4; r < 20; ++r)
+            for (int c = 0; c < 32; ++c)
+                if (active (g, r, c))
+                {
+                    (c % 4 == 0 ? down : other) += 1;
+                    chances = chances && at (g, r, c).probability >= 0.5f - 1e-4f && at (g, r, c).probability <= 1.0f;
+                }
+        check (none && all && down > other / 2 && chances, "density: 0% / 100%, downbeat weighting, random Chance values");
+
+        s = {}; s.aMode = 0; s.aRule = 90; s.aStart = 0;
+        GenTarget ca { { 0, 1, 2, 3 }, 0, 32 };
+        generate (GenKind::automaton, s, g, base, ca, tmpl, getDefaultQuantizeIndex());
+        check (active (g, 0, 16) && rowHits (g, 0) == 1 && active (g, 1, 15) && active (g, 1, 17) && ! active (g, 1, 16)
+                   && active (g, 2, 14) && active (g, 2, 18) && rowHits (g, 2) == 2 && rowHits (g, 3) == 4,
+               "automaton rule 90: each row grows from the one above (Sierpinski)");
+        s.aMode = 1; s.aGenerations = 3;
+        generate (GenKind::automaton, s, g, base, many, tmpl, getDefaultQuantizeIndex());
+        generate (GenKind::automaton, s, g2, base, many, tmpl, getDefaultQuantizeIndex());
+        check (g == g2, "game of life: same seed = same result");
+
+        CellGrid groove {};
+        for (int c = 0; c < 32; c += 4) groove[(size_t) cellIndex (8, c)] = on (0.6f);
+        for (int c = 2; c < 32; c += 8) groove[(size_t) cellIndex (9, c)] = on (0.4f);
+        GenTarget mt { { 8, 9 }, 0, 32 };
+        s = {}; s.mChange = 0.0f;
+        generate (GenKind::markov, s, g, groove, mt, tmpl, getDefaultQuantizeIndex());
+        const bool keep = g == groove;
+        s.mChange = 1.0f; s.seed = 5;
+        generate (GenKind::markov, s, g, groove, mt, tmpl, getDefaultQuantizeIndex());
+        const int n8 = rowHits (g, 8), n9 = rowHits (g, 9);
+        bool learned = true;
+        for (int c = 0; c < 32; ++c) if (active (g, 8, c)) learned = learned && std::abs (at (g, 8, c).volume - 0.6f) < 1e-4f;
+        check (keep && n8 >= 3 && n8 <= 16 && n9 >= 1 && n9 <= 10 && learned && g != groove,
+               "markov: 0% keeps it, 100% rolls a new variation with similar density and the row's own sound");
+
+        s = {}; s.pLength = 3; s.pSpread = 2;
+        GenTarget pm { { 8, 9 }, 0, 32 };
+        generate (GenKind::polymeter, s, g, groove, pm, tmpl, getDefaultQuantizeIndex());
+        bool poly = true;
+        for (int c = 3; c < 32; ++c) poly = poly && active (g, 8, c) == active (g, 8, c - 3);
+        for (int c = 5; c < 32; ++c) poly = poly && active (g, 9, c) == active (g, 9, c - 5);
+        check (poly && active (g, 8, 0) && active (g, 8, 3) && active (g, 9, 2) && active (g, 9, 7),
+               "polymeter: each row loops its own first 3, 5 ... steps");
+
+        // Drum roles from file names.
+        check (guessDrumRole ("BD_909 hard") == DrumRole::kick && guessDrumRole ("Snare Tight") == DrumRole::snare
+                   && guessDrumRole ("open hat 2") == DrumRole::openHat && guessDrumRole ("HH closed") == DrumRole::closedHat
+                   && guessDrumRole ("Ride 01") == DrumRole::cymbal && guessDrumRole ("Tom Lo") == DrumRole::lowTom
+                   && guessDrumRole ("Clap-01") == DrumRole::clap && guessDrumRole ("Kick") == DrumRole::kick
+                   && guessDrumRole ("pad_C3") == DrumRole::none && guessDrumRole ("Shaker") == DrumRole::shaker,
+               "drum roles: guessed from file names");
+
+        // Drum generator.
+        std::array<DrumRole, kNumRows> roles;
+        roles.fill (DrumRole::none);
+        roles[0] = DrumRole::kick; roles[1] = DrumRole::snare; roles[2] = DrumRole::closedHat; roles[3] = DrumRole::lowTom;
+        CellGrid other5 {};
+        other5[(size_t) cellIndex (5, 5)] = on (0.5f);
+        GenTarget all32 { {}, 0, 32 };
+        for (int r = 0; r < kNumRows; ++r) all32.rows.push_back (r);
+        int backbeats = 0, runs = 0, clashes = 0, kicks = 0, hatsOk = 0, fills = 0;
+        bool untouched = true, deterministic = true, differ = false;
+        CellGrid first;
+        for (int style = -1; style < kNumDrumStyles; ++style)
+            for (uint32_t seed = 1; seed <= 12; ++seed)
+            {
+                s = {}; s.drStyle = style; s.seed = seed; s.drWild = 0.0f; s.drGhost = 0.0f;
+                const auto note = generate (GenKind::drum, s, g, other5, all32, tmpl, getDefaultQuantizeIndex(), roles.data());
+                generate (GenKind::drum, s, g2, other5, all32, tmpl, getDefaultQuantizeIndex(), roles.data());
+                deterministic = deterministic && g == g2 && note.empty();
+                if (style == -1 && seed == 1) first = g;
+                else if (style == -1) differ = differ || g != first;
+                untouched = untouched && active (g, 5, 5) && rowHits (g, 4) == 0;
+                ++runs;
+                kicks += rowHits (g, 0, 0, 16) > 0 ? 1 : 0;
+                backbeats += (active (g, 1, 4) || active (g, 1, 12)) ? 1 : 0;
+                hatsOk += (rowHits (g, 2, 0, 16) == 0 || rowHits (g, 2, 0, 16) >= 2) ? 1 : 0;
+                fills += rowHits (g, 3, 24, 8) + rowHits (g, 1, 28, 4) > 0 ? 1 : 0;
+                if (style == 0)
+                    for (int c = 0; c < 24; ++c) clashes += active (g, 0, c) && active (g, 1, c) ? 1 : 0;
+            }
+        std::printf ("    drums: %d runs, kick %d, backbeat %d, hats ok %d, fills %d, clashes %d\n", runs, kicks, backbeats, hatsOk, fills, clashes);
+        check (deterministic && differ && untouched, "drums: same seed = same beat, Roll changes it, other rows untouched");
+        check (kicks == runs && backbeats >= runs * 8 / 10 && hatsOk == runs && fills >= runs * 9 / 10 && clashes == 0,
+               "drums: kick every bar, snare backbeat, regular hats, a fill at the end, no kick+snare clash (breaks)");
+
+        if (std::getenv ("SRC_PRINT_DRUMS") != nullptr)   // eyeball a few beats per style
+            for (int style = -1; style < kNumDrumStyles; ++style)
+                for (uint32_t seed = 1; seed <= 2; ++seed)
+                {
+                    s = {}; s.drStyle = style; s.seed = seed;
+                    generate (GenKind::drum, s, g, {}, all32, tmpl, getDefaultQuantizeIndex(), roles.data());
+                    int timed = 0;
+                    for (auto& v : g) timed += v.active && v.timing >= 0 ? 1 : 0;
+                    std::printf ("  %s, seed %u (%d ratchets, ratchet %.2f)\n", drumStyleName (style), seed, timed, s.drRatchet);
+                    for (int r = 0; r < 4; ++r)
+                    {
+                        std::printf ("    %-10s ", drumRoleName (roles[(size_t) r]));
+                        for (int c = 0; c < 32; ++c)
+                        {
+                            const auto& v = at (g, r, c);
+                            std::printf ("%s%c", c == 16 ? " " : "", ! v.active ? '.' : v.timing >= 0 ? 'r' : v.volume < 0.4f ? 'g' : v.volume > 0.95f ? 'X' : 'x');
+                        }
+                        std::printf ("\n");
+                    }
+                }
+
+        roles.fill (DrumRole::none);
+        const auto msg = generate (GenKind::drum, s, g, other5, all32, tmpl, getDefaultQuantizeIndex(), roles.data());
+        check (! msg.empty() && g == other5, "drums: no drum rows = a message and no change");
     }
 
     std::printf (failures == 0 ? "ALL EDIT CHECKS PASSED\n" : "%d EDIT CHECK(S) FAILED\n", failures);

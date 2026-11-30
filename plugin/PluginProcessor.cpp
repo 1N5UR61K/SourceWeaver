@@ -151,6 +151,7 @@ juce::String SourcererProcessor::loadIntoSlot (int slot, const juce::File& file)
 
     slotNames[(size_t) slot] = file.getFileNameWithoutExtension();
     slotFiles[(size_t) slot] = file;
+    roleOverride[(size_t) slot] = kAutoRole;   // a new sound: guess its drum role from its name again
     missing.erase (std::remove_if (missing.begin(), missing.end(), [slot] (const Missing& m) { return m.slot == slot; }),
                    missing.end());
     sendChangeMessage();
@@ -355,6 +356,7 @@ void SourcererProcessor::resetSlotInfo (int slot)
     engine.setSlotSettings (slot, {});
     slotNames[(size_t) slot] = juce::String();
     slotFiles[(size_t) slot] = juce::File();
+    roleOverride[(size_t) slot] = kAutoRole;
     missing.erase (std::remove_if (missing.begin(), missing.end(), [slot] (const Missing& m) { return m.slot == slot; }),
                    missing.end());
 }
@@ -369,6 +371,22 @@ void SourcererProcessor::clearSlot (int slot)
 void SourcererProcessor::clearSource()
 {
     for (int s = 0; s < src::kNumSlots; ++s) resetSlotInfo (s);
+    sendChangeMessage();
+}
+
+src::DrumRole SourcererProcessor::getDrumRole (int slot) const
+{
+    if (! juce::isPositiveAndBelow (slot, src::kNumSlots)) return src::DrumRole::none;
+    const int o = roleOverride[(size_t) slot];
+    if (o != kAutoRole) return (src::DrumRole) juce::jlimit (-1, src::kNumDrumRoles - 1, o);
+    if (slotNames[(size_t) slot].isEmpty()) return src::DrumRole::none;
+    return src::guessDrumRole (slotNames[(size_t) slot].toStdString());
+}
+
+void SourcererProcessor::setDrumRoleOverride (int slot, int role)
+{
+    if (! juce::isPositiveAndBelow (slot, src::kNumSlots)) return;
+    roleOverride[(size_t) slot] = role == kAutoRole ? kAutoRole : juce::jlimit (-1, src::kNumDrumRoles - 1, role);
     sendChangeMessage();
 }
 
@@ -424,6 +442,7 @@ juce::ValueTree SourcererProcessor::slotToTree (int slot, const juce::File& save
     t.setProperty ("start", s.start, nullptr);
     t.setProperty ("end", s.end, nullptr);
     t.setProperty ("gain", s.gainDb, nullptr);
+    if (roleOverride[(size_t) slot] != kAutoRole) t.setProperty ("drumRole", roleOverride[(size_t) slot], nullptr);
     return t;
 }
 
@@ -453,11 +472,14 @@ void SourcererProcessor::loadSlotFromTree (const juce::ValueTree& t, const juce:
     }
 
     resetSlotInfo (slot);
+    const int role = t.getProperty ("drumRole", kAutoRole);
     if (file.existsAsFile() && loadIntoSlot (slot, file).isEmpty())
     {
         engine.setSlotSettings (slot, s);   // after loading (loading resets the trim)
+        roleOverride[(size_t) slot] = role;
         return;
     }
+    roleOverride[(size_t) slot] = role;
     // Missing: keep its name, file and settings so it can be found later (and saved again unchanged).
     engine.setSlotSettings (slot, s);
     slotFiles[(size_t) slot] = juce::File (t.getProperty ("file").toString());
@@ -498,9 +520,11 @@ int SourcererProcessor::relinkMissing (const juce::File& folder)
         const auto it = byName.find (m.file.getFileName().toLowerCase());
         if (it == byName.end()) continue;
         const auto keep = engine.getSlotSettings (m.slot);
+        const int keepRole = roleOverride[(size_t) m.slot];
         if (loadIntoSlot (m.slot, it->second).isEmpty())
         {
             engine.setSlotSettings (m.slot, keep);
+            roleOverride[(size_t) m.slot] = keepRole;
             ++found;
         }
     }

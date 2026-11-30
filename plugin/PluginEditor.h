@@ -128,6 +128,12 @@ private:
 
     MutatePanel::State mutateState;
     src::CurveSettings curveSettings;
+    src::GenSettings genSettings;
+    juce::TextButton generateButton { "Generate" };
+    void showGenerateMenu();
+public:
+    void openGenerator (src::GenKind);   // public for the headless test
+private:
     void showFunctionMenu();
     void openMutate();
     void openCurve();

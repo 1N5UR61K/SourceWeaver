@@ -80,3 +80,78 @@ private:
     juce::Label periodLabel, scaleLabel, xOffsetLabel, yOffsetLabel;
     juce::Rectangle<int> previewArea;
 };
+
+//==============================================================================
+/** Generate pop-up: one generator (drum pattern, Euclidean, ...) with its controls, heard live.
+    Every change recomputes from the grid as it was when the box opened; Roll picks a new seed.
+    The whole visit is one undo step. */
+class GeneratorPanel : public juce::Component
+{
+public:
+    /** Where the generator can write. */
+    struct Targets
+    {
+        bool hasSelection = false;
+        src::Area selection;
+        std::vector<int> selectedRows;   // rows picked in the row list
+        std::vector<int> soundRows;      // rows that have a sound
+        int length = src::kNumSteps;     // pattern length (columns used for rows / all sounds)
+    };
+
+    GeneratorPanel (SourcererProcessor&, src::GenKind, src::GenSettings&, const Targets&, const src::CellValue& tmpl,
+                    std::function<void()> onClosed);
+    ~GeneratorPanel() override;
+
+    void resized() override;
+    void paint (juce::Graphics&) override;
+
+    static juce::String titleFor (src::GenKind);
+
+    // For the headless test.
+    void roll();
+    juce::String getNote() const { return note.getText(); }
+    int  getNumSliders() const   { return sliders.size(); }
+    juce::Slider& getSlider (int i) { return *sliders[i]; }
+
+private:
+    struct SliderSpec
+    {
+        juce::String label, tip;
+        double min, max, step;
+        juce::String suffix;
+        std::function<double()> get;
+        std::function<void (double)> set;
+        std::function<bool()> enabled;
+    };
+    struct ChoiceSpec
+    {
+        juce::String label, tip;
+        juce::StringArray items;
+        std::function<int()> get;
+        std::function<void (int)> set;
+    };
+
+    void build();
+    void apply();
+    void updateEnabled();
+    src::GenTarget currentTarget() const;
+
+    SourcererProcessor& proc;
+    src::GenKind kind;
+    src::GenSettings& settings;
+    Targets targets;
+    src::CellValue cellTemplate;
+    std::function<void()> onClosed;
+    src::CellGrid base {};
+    juce::Random random;
+
+    juce::Label title, hint, note, whereLabel;
+    juce::ComboBox whereBox;
+    std::vector<SliderSpec> sliderSpecs;
+    std::vector<ChoiceSpec> choiceSpecs;
+    juce::OwnedArray<juce::Slider> sliders;
+    juce::OwnedArray<juce::Label> sliderLabels, choiceLabels;
+    juce::OwnedArray<juce::ComboBox> choices;
+    juce::ToggleButton fillToggle { "Fill at the end" };
+    juce::TextButton rollButton { "Roll" };
+};

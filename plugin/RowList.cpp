@@ -77,9 +77,19 @@ void RowList::paint (juce::Graphics& g)
             g.drawText (proc.getSlotName (row) + " (missing)", area.withTrimmedLeft (24.0f), juce::Justification::centredLeft, true);
             continue;
         }
+        auto nameArea = area.withTrimmedLeft (24.0f);
+        const auto role = proc.getDrumRole (row);
+        if (! empty && role != src::DrumRole::none)
+        {
+            // A small tag with the drum role the Drum generator will use (set by hand = brighter).
+            static const char* tags[] = { "K", "S", "Cl", "CH", "OH", "Cy", "Rim", "Cb", "Sh", "LT", "MT", "HT", "Pc" };
+            g.setColour (proc.isDrumRoleSetByHand (row) ? look::accent : look::textDim);
+            g.drawText (tags[(int) role], nameArea.removeFromRight (24.0f), juce::Justification::centredRight, false);
+            nameArea.removeFromRight (2.0f);
+        }
         g.setColour (empty ? look::textDim.withAlpha (0.5f) : look::text);
         g.drawText (empty ? juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x94")) : proc.getSlotName (row),
-                    area.withTrimmedLeft (24.0f), juce::Justification::centredLeft, true);
+                    nameArea, juce::Justification::centredLeft, true);
     }
 }
 
@@ -95,12 +105,34 @@ void RowList::mouseDown (const juce::MouseEvent& e)
         m.addItem (1, "Load sample...");
         m.addItem (2, "Listen", ! proc.isSlotEmpty (row));
         m.addItem (3, "Clear this slot", ! proc.isSlotEmpty (row));
+
+        // Drum role (for Generate > Drum pattern). Applies to all selected rows if this one is selected.
+        auto rows = getSelectedRows();
+        if (std::find (rows.begin(), rows.end(), row) == rows.end()) rows = { row };
+        const auto guessed = src::guessDrumRole (proc.getSlotName (row).toStdString());
+        const bool byHand = proc.isDrumRoleSetByHand (row);
+        const auto current = proc.getDrumRole (row);
+        juce::PopupMenu roles;
+        roles.addItem (100, juce::String ("Automatic (from the name: ") + src::drumRoleName (guessed) + ")", true, ! byHand);
+        roles.addItem (101, "Not a drum", true, byHand && current == src::DrumRole::none);
+        roles.addSeparator();
+        for (int r = 0; r < src::kNumDrumRoles; ++r)
+            roles.addItem (102 + r, src::drumRoleName ((src::DrumRole) r), true, byHand && (int) current == r);
+        m.addSeparator();
+        m.addSubMenu (rows.size() > 1 ? "Drum role (" + juce::String ((int) rows.size()) + " rows)" : juce::String ("Drum role"), roles);
+
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(),
-                         [this, row] (int result)
+                         [this, row, rows] (int result)
                          {
                              if (result == 1 && onLoadRequest) onLoadRequest (row);
                              if (result == 2) proc.auditionSlot (row);
                              if (result == 3) proc.clearSlot (row);
+                             if (result >= 100 && result < 102 + src::kNumDrumRoles)
+                             {
+                                 const int role = result == 100 ? SourcererProcessor::kAutoRole : result == 101 ? -1 : result - 102;
+                                 for (int r : rows) proc.setDrumRoleOverride (r, role);
+                                 repaint();
+                             }
                          });
         return;
     }

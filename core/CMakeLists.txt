@@ -1,5 +1,6 @@
 add_library(source_core STATIC
   src/Engine.cpp
+  src/Generators.cpp
   src/PatternTools.cpp
   src/Timing.cpp
   src/WavFile.cpp)

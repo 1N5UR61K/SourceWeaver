@@ -409,6 +409,111 @@ int main (int argc, char** argv)
         proc.newProject();
     }
 
+    // 9. Phase 5: generators.
+    {
+        auto& eng = proc.getEngine();
+        auto& pat = eng.getPattern();
+        auto& h = proc.getHistory();
+        const auto dir = out.getChildFile ("phase5");
+        dir.deleteRecursively();
+        dir.createDirectory();
+        proc.newProject();
+        int slot = 0;
+        for (auto name : { "Kick 01", "Snare", "HH closed", "pad", "Tom Lo" })
+        {
+            const auto f = dir.getChildFile (juce::String (name) + ".wav");
+            in.getChildFile ("long.wav").copyFileTo (f);
+            proc.loadIntoSlot (slot++, f);
+        }
+        check (proc.getDrumRole (0) == src::DrumRole::kick && proc.getDrumRole (1) == src::DrumRole::snare
+                   && proc.getDrumRole (2) == src::DrumRole::closedHat && proc.getDrumRole (3) == src::DrumRole::none
+                   && proc.getDrumRole (4) == src::DrumRole::lowTom && proc.getDrumRole (9) == src::DrumRole::none,
+               "drum roles: guessed from the file names");
+        proc.setDrumRoleOverride (4, -1);   // the tom is "not a drum" now
+        check (proc.getDrumRole (4) == src::DrumRole::none && proc.isDrumRoleSetByHand (4), "drum roles: can be set by hand");
+
+        // Saved with the project.
+        const auto projFile = dir.getChildFile ("gen.srcproj");
+        proc.saveToFile (proc.projectToTree (projFile), projFile);
+        proc.setDrumRoleOverride (4, SourcererProcessor::kAutoRole);
+        proc.loadFile (projFile);
+        check (proc.getDrumRole (4) == src::DrumRole::none && proc.isDrumRoleSetByHand (4) && proc.getDrumRole (0) == src::DrumRole::kick,
+               "drum roles: saved and loaded with the project");
+
+        // Drum pattern box: writes only the drum rows, live, one undo step.
+        pat.clear();
+        pat.set (3, 5, src::CellValue { true, 0.4f });   // the pad's step stays
+        h.commit();
+        const auto before = pat.capture();
+        GeneratorPanel::Targets t;
+        for (int r = 0; r < 5; ++r) t.soundRows.push_back (r);
+        t.selectedRows = { 0 };
+        t.length = 32;
+        src::GenSettings gs;
+        src::CellValue tmpl; tmpl.active = true;
+        {
+            GeneratorPanel gp (proc, src::GenKind::drum, gs, t, tmpl, nullptr);
+            auto rowCount = [&] (int r) { int n = 0; for (int c = 0; c < 32; ++c) n += pat.get (r, c).active ? 1 : 0; return n; };
+            check (rowCount (0) > 0 && rowCount (1) > 0 && pat.get (3, 5).active && rowCount (3) == 1 && rowCount (4) == 0,
+                   "drum box: a beat on the kick/snare/hat rows, other rows untouched");
+            check (gp.getNote().contains ("Kick 1") && gp.getNote().contains ("Snare 2"), "drum box: says which rows it used (" + gp.getNote() + ")");
+            const auto first = pat.capture();
+            gp.roll();
+            check (pat.capture() != first, "drum box: Roll makes a new beat");
+            {
+                juce::PNGImageFormat png;
+                auto f = out.getChildFile ("generate_drum.png");
+                f.deleteFile();
+                juce::FileOutputStream os (f);
+                png.writeImageToStream (gp.createComponentSnapshot (gp.getLocalBounds()), os);
+            }
+            for (int i = 0; i < gp.getNumSliders(); ++i) gp.getSlider (i).setValue (gp.getSlider (i).getMaximum());
+            check (pat.capture() != first, "drum box: the sliders change it live");
+        }
+        h.undo();
+        check (pat.capture() == before, "drum box: one undo takes the whole visit back");
+
+        // Euclidean box on the selected row.
+        {
+            gs.eSteps = 16; gs.eHits = 3; gs.eRotate = 0;
+            GeneratorPanel gp (proc, src::GenKind::euclidean, gs, t, tmpl, nullptr);
+            check (pat.get (0, 0).active && pat.get (0, 6).active && pat.get (0, 11).active && ! pat.get (0, 1).active
+                       && pat.get (3, 5).active, "euclidean box: 3 in 16 on the selected row");
+        }
+        h.undo();
+
+        // Every generator opens and writes something without trouble.
+        bool allWrite = true;
+        juce::String which;
+        for (int k = 0; k <= (int) src::GenKind::polymeter; ++k)
+        {
+            pat.clear();
+            for (int c = 0; c < 32; c += 4) pat.set (1, c, src::CellValue { true, 0.7f });   // something for Markov to learn
+            h.commit();
+            const auto start = pat.capture();
+            src::GenSettings fresh;
+            GeneratorPanel::Targets all = t;
+            all.selectedRows = { 0, 1, 2, 3 };
+            {
+                GeneratorPanel gp (proc, (src::GenKind) k, fresh, all, tmpl, nullptr);
+                gp.roll();
+                if (k == (int) src::GenKind::automaton)
+                {
+                    juce::PNGImageFormat png;
+                    auto f = out.getChildFile ("generate_automaton.png");
+                    f.deleteFile();
+                    juce::FileOutputStream os (f);
+                    png.writeImageToStream (gp.createComponentSnapshot (gp.getLocalBounds()), os);
+                }
+                if (pat.capture() == start) { allWrite = false; which << GeneratorPanel::titleFor ((src::GenKind) k) << " "; }
+            }
+            h.undo();
+            allWrite = allWrite && pat.capture() == start;
+        }
+        check (allWrite, "generators: all 8 write steps and undo cleanly " + which);
+        proc.newProject();
+    }
+
     proc.getEngine().setPlaying (false);
     std::printf (failures == 0 ? "ALL PLUGIN CHECKS PASSED\n" : "%d PLUGIN CHECK(S) FAILED\n", failures);
     return failures == 0 ? 0 : 1;

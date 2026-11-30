@@ -182,6 +182,12 @@ SourcererEditor::SourcererEditor (SourcererProcessor& p)
     sourceButton.onClick = [this] { showSourceMenu(); };
     addAndMakeVisible (sourceButton);
 
+    generateButton.setTooltip ("Generate steps: drum patterns, Euclidean rhythms, Fibonacci / golden ratio,\n"
+                               "random walks, density, cellular automata, 'learn from this' and polymeters.\n"
+                               "They write into the selection or the chosen rows, live, as one Undo step.");
+    generateButton.onClick = [this] { showGenerateMenu(); };
+    addAndMakeVisible (generateButton);
+
     styleLabel (volumeLabel, "Volume");
     addAndMakeVisible (volumeLabel);
     volume.setSliderStyle (juce::Slider::LinearHorizontal);
@@ -382,6 +388,8 @@ void SourcererEditor::resized()
     auto area = getLocalBounds();
 
     auto top = area.removeFromTop (kTopBar).reduced (kMargin, 6);
+    fileButton.setBounds (top.removeFromLeft (52));   // first thing, top-left (right under the window's Options)
+    top.removeFromLeft (10);
     playButton.setBounds (top.removeFromLeft (64));
     top.removeFromLeft (8);
     undoButton.setBounds (top.removeFromLeft (52));
@@ -400,7 +408,7 @@ void SourcererEditor::resized()
     top.removeFromLeft (4);
     sourceButton.setBounds (top.removeFromLeft (70));
     top.removeFromLeft (4);
-    fileButton.setBounds (top.removeFromLeft (52));
+    generateButton.setBounds (top.removeFromLeft (78));
     volume.setBounds (top.removeFromRight (112));
     volumeLabel.setBounds (top.removeFromRight (52));
 
@@ -560,6 +568,49 @@ void SourcererEditor::openCurve()
                                                [safe = juce::Component::SafePointer<SourcererEditor> (this)]
                                                { if (safe != nullptr) safe->updateUndoButtons(); });
     juce::CallOutBox::launchAsynchronously (std::move (panel), curveButton.getBounds(), this);
+}
+
+void SourcererEditor::showGenerateMenu()
+{
+    using K = src::GenKind;
+    juce::PopupMenu m;
+    m.addSectionHeader ("Generate into the selection / rows");
+    const std::pair<K, const char*> items[] = {
+        { K::drum, "Drum pattern..." }, { K::euclidean, "Euclidean rhythm..." }, { K::fibonacci, "Fibonacci / golden ratio..." },
+        { K::randomWalk, "Random walk..." }, { K::density, "Density..." }, { K::automaton, "Cellular automaton..." },
+        { K::markov, "Learn from this (Markov)..." }, { K::polymeter, "Polymeter..." } };
+    for (auto& [k, name] : items)
+    {
+        m.addItem (1 + (int) k, name);
+        if (k == K::drum) m.addSeparator();
+    }
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&generateButton),
+                     [safe = juce::Component::SafePointer<SourcererEditor> (this)] (int r)
+                     {
+                         if (safe != nullptr && r > 0) safe->openGenerator ((src::GenKind) (r - 1));
+                     });
+}
+
+void SourcererEditor::openGenerator (src::GenKind kind)
+{
+    GeneratorPanel::Targets t;
+    const auto& sel = grid.getSelection();
+    t.hasSelection = sel.any();
+    t.selection = sel.bounds();
+    t.selectedRows = rowList.getSelectedRows();
+    for (int r = 0; r < src::kNumRows; ++r)
+        if (! proc.isSlotEmpty (r) || proc.isSlotMissing (r)) t.soundRows.push_back (r);
+    if (t.soundRows.empty()) for (int r = 0; r < src::kNumRows; ++r) t.soundRows.push_back (r);
+    t.length = proc.getEngine().getPatternLength();
+
+    src::CellValue tmpl;
+    tmpl.active = true;
+    auto panel = std::make_unique<GeneratorPanel> (proc, kind, genSettings, t, tmpl,
+                                                   [safe = juce::Component::SafePointer<SourcererEditor> (this)]
+                                                   {
+                                                       if (safe != nullptr) { safe->updateUndoButtons(); safe->grid.repaint(); }
+                                                   });
+    juce::CallOutBox::launchAsynchronously (std::move (panel), generateButton.getBounds(), this);
 }
 
 //==============================================================================

@@ -74,7 +74,29 @@ A 32 × 32 grid sample sequencer. Columns = time (32 steps = 2 bars at 1/16), ro
 - **Source → Slice longer samples to grid**: files longer than 1 step / 1 beat / 1 bar are cut into pieces of
   that length that fill the next empty rows (saved in `Documents\Sourcerer\Waves`). Short sounds stay whole.
 
-Not in yet: generators and MIDI. See `PLAN.md`, section 13.
+## Phase 5: generators
+- **Generate** (next to Source) opens a small live box for each generator. You hear the result while you move its
+  controls, **Roll** gives a new variation with the same settings, and the whole visit is one Undo step.
+  **Write to**: the selection, the rows picked in the row list, all rows with sounds, or every row.
+  - **Drum pattern**: beats that behave like classic drum-machine patterns. It learned the habits of the
+    Pocket Operations beats (only statistics are stored, not the beats). Style, Density, Wildness, Variation
+    (how different bar 2 is), Ghost notes, Ratchets, Humanize, and a Fill at the end.
+    It uses the rows with drum sounds. Their roles are guessed from the file names (kick, snare, hat, clap, ride,
+    tom...) and shown as a small tag next to the name. Right-click a row name → **Drum role** to change it
+    (works on several selected rows at once). Other rows are left alone.
+  - **Euclidean rhythm**: hits spread as evenly as possible (Steps, Hits, Rotate). *Hits per row* adds hits on every
+    next row for polyrhythms. *Accents* makes some hits louder.
+  - **Fibonacci / golden ratio**: golden-ratio rhythms that never quite repeat, or hits 1, 1, 2, 3, 5, 8... steps apart.
+  - **Random walk**: one step per column wandering up and down the rows (Jump, Rests, Start).
+  - **Density**: random steps at a chosen density, leaning to downbeats, offbeats or syncopation, with optional
+    random Chance values.
+  - **Cellular automaton**: a 1-D rule (each row grows from the one above: try 30, 90, 110) or the Game of Life.
+  - **Learn from this (Markov)**: learns what tends to follow what in the steps that are there and rolls a new
+    variation of them (Change = how much).
+  - **Polymeter**: each row loops its first few steps at its own length (5, 6, 7...).
+- The **File** button is now the first button, top left.
+
+Not in yet: MIDI and export. See `PLAN.md`, section 13.
 
 ## For developers
 ```

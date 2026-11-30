@@ -243,7 +243,7 @@ All generators are deterministic per seed, with a "Roll" button for a new one (s
 | 2 ✅ | Slot settings (one-shot/loop, Tape/Independent pitch, Cut/Overlap, fades, trim, gain), probability, Repeat/Stretch timing (+ Timing and Chance tools), Mono draw switch | shape sounds and timing |
 | 3 ✅ | Select / Move / Line / Function / Mutate / Curve tools | edit fast, perform live |
 | 4 ✅ | 16 patterns + pattern window, pattern length, host sync, save/load (pattern, source, project), plugin state, slice-to-grid | build full projects |
-| 5 | Generate menu: Drum generator (statistics learned from the book) + Euclidean, Fibonacci, random walk, density, automata, Markov, polymeter (§8b) | generate endless beats |
+| 5 ✅ | Generate menu: Drum generator (statistics learned from the book) + Euclidean, Fibonacci, random walk, density, automata, Markov, polymeter (§8b) | generate endless beats |
 | 6 | MIDI note/CC input, banks, MIDI Learn, Export WAV/MIDI, drag & drop, standalone recording, preferences | integrate with DAW and controllers |
 | 7 | Mac + Linux builds, polish, performance pass | use it everywhere |
 | 8 | Strata FX integration | full instrument + FX |
@@ -274,3 +274,13 @@ All generators are deterministic per seed, with a "Roll" button for a new one (s
     default) rather than per pattern. Pattern settings (tempo, grid, length) are not part of Undo; the steps are.
     Files store full paths plus paths relative to the saved file, so a project folder can be moved with its
     sounds. Slice-to-grid also applies to dropped files.
+15. Phase 5 details (Claude's choices, open to change): the File button moved to the top-left (owner's request).
+    The drum statistics were learned once from 270 grids read out of the book's PDF by a throw-away script.
+    Only the numbers (`core/src/DrumStats.inc`) ship. Per style and role they hold hits per bar, the chance of a hit
+    on each step, how often hats play a plain grid, kick/snare clash rate, and accents; fills come from the
+    book's Drum Rolls statistics. Style families: Basic/Breaks, House/Techno, Hip-Hop, Funk/Soul/Pop,
+    Electro/Miami, Afro-Cuban, DnB, Dub/Reggaeton (or Any). Drum roles are guessed from file names and can be set
+    per row (right-click a row name); they're saved with the Source/project. All generators work through one
+    "Generate" box per generator with a **Write to** choice (selection / selected rows / all rows with sounds /
+    every row); 2-D generators (drums, random walk, automaton) default to all rows with sounds, the others to the
+    selected rows.

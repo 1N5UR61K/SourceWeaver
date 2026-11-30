@@ -314,3 +314,294 @@ void CurvePanel::paint (juce::Graphics& g)
     g.setColour (look::accent);
     g.strokePath (p, juce::PathStrokeType (1.5f));
 }
+
+//==============================================================================
+juce::String GeneratorPanel::titleFor (src::GenKind k)
+{
+    switch (k)
+    {
+        case src::GenKind::drum:       return "Drum pattern";
+        case src::GenKind::euclidean:  return "Euclidean rhythm";
+        case src::GenKind::fibonacci:  return "Fibonacci / golden ratio";
+        case src::GenKind::randomWalk: return "Random walk";
+        case src::GenKind::density:    return "Density";
+        case src::GenKind::automaton:  return "Cellular automaton";
+        case src::GenKind::markov:     return "Learn from this (Markov)";
+        case src::GenKind::polymeter:  return "Polymeter";
+    }
+    return {};
+}
+
+GeneratorPanel::GeneratorPanel (SourcererProcessor& p, src::GenKind k, src::GenSettings& s, const Targets& t,
+                                const src::CellValue& tmpl, std::function<void()> closed)
+    : proc (p), kind (k), settings (s), targets (t), cellTemplate (tmpl), onClosed (std::move (closed))
+{
+    proc.getHistory().begin();
+    base = src::readGrid (proc.getEngine().getPattern());
+    random.setSeedRandomly();
+    if (settings.seed == 1) settings.seed = (uint32_t) random.nextInt();
+
+    styleTitle (title, titleFor (kind));
+    addAndMakeVisible (title);
+    hint.setColour (juce::Label::textColourId, look::textDim);
+    hint.setFont (juce::FontOptions (12.0f));
+    hint.setJustificationType (juce::Justification::topLeft);
+    addAndMakeVisible (hint);
+    note.setColour (juce::Label::textColourId, look::text);
+    note.setFont (juce::FontOptions (12.0f));
+    note.setJustificationType (juce::Justification::topLeft);
+    addAndMakeVisible (note);
+
+    // Where to write. The drum generator only rewrites rows that have a drum role.
+    whereLabel.setText ("Write to", juce::dontSendNotification);
+    whereLabel.setColour (juce::Label::textColourId, look::textDim);
+    addAndMakeVisible (whereLabel);
+    if (targets.hasSelection) whereBox.addItem ("The selection", 1);
+    whereBox.addItem ("Selected rows (" + juce::String ((int) targets.selectedRows.size()) + ")", 2);
+    whereBox.addItem ("All rows with sounds", 3);
+    whereBox.addItem ("Every row", 4);
+    const bool twoD = kind == src::GenKind::drum || kind == src::GenKind::randomWalk || kind == src::GenKind::automaton;
+    whereBox.setSelectedId (targets.hasSelection ? 1 : twoD ? 3 : 2, juce::dontSendNotification);
+    whereBox.setTooltip ("Where the steps go. Rows and 'all' use the whole pattern length.\n"
+                         "Everything else in the grid stays as it is.");
+    whereBox.onChange = [this] { apply(); };
+    addAndMakeVisible (whereBox);
+
+    rollButton.setTooltip ("Roll the dice again: a new variation with the same settings.");
+    rollButton.onClick = [this] { roll(); };
+    addAndMakeVisible (rollButton);
+
+    build();
+
+    int h = 10 + 22 + 52 + 30 + (int) choiceSpecs.size() * 30 + (int) sliderSpecs.size() * 30 + 40 + 34 + 10;
+    if (kind == src::GenKind::drum) h += 26;
+    setSize (460, h);
+    apply();   // what you see is what you hear
+}
+
+GeneratorPanel::~GeneratorPanel()
+{
+    proc.getHistory().commit();
+    if (onClosed) onClosed();
+}
+
+void GeneratorPanel::build()
+{
+    auto& s = settings;
+    auto pct = [] (float& v) { return std::make_pair (std::function<double()> ([&v] { return v * 100.0; }),
+                                                      std::function<void (double)> ([&v] (double x) { v = (float) (x / 100.0); })); };
+    auto num = [] (int& v) { return std::make_pair (std::function<double()> ([&v] { return (double) v; }),
+                                                    std::function<void (double)> ([&v] (double x) { v = (int) std::lround (x); })); };
+    auto addPct = [&] (const juce::String& l, const juce::String& tip, float& v, std::function<bool()> en = {})
+    {
+        auto f = pct (v);
+        sliderSpecs.push_back ({ l, tip, 0.0, 100.0, 1.0, " %", f.first, f.second, std::move (en) });
+    };
+    auto addNum = [&] (const juce::String& l, const juce::String& tip, int& v, double lo, double hi, const juce::String& suffix = {},
+                       std::function<bool()> en = {})
+    {
+        auto f = num (v);
+        sliderSpecs.push_back ({ l, tip, lo, hi, 1.0, suffix, f.first, f.second, std::move (en) });
+    };
+    auto addChoice = [&] (const juce::String& l, const juce::String& tip, const juce::StringArray& items, int& v, int offset = 0)
+    {
+        choiceSpecs.push_back ({ l, tip, items, [&v, offset] { return v + offset; }, [&v, offset] (int i) { v = i - offset; } });
+    };
+
+    switch (kind)
+    {
+        case src::GenKind::drum:
+        {
+            hint.setText ("Beats that behave like classic drum-machine patterns (learned from their habits).\n"
+                          "Uses the rows tagged as drums: right-click a row name to change its role.", juce::dontSendNotification);
+            juce::StringArray styles { "Any style" };
+            for (int i = 0; i < src::kNumDrumStyles; ++i) styles.add (src::drumStyleName (i));
+            addChoice ("Style", "Which family of beats to learn from.", styles, s.drStyle, 1);
+            addPct ("Density", "How busy the beat is. 50% = typical for the style.", s.drDensity);
+            addPct ("Wildness", "How far the beat strays from what the style usually does.", s.drWild);
+            addPct ("Variation", "How different the second bar (and later ones) is from the first.", s.drVariation);
+            addPct ("Ghost notes", "Quiet extra snare notes in between.", s.drGhost);
+            addPct ("Ratchets", "Quick repeats on hats (and in fills), using Repeat timing.", s.drRatchet);
+            addPct ("Humanize", "Small random volume changes on every step.", s.humanize);
+            fillToggle.setTooltip ("End the pattern with a drum fill (toms or snare), learned from drum rolls.");
+            fillToggle.setToggleState (s.drFill, juce::dontSendNotification);
+            fillToggle.onClick = [this] { settings.drFill = fillToggle.getToggleState(); apply(); };
+            addAndMakeVisible (fillToggle);
+            break;
+        }
+        case src::GenKind::euclidean:
+            hint.setText ("Spreads the hits as evenly as possible over the steps (e.g. 5 in 16) on each row.\n"
+                          "Hits per row adds hits on every next row: instant polyrhythms.", juce::dontSendNotification);
+            addNum ("Steps", "Length of the rhythm. It keeps looping over the pattern.", s.eSteps, 1, src::kNumSteps);
+            addNum ("Hits", "How many hits in those steps.", s.eHits, 0, src::kNumSteps);
+            addNum ("Rotate", "Shift the rhythm to the right.", s.eRotate, 0, src::kNumSteps - 1);
+            addNum ("Hits per row", "Hits added (or taken away) on each next row.", s.eSpread, -8, 8);
+            addNum ("Accents", "That many of the hits (spread evenly) are louder, the others quieter. 0 = all the same.",
+                    s.eAccents, 0, 16);
+            addPct ("Humanize", "Small random volume changes on every step.", s.humanize);
+            break;
+        case src::GenKind::fibonacci:
+            hint.setText ("Golden ratio: hits spread by the golden ratio, so the rhythm never quite repeats.\n"
+                          "Fibonacci gaps: hits 1, 1, 2, 3, 5, 8... steps apart.", juce::dontSendNotification);
+            addChoice ("Mode", "Golden ratio or Fibonacci gaps.", { "Golden ratio", "Fibonacci gaps" }, s.fMode);
+            addPct ("Density", "Golden ratio: how many of the steps play.", s.fDensity, [this] { return settings.fMode == 0; });
+            addNum ("Longest gap", "Fibonacci gaps: the biggest gap before it starts again from 1.", s.fMaxGap, 1, 21, " steps",
+                    [this] { return settings.fMode == 1; });
+            addPct ("Humanize", "Small random volume changes on every step.", s.humanize);
+            break;
+        case src::GenKind::randomWalk:
+            hint.setText ("One step per column that wanders up and down the rows, like a melody finding its way.\n"
+                          "Works best over several rows with pitched or related sounds.", juce::dontSendNotification);
+            addNum ("Jump", "The largest move up or down from one step to the next, in rows.", s.wJump, 0, 8, " rows");
+            addPct ("Rests", "Chance of a silent step.", s.wRests);
+            addPct ("Start", "Where the walk starts: 0% = bottom row, 100% = top row.", s.wStart);
+            addPct ("Humanize", "Small random volume changes on every step.", s.humanize);
+            break;
+        case src::GenKind::density:
+            hint.setText ("Fills the steps at random with the density you choose, leaning toward the beats you pick.\n"
+                          "Random chance makes the pattern change every time round.", juce::dontSendNotification);
+            addChoice ("Lean", "Where the hits like to fall.", { "Evenly", "Downbeats", "Offbeats", "Syncopated" }, s.dWeight);
+            addPct ("Density", "How many of the steps play.", s.dDensity);
+            addPct ("Random chance", "Gives the new steps random Chance values (0% = they always play).", s.dChance);
+            addPct ("Humanize", "Small random volume changes on every step.", s.humanize);
+            break;
+        case src::GenKind::automaton:
+            hint.setText ("1-D rule: the top row is the start and each row below grows from the one above (try 30, 90, 110).\n"
+                          "Game of Life: random cells live and die for a few generations.", juce::dontSendNotification);
+            addChoice ("Mode", "A 1-D rule or the Game of Life.", { "1-D rule", "Game of Life" }, s.aMode);
+            addChoice ("Start", "1-D rule: start from one cell in the middle or a random row.", { "One cell", "Random" }, s.aStart);
+            addNum ("Rule", "The rule number (0 to 255). 30 = chaos, 90 = triangles, 110 = complex, 184 = traffic.", s.aRule, 0, 255, {},
+                    [this] { return settings.aMode == 0; });
+            addPct ("Start density", "How full the random start is.", s.aSeedDensity,
+                    [this] { return settings.aMode == 1 || settings.aStart == 1; });
+            addNum ("Generations", "Game of Life: how many generations to run.", s.aGenerations, 0, 32, {},
+                    [this] { return settings.aMode == 1; });
+            addPct ("Humanize", "Small random volume changes on every step.", s.humanize);
+            break;
+        case src::GenKind::markov:
+            hint.setText ("Learns the habits of the steps that are there (what tends to follow what)\n"
+                          "and plays a new variation of them. Put a groove in first.", juce::dontSendNotification);
+            addPct ("Change", "0% = keep the pattern, 100% = every step rolled from what was learned.", s.mChange);
+            break;
+        case src::GenKind::polymeter:
+            hint.setText ("Each row loops its first few steps at its own length (5, 6, 7...),\n"
+                          "so the rows drift against each other and meet again later.", juce::dontSendNotification);
+            addNum ("Length", "Loop length of the first row.", s.pLength, 1, src::kNumSteps, " steps");
+            addNum ("Added per row", "Added to the length on each next row.", s.pSpread, -4, 8);
+            break;
+    }
+
+    for (auto& c : choiceSpecs)
+    {
+        auto* box = choices.add (new juce::ComboBox());
+        box->addItemList (c.items, 1);
+        box->setSelectedItemIndex (c.get(), juce::dontSendNotification);
+        box->setTooltip (c.tip);
+        box->onChange = [this, box, &c] { c.set (box->getSelectedItemIndex()); updateEnabled(); apply(); };
+        addAndMakeVisible (box);
+        auto* l = choiceLabels.add (new juce::Label());
+        l->setText (c.label, juce::dontSendNotification);
+        l->setColour (juce::Label::textColourId, look::textDim);
+        l->setTooltip (c.tip);
+        addAndMakeVisible (l);
+    }
+    for (auto& spec : sliderSpecs)
+    {
+        auto* sl = sliders.add (new juce::Slider());
+        auto* l = sliderLabels.add (new juce::Label());
+        setupSlider (*this, *sl, *l, spec.label, spec.tip, {});
+        sl->setRange (spec.min, spec.max, spec.step);
+        sl->setTextValueSuffix (spec.suffix);
+        sl->setValue (spec.get(), juce::dontSendNotification);
+        sl->onValueChange = [this, sl, &spec] { spec.set (sl->getValue()); apply(); };
+    }
+    updateEnabled();
+}
+
+void GeneratorPanel::updateEnabled()
+{
+    for (size_t i = 0; i < sliderSpecs.size(); ++i)
+    {
+        const bool en = ! sliderSpecs[i].enabled || sliderSpecs[i].enabled();
+        sliders[(int) i]->setEnabled (en);
+        sliderLabels[(int) i]->setEnabled (en);
+    }
+}
+
+src::GenTarget GeneratorPanel::currentTarget() const
+{
+    src::GenTarget t;
+    t.col = 0;
+    t.cols = juce::jlimit (1, src::kNumSteps, targets.length);
+    switch (whereBox.getSelectedId())
+    {
+        case 1:
+            for (int r = targets.selection.row; r < targets.selection.row + targets.selection.rows; ++r) t.rows.push_back (r);
+            t.col = targets.selection.col;
+            t.cols = targets.selection.cols;
+            break;
+        case 2: t.rows = targets.selectedRows; break;
+        case 3: t.rows = targets.soundRows; break;
+        default: for (int r = 0; r < src::kNumRows; ++r) t.rows.push_back (r); break;
+    }
+    return t;
+}
+
+void GeneratorPanel::roll()
+{
+    settings.seed = (uint32_t) random.nextInt() | 2u;
+    apply();
+}
+
+void GeneratorPanel::apply()
+{
+    std::array<src::DrumRole, src::kNumRows> roles;
+    for (int r = 0; r < src::kNumRows; ++r) roles[(size_t) r] = proc.getDrumRole (r);
+
+    src::CellGrid g;
+    const auto target = currentTarget();
+    const auto message = src::generate (kind, settings, g, base, target, cellTemplate,
+                                        proc.getEngine().getQuantizeIndex(), roles.data());
+    src::writeGrid (proc.getEngine().getPattern(), g);
+
+    juce::String text (message);
+    if (text.isEmpty() && kind == src::GenKind::drum)
+    {
+        juce::StringArray used;
+        for (int r : target.rows)
+            if (roles[(size_t) r] != src::DrumRole::none && used.size() < 8)
+                used.add (juce::String (src::drumRoleName (roles[(size_t) r])) + " " + juce::String (r + 1));
+        text = "Drum rows: " + used.joinIntoString (", ");
+    }
+    note.setText (text, juce::dontSendNotification);
+}
+
+void GeneratorPanel::resized()
+{
+    auto r = getLocalBounds().reduced (10);
+    title.setBounds (r.removeFromTop (22));
+    hint.setBounds (r.removeFromTop (52));
+    auto where = r.removeFromTop (30).reduced (0, 3);
+    whereLabel.setBounds (where.removeFromLeft (96));
+    whereBox.setBounds (where);
+    for (int i = 0; i < choices.size(); ++i)
+    {
+        auto line = r.removeFromTop (30).reduced (0, 3);
+        choiceLabels[i]->setBounds (line.removeFromLeft (96));
+        choices[i]->setBounds (line);
+    }
+    for (int i = 0; i < sliders.size(); ++i)
+    {
+        auto line = r.removeFromTop (30);
+        sliderLabels[i]->setBounds (line.removeFromLeft (96));
+        sliders[i]->setBounds (line.reduced (0, 4));
+    }
+    if (kind == src::GenKind::drum) fillToggle.setBounds (r.removeFromTop (26).withTrimmedLeft (92));
+    r.removeFromTop (6);
+    auto buttons = r.removeFromTop (28);
+    rollButton.setBounds (buttons.removeFromLeft (110));
+    r.removeFromTop (6);
+    note.setBounds (r);
+}
+
+void GeneratorPanel::paint (juce::Graphics& g) { g.fillAll (look::panel); }

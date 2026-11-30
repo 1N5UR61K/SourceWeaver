@@ -2,6 +2,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include "source/Engine.h"
+#include "source/Generators.h"
 #include "PatternHistory.h"
 
 #include <array>
@@ -114,6 +115,13 @@ public:
     void clearSlot (int slot);
     void clearSource();
 
+    /** The drum role of a row for the drum generator: set by hand, or guessed from the file name. */
+    src::DrumRole getDrumRole (int slot) const;
+    bool isDrumRoleSetByHand (int slot) const { return roleOverride[(size_t) slot] != kAutoRole; }
+    /** kAutoRole = guess from the name, (int) DrumRole::none = not a drum, else a role. */
+    void setDrumRoleOverride (int slot, int role);
+    static constexpr int kAutoRole = -2;
+
     void auditionSlot (int slot) { engine.audition (slot, 0.8f, 0.0f, 0.0f); }
 
 private:
@@ -131,6 +139,8 @@ private:
     juce::Random random;
     std::array<juce::String, src::kNumSlots> slotNames;
     std::array<juce::File,   src::kNumSlots> slotFiles;
+    std::array<int, src::kNumSlots> roleOverride = makeAutoRoles();
+    static std::array<int, src::kNumSlots> makeAutoRoles() { std::array<int, src::kNumSlots> a; a.fill (kAutoRole); return a; }
     std::vector<Missing> missing;
     juce::File projectFile;
     SliceToGrid sliceToGrid = SliceToGrid::off;
