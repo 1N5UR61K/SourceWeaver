@@ -5,6 +5,7 @@
 #include "RowList.h"
 #include "SoundPanel.h"
 #include "ToolPanels.h"
+#include "PatternStrip.h"
 #include "Look.h"
 
 /** A number you drag up/down or scroll to change, or double-click to type.
@@ -105,6 +106,25 @@ private:
     NumberBox repeatCount { 1, 31, 0.1, 0.05 };
     juce::TextButton functionButton { "Function" }, mutateButton { "Mutate" }, curveButton { "Curve" };
     juce::TextButton clearGridButton { "Clear Grid" };
+
+    // Phase 4: patterns and files.
+    PatternStrip patternStrip;
+    juce::Label lengthLabel;
+    NumberBox lengthBox { 1, src::kNumSteps, 0.15, 0.05 };
+    juce::TextButton syncButton { "Sync" }, fileButton { "File" };
+    int shownPattern = -1;
+    bool shownHostTempo = false;
+    void refreshPatternControls();
+    void showFileMenu();
+    void openProject();
+    void saveProject (bool askForName);
+    void savePatternFile (int pattern);
+    void loadPatternFile (int pattern);
+    void saveSourceFile();
+    void loadSourceFile();
+    void afterLoad (const juce::String& error);
+    void askAboutMissing();
+    void loadDroppedSourcererFile (const juce::File&);
 
     MutatePanel::State mutateState;
     src::CurveSettings curveSettings;

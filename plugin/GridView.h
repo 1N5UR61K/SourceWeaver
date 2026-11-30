@@ -92,7 +92,7 @@ private:
     void paintSelection (juce::Graphics&);
 
     SourcererProcessor& proc;
-    src::Pattern& pattern;
+    src::Pattern& pat() { return proc.getEngine().getPattern(); }
 
     Tool tool = Tool::draw;
     int eraserSize = 1;

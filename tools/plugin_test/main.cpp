@@ -277,6 +277,138 @@ int main (int argc, char** argv)
         check (os.openedOk() && png.writeImageToStream (img, os), "window: drawn to " + pngFile.getFullPathName());
     }
 
+    // 8. Phase 4: patterns, saving and loading.
+    {
+        auto& eng = proc.getEngine();
+        eng.setPlaying (false);
+        const auto dir = out.getChildFile ("phase4");
+        dir.deleteRecursively();
+        dir.createDirectory();
+
+        // A project folder with its own sound, so it can be moved as a whole.
+        const auto projDir = dir.getChildFile ("My song");
+        projDir.getChildFile ("sounds").createDirectory();
+        const auto kick = projDir.getChildFile ("sounds").getChildFile ("kick.wav");
+        in.getChildFile ("long.wav").copyFileTo (kick);
+
+        proc.newProject();
+        check (proc.isPatternEmpty (0) && countLoaded (proc) == 0, "new project: empty");
+        proc.loadIntoSlot (0, kick);
+        src::SlotSettings ss; ss.loop = true; ss.pitchMode = src::PitchMode::independent; ss.start = 0.25f; ss.end = 0.5f; ss.gainDb = -4.5f;
+        eng.setSlotSettings (0, ss);
+
+        eng.getPattern (0).set (0, 0, { true, 0.6f, -0.5f, 3.0f, 0.5f, src::findNoteLength ("1/64") });
+        proc.selectPattern (3);
+        check (eng.getSelectedPattern() == 3 && ! h.canUndo(), "patterns: choosing one starts its own undo history");
+        h.begin(); eng.getPattern().set (5, 7, { true, 0.9f, 0.0f, -2.0f }); h.commit();
+        eng.setTempo (95.5f);
+        eng.setQuantizeIndex (src::findNoteLength ("1/8T"));
+        eng.setPatternLength (24);
+        check (eng.getPattern (0).get (0, 0).active && ! eng.getPattern (0).get (5, 7).active,
+               "patterns: each pattern keeps its own steps");
+        h.undo();
+        check (! eng.getPattern (3).get (5, 7).active && eng.getPattern (0).get (0, 0).active, "patterns: undo only touches the shown pattern");
+        h.redo();
+
+        // Project round trip.
+        const auto projFile = projDir.getChildFile ("song.srcproj");
+        check (proc.saveToFile (proc.projectToTree (projFile), projFile).isEmpty() && projFile.existsAsFile(), "project: saved");
+        proc.newProject();
+        const auto err = proc.loadFile (projFile);
+        const auto c0 = eng.getPattern (0).get (0, 0);
+        const auto s0 = eng.getSlotSettings (0);
+        check (err.isEmpty() && c0.active && std::abs (c0.pitch - 3.0f) < 0.01f && std::abs (c0.probability - 0.5f) < 0.01f
+                   && c0.timing == src::findNoteLength ("1/64") && eng.getPattern (3).get (5, 7).active,
+               "project: steps of every pattern come back (with chance and timing)");
+        check (std::abs (eng.getTempo (3) - 95.5f) < 0.01f && eng.getQuantizeIndex (3) == src::findNoteLength ("1/8T")
+                   && eng.getPatternLength (3) == 24 && eng.getSelectedPattern() == 3,
+               "project: each pattern's tempo, grid and length come back");
+        check (! proc.isSlotEmpty (0) && s0.loop && s0.pitchMode == src::PitchMode::independent && std::abs (s0.start - 0.25f) < 0.001f
+                   && std::abs (s0.gainDb + 4.5f) < 0.01f && proc.getMissing().empty(),
+               "project: sounds and their settings (trim too) come back");
+
+        // Plugin state (what the DAW saves in its project).
+        {
+            juce::MemoryBlock state;
+            proc.getStateInformation (state);
+            SourcererProcessor other;
+            other.prepareToPlay (48000.0, 256);
+            other.setStateInformation (state.getData(), (int) state.getSize());
+            check (other.getEngine().getPattern (3).get (5, 7).active && ! other.isSlotEmpty (0)
+                       && other.getEngine().getPatternLength (3) == 24 && other.getEngine().getSlotSettings (0).loop,
+                   "DAW state: everything comes back in a new plugin instance");
+        }
+
+        // Moving the whole project folder: the sounds are found next to the project.
+        const auto moved = dir.getChildFile ("Moved song");
+        projDir.moveFileTo (moved);
+        proc.newProject();
+        proc.loadFile (moved.getChildFile ("song.srcproj"));
+        check (! proc.isSlotEmpty (0) && proc.getMissing().empty() && proc.getSlotFile (0).isAChildOf (moved),
+               "project: still finds its sounds after the folder was moved");
+
+        // A sound that really went missing: listed, kept, and found again with "Search a folder".
+        const auto hidden = dir.getChildFile ("elsewhere");
+        hidden.createDirectory();
+        proc.getSlotFile (0).moveFileTo (hidden.getChildFile ("kick.wav"));
+        proc.newProject();
+        proc.loadFile (moved.getChildFile ("song.srcproj"));
+        check (proc.isSlotEmpty (0) && proc.isSlotMissing (0) && proc.getMissing().size() == 1 && eng.getSlotSettings (0).loop,
+               "missing sound: reported, its name and settings kept");
+        const auto resaved = dir.getChildFile ("resaved.srcproj");
+        proc.saveToFile (proc.projectToTree (resaved), resaved);
+        check (resaved.loadFileAsString().contains ("kick.wav"), "missing sound: saving again doesn't lose it");
+        const int found = proc.relinkMissing (hidden);
+        check (found == 1 && ! proc.isSlotEmpty (0) && ! proc.isSlotMissing (0) && std::abs (eng.getSlotSettings (0).start - 0.25f) < 0.001f,
+               "missing sound: found by searching a folder, settings kept");
+
+        // Pattern file into another pattern (one undo step).
+        const auto patFile = dir.getChildFile ("p4.srcpat");
+        {
+            juce::ValueTree t ("SourcererPattern");
+            t.appendChild (proc.patternToTree (3, patFile), nullptr);
+            proc.saveToFile (t, patFile);
+        }
+        proc.selectPattern (9);
+        proc.loadFile (patFile);
+        check (eng.getPattern (9).get (5, 7).active && eng.getPatternLength (9) == 24, "pattern file: loads into the shown pattern");
+        h.undo();
+        check (! eng.getPattern (9).get (5, 7).active, "pattern file: undo takes it back");
+
+        // Source file.
+        const auto srcFile = dir.getChildFile ("kit.src");
+        {
+            juce::ValueTree t ("SourcererSource");
+            t.appendChild (proc.sourceToTree (srcFile), nullptr);
+            proc.saveToFile (t, srcFile);
+        }
+        proc.clearSource();
+        proc.loadFile (srcFile);
+        check (! proc.isSlotEmpty (0) && eng.getSlotSettings (0).loop && countLoaded (proc) == 1 && eng.getPattern (3).get (5, 7).active,
+               "Source file: brings the sounds back, patterns untouched");
+
+        // Slice longer samples to grid: a long file fills several rows with 1-beat pieces.
+        proc.clearSource();
+        proc.selectPattern (0);
+        eng.setTempo (120.0f);
+        proc.setSliceToGrid (SourcererProcessor::SliceToGrid::beat);
+        juce::StringArray errs;
+        const int n = proc.addFiles ({ in.getChildFile ("long.wav") }, errs);
+        std::unique_ptr<juce::AudioFormatReader> rd (juce::WavAudioFormat().createReaderFor (in.getChildFile ("long.wav").createInputStream().release(), true));
+        const auto beatFrames = (juce::int64) std::llround (0.5 * rd->sampleRate);
+        const auto expected = (int) juce::jmin<juce::int64> (src::kNumSlots, rd->lengthInSamples / beatFrames
+                                                             + ((rd->lengthInSamples % beatFrames) >= beatFrames / 2 ? 1 : 0));
+        const auto* first = eng.getSample (0);
+        check (n == expected && countLoaded (proc) == expected && first != nullptr && first->numFrames == beatFrames,
+               "slice to grid: a " + juce::String (rd->lengthInSamples / rd->sampleRate, 1) + " s file becomes "
+                   + juce::String (n) + " one-beat slices");
+        proc.setSliceToGrid (SourcererProcessor::SliceToGrid::off);
+        proc.clearSource();
+        proc.addFiles ({ in.getChildFile ("long.wav") }, errs);
+        check (countLoaded (proc) == 1, "slice to grid off: the file loads whole");
+        proc.newProject();
+    }
+
     proc.getEngine().setPlaying (false);
     std::printf (failures == 0 ? "ALL PLUGIN CHECKS PASSED\n" : "%d PLUGIN CHECK(S) FAILED\n", failures);
     return failures == 0 ? 0 : 1;

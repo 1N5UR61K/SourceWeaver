@@ -132,7 +132,12 @@ void Pattern::restore (const State& s)
 Engine::Engine()
 {
     for (auto& s : slots) s.store (nullptr);
-    quantizeIndex.store (getDefaultQuantizeIndex());
+    for (int p = 0; p < kNumPatterns; ++p)
+    {
+        patTempo[(size_t) p].store (kDefaultTempo);
+        patQuantize[(size_t) p].store (getDefaultQuantizeIndex());
+        patLength[(size_t) p].store (kNumSteps);
+    }
     prepare (48000.0, 512);
 }
 
@@ -156,7 +161,11 @@ void Engine::prepare (double newSampleRate, int)
     for (auto& v : voices) v = Voice {};
     for (auto& r : ratchets) r = Ratchet {};
     wasPlaying = false;
+    wasFollowing = false;
+    running.store (false);
     column = -1;
+    playIdx = selectedPattern.load();
+    playingPatternPublic.store (playIdx);
     playheadColumn.store (-1);
     lastSamplesPerStep = 0.0;
     rng = randomSeed;
@@ -174,17 +183,40 @@ void Engine::prepare (double newSampleRate, int)
     }
 }
 
-void Engine::setTempo (float bpm)            { tempo.store (clampT (bpm, kMinTempo, kMaxTempo)); }
-void Engine::setQuantizeIndex (int index)    { quantizeIndex.store (clampT (index, 0, getNumNoteLengths() - 1)); }
+void Engine::setTempo (int p, float bpm)
+{
+    patTempo[(size_t) clampIndex (p)].store (clampT (bpm, kMinTempo, kMaxTempo));
+}
+
+void Engine::setQuantizeIndex (int p, int index)
+{
+    patQuantize[(size_t) clampIndex (p)].store (clampT (index, 0, getNumNoteLengths() - 1));
+}
+
+void Engine::setPatternLength (int p, int steps)
+{
+    patLength[(size_t) clampIndex (p)].store (clampT (steps, 1, kNumSteps));
+}
+
+void Engine::selectPattern (int index)
+{
+    selectedPattern.store (clampIndex (index));
+}
 
 double Engine::getSamplesForNoteLength (int index) const
 {
-    return sampleRate * 60.0 / (double) tempo.load() * getNoteLength (index).beats;
+    return sampleRate * 60.0 / (double) getTempo() * getNoteLength (index).beats;
 }
 
 double Engine::getSamplesPerStep() const
 {
-    return getSamplesForNoteLength (quantizeIndex.load());
+    return getSamplesForNoteLength (getQuantizeIndex());
+}
+
+double Engine::playingSamplesPerStep() const noexcept
+{
+    const double beats = getNoteLength (patQuantize[(size_t) playIdx].load (std::memory_order_relaxed)).beats;
+    return std::max (1.0, sampleRate * 60.0 / effectiveTempo * beats);
 }
 
 //==============================================================================
@@ -415,7 +447,8 @@ void Engine::triggerCell (int row, const CellValue& c, double stretchFactor, lon
 void Engine::fireColumn (int col, double sps) noexcept
 {
     playheadColumn.store (col, std::memory_order_relaxed);
-    const double stepBeats = getNoteLength (quantizeIndex.load (std::memory_order_relaxed)).beats;
+    const double stepBeats = getNoteLength (patQuantize[(size_t) playIdx].load (std::memory_order_relaxed)).beats;
+    const Pattern& pattern = patterns[(size_t) playIdx];
 
     for (int row = 0; row < kNumRows; ++row)
     {
@@ -622,13 +655,23 @@ void Engine::scanStaleVoices (uint64_t epochAtStart) noexcept
         ackEpoch.store (epochAtStart, std::memory_order_release);
 }
 
-void Engine::handleTransport() noexcept
+void Engine::handleTransport (int numSamples) noexcept
 {
-    const bool play = playingRequest.load (std::memory_order_relaxed);
+    const bool sync = syncToHost.load (std::memory_order_relaxed) && host.valid;
+    const bool follow = sync && host.playing;
+    const bool play = follow || playingRequest.load (std::memory_order_relaxed);
+
+    // With sync on, the DAW's tempo is used even when only the Play button runs the sequencer.
+    effectiveTempo = sync ? clampT (host.bpm, 1.0, 999.0)
+                          : (double) patTempo[(size_t) playIdx].load (std::memory_order_relaxed);
+
     if (play && ! wasPlaying)
     {
+        playIdx = selectedPattern.load (std::memory_order_relaxed);
+        if (! sync) effectiveTempo = (double) patTempo[(size_t) playIdx].load (std::memory_order_relaxed);
         column = -1;
         samplesToNextStep = 0.0;   // fire column 0 on the very first sample
+        for (auto& r : ratchets) r.active = false;
     }
     else if (! play && wasPlaying)
     {
@@ -640,6 +683,51 @@ void Engine::handleTransport() noexcept
         playheadColumn.store (-1, std::memory_order_relaxed);
     }
     wasPlaying = play;
+
+    // Following the DAW: line up with its position when it starts, or when it jumps (loops, locating).
+    if (follow)
+    {
+        const bool jumped = std::abs (host.ppq - expectedPpq) > 1.0e-3;
+        if (! wasFollowing || jumped)
+        {
+            resyncToHost (playingSamplesPerStep());
+            lastSamplesPerStep = playingSamplesPerStep();   // already computed at the new tempo
+        }
+        expectedPpq = host.ppq + (double) numSamples * effectiveTempo / (60.0 * sampleRate);
+    }
+    wasFollowing = follow;
+
+    running.store (play, std::memory_order_relaxed);
+    followingHostPublic.store (follow, std::memory_order_relaxed);
+    hostTempoPublic.store (sync, std::memory_order_relaxed);
+    effectiveTempoPublic.store ((float) effectiveTempo, std::memory_order_relaxed);
+    playingPatternPublic.store (playIdx, std::memory_order_relaxed);
+}
+
+void Engine::resyncToHost (double sps) noexcept
+{
+    const double stepBeats = getNoteLength (patQuantize[(size_t) playIdx].load (std::memory_order_relaxed)).beats;
+    const int len = std::max (1, patLength[(size_t) playIdx].load (std::memory_order_relaxed));
+    const double pos = host.ppq / stepBeats;
+    const auto idx = (long long) std::floor (pos);
+    const double fracSamples = (pos - (double) idx) * sps;
+    const auto wrap = [len] (long long v) { long long m = v % len; return (int) (m < 0 ? m + len : m); };
+
+    for (auto& r : ratchets) r.active = false;
+    if (fracSamples < 0.5 || fracSamples > sps - 0.5)
+    {
+        // Right on a step: it fires on this block's first sample.
+        const long long fireIdx = fracSamples < 0.5 ? idx : idx + 1;
+        column = wrap (fireIdx - 1);
+        samplesToNextStep = 0.0;
+    }
+    else
+    {
+        // In the middle of a step: wait for the next one (the current one's start was missed).
+        column = wrap (idx);
+        samplesToNextStep = sps - fracSamples;
+        playheadColumn.store (column, std::memory_order_relaxed);
+    }
 }
 
 void Engine::process (float* L, float* R, int n) noexcept
@@ -649,7 +737,7 @@ void Engine::process (float* L, float* R, int n) noexcept
     std::fill (L, L + n, 0.0f);
     std::fill (R, R + n, 0.0f);
 
-    handleTransport();
+    handleTransport (n);
 
     // Auditions requested by the GUI start at the top of the block.
     for (int r = fifoRead.load (std::memory_order_relaxed);
@@ -664,7 +752,7 @@ void Engine::process (float* L, float* R, int n) noexcept
     }
 
     // Tempo / quantize changes keep the current position inside the step (and inside repeats).
-    const double sps = std::max (1.0, getSamplesPerStep());
+    double sps = playingSamplesPerStep();
     if (lastSamplesPerStep > 0.0 && sps != lastSamplesPerStep && wasPlaying && column >= 0)
     {
         const double k = sps / lastSamplesPerStep;
@@ -683,7 +771,23 @@ void Engine::process (float* L, float* R, int n) noexcept
         {
             if (samplesToNextStep <= kEps)
             {
-                column = (column + 1) % kNumSteps;
+                // Wrap at the pattern's length; at the start of each pass, move to the selected pattern.
+                int next = column + 1;
+                if (next >= patLength[(size_t) playIdx].load (std::memory_order_relaxed)) next = 0;
+                if (next == 0)
+                {
+                    const int want = selectedPattern.load (std::memory_order_relaxed);
+                    if (want != playIdx)
+                    {
+                        playIdx = want;
+                        playingPatternPublic.store (playIdx, std::memory_order_relaxed);
+                        if (! (syncToHost.load (std::memory_order_relaxed) && host.valid))
+                            effectiveTempo = (double) patTempo[(size_t) playIdx].load (std::memory_order_relaxed);
+                        sps = playingSamplesPerStep();
+                        lastSamplesPerStep = sps;
+                    }
+                }
+                column = next;
                 fireColumn (column, sps);
                 samplesToNextStep += sps;
             }

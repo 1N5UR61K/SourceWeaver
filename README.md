@@ -57,7 +57,24 @@ A 32 × 32 grid sample sequencer. Columns = time (32 steps = 2 bars at 1/16), ro
 - Function, Mutate and Curve work on the selection, or on the whole grid when nothing is selected.
   Every action is one Undo step.
 
-Not in yet: saving and MIDI. See `PLAN.md`, section 13.
+## Phase 4: patterns, saving, DAW sync
+- **16 patterns**: the buttons above the grid. Click one to show and edit it. While playing, it starts
+  when the current pattern reaches its end (the button blinks until then). A dot = it has steps.
+  Right-click: Copy, Paste, Clear, Save to a file, Load a file. Each pattern has its own BPM, Grid and
+  **Steps** (length 1–32, e.g. 12 or 24 for 3/4; steps after the end are shaded and kept).
+  Undo history is per pattern and starts fresh when you switch.
+- **File** button: New / Open / Save / Save as project (`.srcproj`, everything), save/load a pattern (`.srcpat`)
+  and a Source (`.src`). Ctrl+S saves, Ctrl+O opens. Default folders: `Documents\Sourcerer\Projects`, `Patterns`,
+  `Sources`. You can also drop these files onto the window.
+- Files only point to your sound files (no audio inside). If you move a project folder together with its sounds,
+  they're still found. Sounds that can't be found show in **red**, and Sourcerer offers to search a folder for them.
+- **In a DAW**: everything is saved inside the DAW project. **Sync** (on by default) follows the DAW's tempo,
+  play/stop and song position (loops too). Turn it off to use each pattern's own tempo and the Play button.
+- **The standalone app** reopens exactly where you left it.
+- **Source → Slice longer samples to grid**: files longer than 1 step / 1 beat / 1 bar are cut into pieces of
+  that length that fill the next empty rows (saved in `Documents\Sourcerer\Waves`). Short sounds stay whole.
+
+Not in yet: generators and MIDI. See `PLAN.md`, section 13.
 
 ## For developers
 ```

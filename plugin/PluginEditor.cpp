@@ -4,6 +4,7 @@
 
 namespace
 {
+constexpr int kPatternBar = 32;
 constexpr int kTopBar = 40, kToolBar = 36, kStatusBar = 24, kRowListWidth = 150, kMargin = 8, kSoundPanelWidth = 280;
 
 void styleLabel (juce::Label& l, const juce::String& text)
@@ -100,7 +101,7 @@ void NumberBox::paint (juce::Graphics& g)
 
 //==============================================================================
 SourcererEditor::SourcererEditor (SourcererProcessor& p)
-    : AudioProcessorEditor (p), proc (p), rowList (p), grid (p), soundPanel (p)
+    : AudioProcessorEditor (p), proc (p), patternStrip (p), rowList (p), grid (p), soundPanel (p)
 {
     setLookAndFeel (&lnf);
     auto& engine = proc.getEngine();
@@ -143,6 +144,38 @@ SourcererEditor::SourcererEditor (SourcererProcessor& p)
                       "Double-click to type a value. Alt-click goes back to 120.");
     tempo.onValueChange = [this] { proc.getEngine().setTempo ((float) tempo.getValue()); };
     addAndMakeVisible (tempo);
+
+    styleLabel (lengthLabel, "Steps");
+    addAndMakeVisible (lengthLabel);
+    lengthBox.setValue (engine.getPatternLength(), juce::dontSendNotification);
+    lengthBox.setDefaultValue (src::kNumSteps);
+    lengthBox.setTooltip ("Length of this pattern: 1 to 32 steps (e.g. 12 or 24 for 3/4).\n"
+                          "Steps after the end are kept (shaded) but don't play.\n"
+                          "Drag up/down or scroll, double-click to type, Alt-click for 32.");
+    lengthBox.onValueChange = [this]
+    {
+        proc.getEngine().setPatternLength ((int) std::lround (lengthBox.getValue()));
+        grid.repaint();
+    };
+    addAndMakeVisible (lengthBox);
+
+    syncButton.setClickingTogglesState (true);
+    syncButton.setToggleState (engine.getSyncToHost(), juce::dontSendNotification);
+    syncButton.setTooltip ("Sync: follow the DAW's tempo, play/stop and song position.\n"
+                           "Off: use each pattern's own tempo, and start/stop with the Play button only.");
+    syncButton.onClick = [this] { proc.getEngine().setSyncToHost (syncButton.getToggleState()); };
+    addChildComponent (syncButton);
+    syncButton.setVisible (proc.wrapperType != juce::AudioProcessor::wrapperType_Standalone);
+
+    fileButton.setTooltip ("New, open and save projects (everything), patterns and Sources.\n"
+                           "Ctrl+S saves the project, Ctrl+O opens one.");
+    fileButton.onClick = [this] { showFileMenu(); };
+    addAndMakeVisible (fileButton);
+
+    patternStrip.onChanged = [this] { refreshPatternControls(); grid.repaint(); updateUndoButtons(); };
+    patternStrip.onSaveRequest = [this] (int i) { savePatternFile (i); };
+    patternStrip.onLoadRequest = [this] (int i) { loadPatternFile (i); };
+    addAndMakeVisible (patternStrip);
 
     sourceButton.setTooltip ("Fill the Source (the 32 sounds, one per row): add files or a folder,\n"
                              "pick at random from a folder tree, or slice one long file.");
@@ -311,6 +344,12 @@ SourcererEditor::SourcererEditor (SourcererProcessor& p)
     setResizeLimits (1000, 600, 2600, 1800);
     setSize (1140, 780);
     selectTool (GridView::Tool::draw);
+    refreshPatternControls();
+
+    // Reopened with sounds that have moved? Offer to find them.
+    if (! proc.getMissing().empty())
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<SourcererEditor> (this)]
+                                         { if (safe != nullptr) safe->askAboutMissing(); });
 }
 
 SourcererEditor::~SourcererEditor()
@@ -350,14 +389,20 @@ void SourcererEditor::resized()
     redoButton.setBounds (top.removeFromLeft (52));
     top.removeFromLeft (8);
     guideButton.setBounds (top.removeFromLeft (56));
-    quantizeLabel.setBounds (top.removeFromLeft (40));
-    quantize.setBounds (top.removeFromLeft (78));
-    tempoLabel.setBounds (top.removeFromLeft (40));
-    tempo.setBounds (top.removeFromLeft (70));
-    top.removeFromLeft (10);
+    quantizeLabel.setBounds (top.removeFromLeft (38));
+    quantize.setBounds (top.removeFromLeft (76));
+    tempoLabel.setBounds (top.removeFromLeft (38));
+    tempo.setBounds (top.removeFromLeft (66));
+    lengthLabel.setBounds (top.removeFromLeft (44));
+    lengthBox.setBounds (top.removeFromLeft (50));
+    top.removeFromLeft (6);
+    if (syncButton.isVisible()) { syncButton.setBounds (top.removeFromLeft (50)); top.removeFromLeft (6); }
+    top.removeFromLeft (4);
     sourceButton.setBounds (top.removeFromLeft (70));
-    volume.setBounds (top.removeFromRight (130));
-    volumeLabel.setBounds (top.removeFromRight (54));
+    top.removeFromLeft (4);
+    fileButton.setBounds (top.removeFromLeft (52));
+    volume.setBounds (top.removeFromRight (112));
+    volumeLabel.setBounds (top.removeFromRight (52));
 
     auto tools = area.removeFromTop (kToolBar).reduced (kMargin, 6);
     for (auto* b : { &drawButton, &lineButton, &eraseButton, &selectButton, &moveButton, &timingButton, &chanceButton })
@@ -402,6 +447,7 @@ void SourcererEditor::resized()
 
     area.removeFromBottom (kStatusBar);
     soundPanel.setBounds (area.removeFromRight (kSoundPanelWidth));
+    patternStrip.setBounds (area.removeFromTop (kPatternBar).reduced (kMargin, 3).withTrimmedLeft (kRowListWidth - 62));
     area.reduce (kMargin, kMargin);
     auto rows = area.removeFromLeft (kRowListWidth);
     grid.setBounds (area);
@@ -433,6 +479,8 @@ bool SourcererEditor::keyPressed (const juce::KeyPress& key)
             case 'V': grid.paste(); return true;
             case 'D': grid.duplicate(); return true;
             case 'A': selectTool (GridView::Tool::select); grid.selectAll(); return true;
+            case 'S': saveProject (mods.isShiftDown() || proc.getProjectFile() == juce::File()); return true;
+            case 'O': openProject(); return true;
             default: break;
         }
     }
@@ -524,7 +572,7 @@ void SourcererEditor::togglePlay()
 
 void SourcererEditor::updatePlayButton()
 {
-    const bool playing = proc.getEngine().isPlaying();
+    const bool playing = proc.getEngine().isPlaying() || proc.getEngine().isRunning();
     playButton.setButtonText (playing ? "Stop" : "Play");
     playButton.setColour (juce::TextButton::buttonColourId,
                           playing ? look::accent.darker (0.3f) : look::panel.brighter (0.1f));
@@ -630,6 +678,9 @@ void SourcererEditor::timerCallback()
 {
     updatePlayButton();
     updateUndoButtons();
+    auto& e = proc.getEngine();
+    if (e.getSelectedPattern() != shownPattern || e.isUsingHostTempo() != shownHostTempo || e.isUsingHostTempo())
+        refreshPatternControls();
     if (proc.getEngine().getQuantizeIndex() != lastQuantizeForTiming)
         fillTimingChoices();   // "repeat x4" / "stretch x2" labels follow the grid step
     const int v = proc.getEngine().getNumActiveVoices();
@@ -644,6 +695,39 @@ void SourcererEditor::changeListenerCallback (juce::ChangeBroadcaster*)
 {
     rowList.repaint();
     soundPanel.refresh();
+    shownPattern = -1;   // force a full refresh (a file may have changed tempo, grid or length)
+    refreshPatternControls();
+    volume.setValue (proc.getEngine().getMasterVolume(), juce::dontSendNotification);
+    syncButton.setToggleState (proc.getEngine().getSyncToHost(), juce::dontSendNotification);
+    patternStrip.repaint();
+    grid.repaint();
+    updateUndoButtons();
+}
+
+void SourcererEditor::refreshPatternControls()
+{
+    auto& e = proc.getEngine();
+    const bool host = e.isUsingHostTempo();
+    if (e.getSelectedPattern() != shownPattern)
+    {
+        // A different pattern: its grid step and length, and a fresh selection.
+        shownPattern = e.getSelectedPattern();
+        quantize.setSelectedId (e.getQuantizeIndex() + 1, juce::dontSendNotification);
+        lengthBox.setValue (e.getPatternLength(), juce::dontSendNotification);
+        grid.clearSelection();
+        updateUndoButtons();
+    }
+    if (! tempo.isBeingEdited())
+        tempo.setValue (host ? e.getEffectiveTempo() : e.getTempo(), juce::dontSendNotification);
+    if (host != shownHostTempo)
+    {
+        shownHostTempo = host;
+        tempo.setEnabled (! host);
+        tempo.setTooltip (host ? "Following the DAW's tempo. Turn Sync off to use the pattern's own tempo."
+                               : "Tempo of this pattern, 1 to 360 BPM.\nDrag up/down or scroll to change it (hold Ctrl for fine steps).\n"
+                                 "Double-click to type a value. Alt-click goes back to 120.");
+    }
+    patternStrip.repaint();
 }
 
 //==============================================================================
@@ -657,14 +741,32 @@ void SourcererEditor::showSourceMenu()
     if (randomFolder.isDirectory())
         m.addItem (4, "Re-roll random from \"" + randomFolder.getFileName() + "\"");
     m.addItem (5, "Slice one long file into " + juce::String (src::kNumSlots) + "...  (replaces all)");
+    using S = SourcererProcessor::SliceToGrid;
+    const auto slice = proc.getSliceToGrid();
+    juce::PopupMenu sliceMenu;
+    sliceMenu.addItem (20, "Off: load every file whole", true, slice == S::off);
+    sliceMenu.addItem (21, "Longer than 1 step", true, slice == S::step);
+    sliceMenu.addItem (22, "Longer than 1 beat", true, slice == S::beat);
+    sliceMenu.addItem (23, "Longer than 1 bar", true, slice == S::bar);
+    m.addSubMenu ("Slice longer samples to grid", sliceMenu, true, nullptr, slice != S::off);
+    m.addSeparator();
+    m.addItem (7, "Save Source...");
+    m.addItem (8, "Load Source...");
     m.addSeparator();
     m.addItem (6, "Clear Source");
 
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&sourceButton),
                      [this] (int result)
                      {
+                         if (result >= 20 && result <= 23)
+                         {
+                             proc.setSliceToGrid ((SourcererProcessor::SliceToGrid) (result - 20));
+                             return;
+                         }
                          switch (result)
                          {
+                             case 7: saveSourceFile(); break;
+                             case 8: loadSourceFile(); break;
                              case 1: chooseFiles(); break;
                              case 2: chooseFolder(); break;
                              case 3: chooseRandomFolder(); break;
@@ -677,6 +779,226 @@ void SourcererEditor::showSourceMenu()
                              default: break;
                          }
                      });
+}
+
+//==============================================================================
+// Files
+//==============================================================================
+void SourcererEditor::showFileMenu()
+{
+    const auto project = proc.getProjectFile();
+    const int pat = proc.getEngine().getSelectedPattern() + 1;
+    juce::PopupMenu m;
+    m.addSectionHeader (project == juce::File() ? juce::String ("Project (not saved yet)") : "Project: " + project.getFileNameWithoutExtension());
+    m.addItem (1, "New project");
+    m.addItem (2, "Open project...   (Ctrl+O)");
+    m.addItem (3, "Save project   (Ctrl+S)");
+    m.addItem (4, "Save project as...   (Ctrl+Shift+S)");
+    m.addSeparator();
+    m.addItem (5, "Save pattern " + juce::String (pat) + " to a file...");
+    m.addItem (6, "Load a pattern file into pattern " + juce::String (pat) + "...");
+    m.addSeparator();
+    m.addItem (7, "Save Source...");
+    m.addItem (8, "Load Source...");
+    m.addSeparator();
+    m.addItem (9, "Show the Sourcerer folder");
+
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&fileButton), [this] (int r)
+    {
+        const int p = proc.getEngine().getSelectedPattern();
+        switch (r)
+        {
+            case 1:
+                confirm ("New project", "Start a new, empty project?\nAnything not saved in the current one is lost.", "New",
+                         [this] { proc.newProject(); afterLoad ({}); });
+                break;
+            case 2: openProject(); break;
+            case 3: saveProject (proc.getProjectFile() == juce::File()); break;
+            case 4: saveProject (true); break;
+            case 5: savePatternFile (p); break;
+            case 6: loadPatternFile (p); break;
+            case 7: saveSourceFile(); break;
+            case 8: loadSourceFile(); break;
+            case 9: SourcererProcessor::getUserFolder ({}).revealToUser(); break;
+            default: break;
+        }
+    });
+}
+
+void SourcererEditor::openProject()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Open a Sourcerer project", SourcererProcessor::getUserFolder ("Projects"),
+                                                   "*.srcproj");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [this] (const juce::FileChooser& fc)
+                          {
+                              const auto f = fc.getResult();
+                              if (! f.existsAsFile()) return;
+                              juce::MouseCursor::showWaitCursor();
+                              const auto err = proc.loadFile (f);
+                              juce::MouseCursor::hideWaitCursor();
+                              afterLoad (err);
+                          });
+}
+
+void SourcererEditor::saveProject (bool askForName)
+{
+    const auto current = proc.getProjectFile();
+    if (! askForName && current != juce::File())
+    {
+        const auto err = proc.saveToFile (proc.projectToTree (current), current);
+        if (err.isNotEmpty()) reportErrors ({ err }, "Saving");
+        else
+        {
+            statusText = "Saved " + current.getFileName();
+            repaint (getLocalBounds().removeFromBottom (kStatusBar));
+        }
+        return;
+    }
+    const auto start = current != juce::File() ? current : SourcererProcessor::getUserFolder ("Projects").getChildFile ("My project.srcproj");
+    chooser = std::make_unique<juce::FileChooser> ("Save the project (Source + 16 patterns)", start, "*.srcproj");
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                              | juce::FileBrowserComponent::warnAboutOverwriting,
+                          [this] (const juce::FileChooser& fc)
+                          {
+                              auto f = fc.getResult();
+                              if (f == juce::File()) return;
+                              f = f.withFileExtension ("srcproj");
+                              const auto err = proc.saveToFile (proc.projectToTree (f), f);
+                              if (err.isEmpty()) proc.setProjectFile (f);
+                              else reportErrors ({ err }, "Saving");
+                          });
+}
+
+void SourcererEditor::savePatternFile (int pattern)
+{
+    chooser = std::make_unique<juce::FileChooser> ("Save pattern " + juce::String (pattern + 1),
+                                                   SourcererProcessor::getUserFolder ("Patterns").getChildFile ("Pattern " + juce::String (pattern + 1) + ".srcpat"),
+                                                   "*.srcpat");
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                              | juce::FileBrowserComponent::warnAboutOverwriting,
+                          [this, pattern] (const juce::FileChooser& fc)
+                          {
+                              auto f = fc.getResult();
+                              if (f == juce::File()) return;
+                              f = f.withFileExtension ("srcpat");
+                              juce::ValueTree t ("SourcererPattern");
+                              t.setProperty ("version", 1, nullptr);
+                              t.appendChild (proc.patternToTree (pattern, f), nullptr);
+                              const auto err = proc.saveToFile (t, f);
+                              if (err.isNotEmpty()) reportErrors ({ err }, "Saving");
+                          });
+}
+
+void SourcererEditor::loadPatternFile (int pattern)
+{
+    chooser = std::make_unique<juce::FileChooser> ("Load a pattern into pattern " + juce::String (pattern + 1),
+                                                   SourcererProcessor::getUserFolder ("Patterns"), "*.srcpat");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [this, pattern] (const juce::FileChooser& fc)
+                          {
+                              const auto f = fc.getResult();
+                              if (! f.existsAsFile()) return;
+                              proc.selectPattern (pattern);
+                              afterLoad (proc.loadFile (f));   // one undo step
+                          });
+}
+
+void SourcererEditor::saveSourceFile()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Save the Source (the 32 sounds and their settings)",
+                                                   SourcererProcessor::getUserFolder ("Sources").getChildFile ("My kit.src"), "*.src");
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                              | juce::FileBrowserComponent::warnAboutOverwriting,
+                          [this] (const juce::FileChooser& fc)
+                          {
+                              auto f = fc.getResult();
+                              if (f == juce::File()) return;
+                              f = f.withFileExtension ("src");
+                              juce::ValueTree t ("SourcererSource");
+                              t.setProperty ("version", 1, nullptr);
+                              t.appendChild (proc.sourceToTree (f), nullptr);
+                              const auto err = proc.saveToFile (t, f);
+                              if (err.isNotEmpty()) reportErrors ({ err }, "Saving");
+                          });
+}
+
+void SourcererEditor::loadSourceFile()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Load a Source (replaces all 32 sounds)",
+                                                   SourcererProcessor::getUserFolder ("Sources"), "*.src");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [this] (const juce::FileChooser& fc)
+                          {
+                              const auto f = fc.getResult();
+                              if (! f.existsAsFile()) return;
+                              proc.getEngine().setPlaying (false);
+                              juce::MouseCursor::showWaitCursor();
+                              const auto err = proc.loadFile (f);
+                              juce::MouseCursor::hideWaitCursor();
+                              afterLoad (err);
+                          });
+}
+
+void SourcererEditor::loadDroppedSourcererFile (const juce::File& f)
+{
+    if (! f.hasFileExtension ("srcpat")) proc.getEngine().setPlaying (false);
+    juce::MouseCursor::showWaitCursor();
+    const auto err = proc.loadFile (f);
+    juce::MouseCursor::hideWaitCursor();
+    afterLoad (err);
+}
+
+void SourcererEditor::afterLoad (const juce::String& error)
+{
+    shownPattern = -1;
+    refreshPatternControls();
+    rowList.setSelectedRow (rowList.getSelectedRow());
+    soundPanel.setSlots (rowList.getSelectedRow(), rowList.getSelectedRows());
+    grid.repaint();
+    updateUndoButtons();
+    if (error.isNotEmpty()) reportErrors ({ error }, "Loading");
+    else if (! proc.getMissing().empty()) askAboutMissing();
+}
+
+void SourcererEditor::askAboutMissing()
+{
+    const auto& m = proc.getMissing();
+    if (m.empty()) return;
+    juce::StringArray names;
+    for (size_t i = 0; i < juce::jmin<size_t> (8, m.size()); ++i) names.add ("  " + m[i].file.getFileName());
+    if (m.size() > 8) names.add ("  ...and " + juce::String ((int) m.size() - 8) + " more");
+
+    juce::AlertWindow::showAsync (juce::MessageBoxOptions()
+                                      .withIconType (juce::MessageBoxIconType::WarningIcon)
+                                      .withTitle ("Some sounds were not found")
+                                      .withMessage (juce::String ((int) m.size()) + " sound file(s) have moved or been renamed:\n"
+                                                    + names.joinIntoString ("\n")
+                                                    + "\n\nSearch a folder (and its subfolders) for them?\n"
+                                                      "They stay in red in the row list until found.")
+                                      .withButton ("Search a folder...")
+                                      .withButton ("Not now")
+                                      .withAssociatedComponent (this),
+                                  [safe = juce::Component::SafePointer<SourcererEditor> (this)] (int result)
+                                  {
+                                      if (safe == nullptr || result != 1) return;
+                                      auto* ed = safe.getComponent();
+                                      ed->chooser = std::make_unique<juce::FileChooser> ("Where are the missing sounds?", ed->lastFolder);
+                                      ed->chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                                                                [safe] (const juce::FileChooser& fc)
+                                                                {
+                                                                    if (safe == nullptr || ! fc.getResult().isDirectory()) return;
+                                                                    auto* e2 = safe.getComponent();
+                                                                    const int before = (int) e2->proc.getMissing().size();
+                                                                    juce::MouseCursor::showWaitCursor();
+                                                                    const int found = e2->proc.relinkMissing (fc.getResult());
+                                                                    juce::MouseCursor::hideWaitCursor();
+                                                                    e2->soundPanel.refresh();
+                                                                    e2->reportErrors ({ "Found " + juce::String (found) + " of " + juce::String (before) + " sounds."
+                                                                                        + (found < before ? "\nThe others are still shown in red: right-click one to load a sound by hand." : "") },
+                                                                                      "Missing sounds");
+                                                                });
+                                  });
 }
 
 void SourcererEditor::chooseFiles()
@@ -821,13 +1143,21 @@ bool SourcererEditor::isInterestedInFileDrag (const juce::StringArray& paths)
     for (const auto& p : paths)
     {
         const juce::File f (p);
-        if (f.isDirectory() || proc.isAudioFile (f)) return true;
+        if (f.isDirectory() || proc.isAudioFile (f) || SourcererProcessor::isSourcererFile (f)) return true;
     }
     return false;
 }
 
 void SourcererEditor::filesDropped (const juce::StringArray& paths, int x, int y)
 {
+    // A project, pattern or Source file: load it.
+    for (const auto& p : paths)
+        if (SourcererProcessor::isSourcererFile (juce::File (p)))
+        {
+            loadDroppedSourcererFile (juce::File (p));
+            return;
+        }
+
     const auto files = expandDroppedFiles (paths);
     juce::StringArray errors;
     if (files.isEmpty()) errors.add ("No audio files found in what you dropped.");

@@ -242,7 +242,7 @@ All generators are deterministic per seed, with a "Roll" button for a new one (s
 | 1 ✅ | Engine + 32×32 grid + all 4 Source creation modes, Draw/Erase, per-cell volume/pan/pitch, tempo, quantize, play, **Undo/Redo**, tooltips | draw patterns and hear them |
 | 2 ✅ | Slot settings (one-shot/loop, Tape/Independent pitch, Cut/Overlap, fades, trim, gain), probability, Repeat/Stretch timing (+ Timing and Chance tools), Mono draw switch | shape sounds and timing |
 | 3 ✅ | Select / Move / Line / Function / Mutate / Curve tools | edit fast, perform live |
-| 4 | 16 patterns + pattern window, pattern length, host sync, save/load (pattern, source, project), plugin state, slice-to-grid | build full projects |
+| 4 ✅ | 16 patterns + pattern window, pattern length, host sync, save/load (pattern, source, project), plugin state, slice-to-grid | build full projects |
 | 5 | Generate menu: Drum generator (statistics learned from the book) + Euclidean, Fibonacci, random walk, density, automata, Markov, polymeter (§8b) | generate endless beats |
 | 6 | MIDI note/CC input, banks, MIDI Learn, Export WAV/MIDI, drag & drop, standalone recording, preferences | integrate with DAW and controllers |
 | 7 | Mac + Linux builds, polish, performance pass | use it everywhere |
@@ -267,3 +267,10 @@ All generators are deterministic per seed, with a "Roll" button for a new one (s
     Mutate always works from the steps as they were when its box opened (with a Keep button to continue from the
     current result). Random switch offers the Variation amount plus 10 / 25 / 50 %. Sample & Hold changes 4 times
     per Period. The Repeat/Stretch tool is the Timing tool from Phase 2.
+13. Random switch: chosen steps are paired at random and each pair trades columns (each keeps its row and
+    values), so the rhythm stays and only which sound plays when changes (owner, 2026-11-30).
+14. Phase 4 details (Claude's choices, open to change): choosing a pattern while playing switches at the end of
+    the current pattern (immediately when stopped). "Sync to host" is one switch for the whole project (on by
+    default) rather than per pattern. Pattern settings (tempo, grid, length) are not part of Undo; the steps are.
+    Files store full paths plus paths relative to the saved file, so a project folder can be moved with its
+    sounds. Slice-to-grid also applies to dropped files.

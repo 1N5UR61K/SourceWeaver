@@ -8,17 +8,20 @@
 class PatternHistory
 {
 public:
-    explicit PatternHistory (src::Pattern& p) : pattern (p) {}
+    explicit PatternHistory (src::Pattern& p) : pattern (&p) {}
+
+    /** Switch to another pattern: its history starts empty. */
+    void setPattern (src::Pattern& p) { pattern = &p; clearHistory(); }
 
     static constexpr size_t kMaxSteps = 300;
 
     /** Call before an edit, then commit() after it. Unchanged edits leave no history. */
-    void begin()  { pending = pattern.capture(); hasPending = true; }
+    void begin()  { pending = pattern->capture(); hasPending = true; }
     void commit()
     {
         if (! hasPending) return;
         hasPending = false;
-        if (pattern.capture() == pending) return;
+        if (pattern->capture() == pending) return;
         undoStack.push_back (pending);
         if (undoStack.size() > kMaxSteps) undoStack.pop_front();
         redoStack.clear();
@@ -30,8 +33,8 @@ public:
     bool undo()
     {
         if (! canUndo()) return false;
-        redoStack.push_back (pattern.capture());
-        pattern.restore (undoStack.back());
+        redoStack.push_back (pattern->capture());
+        pattern->restore (undoStack.back());
         undoStack.pop_back();
         return true;
     }
@@ -39,8 +42,8 @@ public:
     bool redo()
     {
         if (! canRedo()) return false;
-        undoStack.push_back (pattern.capture());
-        pattern.restore (redoStack.back());
+        undoStack.push_back (pattern->capture());
+        pattern->restore (redoStack.back());
         redoStack.pop_back();
         return true;
     }
@@ -48,7 +51,7 @@ public:
     void clearHistory() { undoStack.clear(); redoStack.clear(); hasPending = false; }
 
 private:
-    src::Pattern& pattern;
+    src::Pattern* pattern;
     std::deque<src::Pattern::State> undoStack, redoStack;
     src::Pattern::State pending;
     bool hasPending = false;

@@ -14,7 +14,7 @@ src::CellValue& cellOf (src::CellGrid& g, int r, int c) { return g[(size_t) src:
 } // namespace
 
 GridView::GridView (SourcererProcessor& p)
-    : proc (p), pattern (p.getEngine().getPattern())
+    : proc (p)
 {
     setOpaque (true);
     setWantsKeyboardFocus (false);
@@ -62,8 +62,11 @@ void GridView::paint (juce::Graphics& g)
 
     const float gap = cellSize >= 6.0f ? 1.0f : 0.0f;
     const float inner = cellSize - gap;
-    const int playCol = proc.getEngine().getPlayheadColumn();
-    const double stepBeats = src::getNoteLength (proc.getEngine().getQuantizeIndex()).beats;
+    auto& engine = proc.getEngine();
+    // The playhead only shows on the pattern you're looking at when that's the one playing.
+    const int playCol = engine.getPlayingPattern() == engine.getSelectedPattern() ? engine.getPlayheadColumn() : -1;
+    const double stepBeats = src::getNoteLength (engine.getQuantizeIndex()).beats;
+    const int length = engine.getPatternLength();
 
     for (int row = 0; row < kNumRows; ++row)
     {
@@ -71,7 +74,7 @@ void GridView::paint (juce::Graphics& g)
         {
             const float x = origin.x + (float) col * cellSize;
             const float y = origin.y + (float) row * cellSize;
-            const auto c = pattern.get (row, col);
+            const auto c = pat().get (row, col);
 
             if (! c.active)
             {
@@ -142,6 +145,16 @@ void GridView::paint (juce::Graphics& g)
         }
     }
 
+    // Steps after the pattern's end are kept but don't play: shade them.
+    if (length < kNumSteps)
+    {
+        const float x0 = origin.x + (float) length * cellSize - 1.0f;
+        g.setColour (look::background.withAlpha (0.62f));
+        g.fillRect (x0, origin.y, cellSize * (float) (kNumSteps - length) + 1.0f, cellSize * (float) kNumRows);
+        g.setColour (look::accent.withAlpha (0.7f));
+        g.fillRect (x0, origin.y, 2.0f, cellSize * (float) kNumRows);
+    }
+
     if (playCol >= 0)
     {
         g.setColour (look::playhead);
@@ -208,16 +221,16 @@ src::CellValue GridView::makeNewCell (juce::Random& rnd) const
 
 void GridView::placeCell (int row, int col)
 {
-    auto existing = pattern.get (row, col);
+    auto existing = pat().get (row, col);
     if (existing.active) return;
 
     // Mono: only one step per column, so drawing a new one removes the others in that column.
     if (mono)
         for (int r = 0; r < kNumRows; ++r)
-            if (r != row) pattern.set (r, col, {});
+            if (r != row) pat().set (r, col, {});
 
     const auto c = makeNewCell (random);
-    pattern.set (row, col, c);
+    pat().set (row, col, c);
 
     // Let you hear what you just placed when the sequencer is stopped.
     if (! proc.getEngine().isPlaying() && ! proc.isSlotEmpty (row))
@@ -231,7 +244,7 @@ void GridView::eraseAt (int row, int col)
     for (int r = r0; r < r0 + size; ++r)
         for (int c = c0; c < c0 + size; ++c)
             if (inGrid (r, c))
-                pattern.set (r, c, {});
+                pat().set (r, c, {});
 }
 
 int GridView::pickTiming()
@@ -251,7 +264,7 @@ void GridView::applyAt (int row, int col)
         default: break;
     }
 
-    auto c = pattern.get (row, col);
+    auto c = pat().get (row, col);
     if (! c.active) return;   // timing and chance only change steps that exist
     switch (gesture)
     {
@@ -261,7 +274,7 @@ void GridView::applyAt (int row, int col)
         case Gesture::resetChance: c.probability = 1.0f; break;
         default: return;
     }
-    pattern.set (row, col, c);
+    pat().set (row, col, c);
 }
 
 void GridView::applyAlongLine (int r0, int c0, int r1, int c1)
@@ -298,7 +311,7 @@ void GridView::drawLinePreview (int row, int col, bool snap)
             for (int rr = 0; rr < kNumRows; ++rr) cellOf (g, rr, c) = {};
         cellOf (g, r, c) = fresh;
     }
-    src::writeGrid (pattern, g);
+    src::writeGrid (pat(), g);
 }
 
 //==============================================================================
@@ -306,9 +319,9 @@ void GridView::edit (const std::function<void (src::CellGrid&)>& change)
 {
     auto& history = proc.getHistory();
     history.begin();
-    auto g = src::readGrid (pattern);
+    auto g = src::readGrid (pat());
     change (g);
-    src::writeGrid (pattern, g);
+    src::writeGrid (pat(), g);
     history.commit();
     repaint();
     if (onEdited) onEdited();
@@ -330,7 +343,7 @@ src::Area GridView::getToolArea() const
 
 void GridView::copySelection()
 {
-    clipboard = src::copyCells (src::readGrid (pattern), selection.orAll());
+    clipboard = src::copyCells (src::readGrid (pat()), selection.orAll());
     if (onSelectionChanged) onSelectionChanged();
 }
 
@@ -370,7 +383,7 @@ void GridView::duplicate()
     if (! selection.any()) return;
     const auto b = selection.bounds();
     if (b.col + b.cols >= kNumSteps) return;   // already at the end of the grid
-    const auto clip = src::copyCells (src::readGrid (pattern), selection);
+    const auto clip = src::copyCells (src::readGrid (pat()), selection);
     src::Selection pasted;
     edit ([&] (src::CellGrid& g) { src::pasteClip (g, clip, b.row, b.col + b.cols, &pasted); });
     selection = pasted;
@@ -462,11 +475,11 @@ void GridView::mouseDown (const juce::MouseEvent& e)
             return;
         }
 
-        if (selection.get (row, col) && pattern.get (row, col).active && ! e.mods.isShiftDown())
+        if (selection.get (row, col) && pat().get (row, col).active && ! e.mods.isShiftDown())
         {
             // Drag a selected step: changes volume / pan (Alt = pitch) of all selected steps together.
             gesture = Gesture::editSelection;
-            baseGrid = src::readGrid (pattern);
+            baseGrid = src::readGrid (pat());
             editPitchMode = e.mods.isAltDown();
         }
         else
@@ -480,7 +493,7 @@ void GridView::mouseDown (const juce::MouseEvent& e)
     }
     else if (tool == Tool::move)
     {
-        baseGrid = src::readGrid (pattern);
+        baseGrid = src::readGrid (pat());
         baseSelection = selection;
         gesture = ctrl ? (e.mods.isShiftDown() ? Gesture::moveColumn : Gesture::moveRow) : Gesture::moveAll;
     }
@@ -492,7 +505,7 @@ void GridView::mouseDown (const juce::MouseEvent& e)
     else if (tool == Tool::line)
     {
         gesture = Gesture::line;
-        baseGrid = src::readGrid (pattern);
+        baseGrid = src::readGrid (pat());
         lineSeed = random.nextInt64();
         drawLinePreview (row, col, false);
     }
@@ -502,11 +515,11 @@ void GridView::mouseDown (const juce::MouseEvent& e)
         history.commit();   // the settings pop-up records its own undo step
         if (onCellDialog) onCellDialog (row, col, getCellBounds (row, col));
     }
-    else if (pattern.get (row, col).active)
+    else if (pat().get (row, col).active)
     {
         gesture = Gesture::editAxes;
         editRow = row; editCol = col;
-        editStart = pattern.get (row, col);
+        editStart = pat().get (row, col);
         editPitchMode = e.mods.isAltDown();
     }
     else
@@ -535,7 +548,7 @@ void GridView::mouseDrag (const juce::MouseEvent& e)
             {
                 // Switching between volume/pan and pitch mid-drag: continue from where we are.
                 editPitchMode = pitchMode;
-                editStart = pattern.get (editRow, editCol);
+                editStart = pat().get (editRow, editCol);
                 editAnchor = e.position;
             }
             const float dx = (e.position.x - editAnchor.x) * fine;
@@ -548,7 +561,7 @@ void GridView::mouseDrag (const juce::MouseEvent& e)
                 c.volume = juce::jlimit (0.0f, 1.0f, editStart.volume - dy / 150.0f);
                 c.pan    = juce::jlimit (-1.0f, 1.0f, editStart.pan + dx / 150.0f);
             }
-            pattern.set (editRow, editCol, c);
+            pat().set (editRow, editCol, c);
             if (onHover) onHover (editRow, editCol);
             break;
         }
@@ -559,7 +572,7 @@ void GridView::mouseDrag (const juce::MouseEvent& e)
             if (pitchMode != editPitchMode)
             {
                 editPitchMode = pitchMode;
-                baseGrid = src::readGrid (pattern);
+                baseGrid = src::readGrid (pat());
                 editAnchor = e.position;
             }
             const float dx = (e.position.x - editAnchor.x) * fine;
@@ -578,7 +591,7 @@ void GridView::mouseDrag (const juce::MouseEvent& e)
                         v.pan    = juce::jlimit (-1.0f, 1.0f, v.pan + dx / 150.0f);
                     }
                 }
-            src::writeGrid (pattern, g);
+            src::writeGrid (pat(), g);
             if (onHover) onHover (anchorRow, anchorCol);
             break;
         }
@@ -614,7 +627,7 @@ void GridView::mouseDrag (const juce::MouseEvent& e)
                 auto all = src::Selection().orAll();
                 src::moveCells (g, all, dRow, dCol);
             }
-            src::writeGrid (pattern, g);
+            src::writeGrid (pat(), g);
             break;
         }
 
@@ -662,17 +675,19 @@ void GridView::mouseExit (const juce::MouseEvent&)
 //==============================================================================
 void GridView::timerCallback()
 {
-    const int playCol = proc.getEngine().getPlayheadColumn();
-    if (playCol >= 0 && playCol != lastPlayhead)
+    auto& engine = proc.getEngine();
+    const int playCol = engine.getPlayingPattern() == engine.getSelectedPattern() ? engine.getPlayheadColumn() : -1;
+    const int len = engine.getPatternLength();
+    if (playCol >= 0 && playCol < len && playCol != lastPlayhead)
     {
         // At fast tempos several columns can pass between two screen refreshes.
-        int steps = lastPlayhead < 0 ? 1 : (playCol - lastPlayhead + kNumSteps) % kNumSteps;
-        steps = juce::jlimit (1, kNumSteps, steps);
+        int steps = lastPlayhead < 0 ? 1 : (playCol - lastPlayhead + len) % len;
+        steps = juce::jlimit (1, len, steps);
         for (int s = steps - 1; s >= 0; --s)
         {
-            const int col = (playCol - s + kNumSteps) % kNumSteps;
+            const int col = (playCol - s + len) % len;
             for (int row = 0; row < kNumRows; ++row)
-                if (pattern.get (row, col).active)
+                if (pat().get (row, col).active)
                     flash[(size_t) (row * kNumSteps + col)] = 1.0f;
         }
     }

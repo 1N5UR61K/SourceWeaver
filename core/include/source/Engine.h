@@ -18,6 +18,7 @@ namespace src
 constexpr int kNumRows   = 32;          // sounds (one Source slot each)
 constexpr int kNumSteps  = 32;          // 2 bars at the default 1/16 grid
 constexpr int kNumSlots  = kNumRows;
+constexpr int kNumPatterns = 16;
 constexpr int kMaxVoices = 128;
 constexpr int kMaxStretchVoices = 24;   // voices that can use Independent mode at once
 
@@ -102,6 +103,16 @@ private:
 };
 
 //==============================================================================
+/** Where the DAW is, given to the engine before every block (audio thread). */
+struct HostPosition
+{
+    bool   valid = false;     // false = no host info (standalone)
+    bool   playing = false;
+    double bpm = 120.0;
+    double ppq = 0.0;         // position in quarter-note beats at the start of the block
+};
+
+//==============================================================================
 class Engine
 {
 public:
@@ -116,20 +127,54 @@ public:
     void process (float* left, float* right, int numSamples) noexcept;
 
     //--- transport (any thread) -----------------------------------------------
+    /** The Play button. (With "sync to host", the DAW's play also starts the sequencer.) */
     void  setPlaying (bool shouldPlay)     { playingRequest.store (shouldPlay); }
     bool  isPlaying() const                { return playingRequest.load(); }
-    void  setTempo (float bpm);
-    float getTempo() const                 { return tempo.load(); }
-    void  setQuantizeIndex (int index);
-    int   getQuantizeIndex() const         { return quantizeIndex.load(); }
+    /** True while the sequencer actually runs (Play button or the DAW). */
+    bool  isRunning() const                { return running.load(); }
     void  setMasterVolume (float gain01)   { masterVolume.store (gain01); }
     float getMasterVolume() const          { return masterVolume.load(); }
-    /** Step the playhead is on (0-31), or -1 when stopped. */
+    /** Step the playhead is on (in the playing pattern), or -1 when stopped. */
     int   getPlayheadColumn() const        { return playheadColumn.load(); }
 
-    //--- pattern --------------------------------------------------------------
-    Pattern&       getPattern()            { return pattern; }
-    const Pattern& getPattern() const      { return pattern; }
+    //--- the 16 patterns ------------------------------------------------------
+    /** The selected pattern: the one shown and edited. While playing, playback moves to it
+        when the current pattern reaches its end (straight away when stopped). [msg] */
+    void selectPattern (int index);
+    int  getSelectedPattern() const        { return selectedPattern.load(); }
+    /** The pattern being heard (follows the selected one at the end of each pass). */
+    int  getPlayingPattern() const         { return playingPatternPublic.load(); }
+
+    Pattern&       getPattern()            { return patterns[(size_t) selectedPattern.load()]; }
+    const Pattern& getPattern() const      { return patterns[(size_t) selectedPattern.load()]; }
+    Pattern&       getPattern (int index)  { return patterns[(size_t) clampIndex (index)]; }
+
+    // Per-pattern settings. Without an index they apply to the selected pattern.
+    void  setTempo (float bpm)             { setTempo (selectedPattern.load(), bpm); }
+    float getTempo() const                 { return getTempo (selectedPattern.load()); }
+    void  setQuantizeIndex (int index)     { setQuantizeIndex (selectedPattern.load(), index); }
+    int   getQuantizeIndex() const         { return getQuantizeIndex (selectedPattern.load()); }
+    void  setPatternLength (int steps)     { setPatternLength (selectedPattern.load(), steps); }
+    int   getPatternLength() const         { return getPatternLength (selectedPattern.load()); }
+
+    void  setTempo (int pattern, float bpm);
+    float getTempo (int pattern) const     { return patTempo[(size_t) clampIndex (pattern)].load(); }
+    void  setQuantizeIndex (int pattern, int index);
+    int   getQuantizeIndex (int pattern) const { return patQuantize[(size_t) clampIndex (pattern)].load(); }
+    void  setPatternLength (int pattern, int steps);
+    int   getPatternLength (int pattern) const { return patLength[(size_t) clampIndex (pattern)].load(); }
+
+    //--- following the DAW ----------------------------------------------------
+    /** On: use the DAW's tempo, and its play/stop and position whenever it plays. */
+    void  setSyncToHost (bool on)          { syncToHost.store (on); }
+    bool  getSyncToHost() const            { return syncToHost.load(); }
+    /** Call on the audio thread right before process(). */
+    void  setHostPosition (const HostPosition& p) noexcept { host = p; }
+    /** The tempo actually used right now (the DAW's when following it). */
+    float getEffectiveTempo() const        { return effectiveTempoPublic.load(); }
+    bool  isFollowingHost() const          { return followingHostPublic.load(); }
+    /** True when the DAW's tempo is used (sync on, inside a DAW), even while the DAW is stopped. */
+    bool  isUsingHostTempo() const         { return hostTempoPublic.load(); }
 
     //--- the Source: 32 sample slots ------------------------------------------
     /** Replace a slot's sample (nullptr clears it). Old data is freed later, safely. [msg] */
@@ -150,7 +195,7 @@ public:
     int  getNumActiveVoices() const        { return activeVoices.load(); }
     double getSampleRate() const           { return sampleRate; }
 
-    /** Samples per grid column at the current tempo and quantize. */
+    /** Samples per grid column at the selected pattern's tempo and quantize. */
     double getSamplesPerStep() const;
     /** Samples for one note length from the timing table at the current tempo. */
     double getSamplesForNoteLength (int index) const;
@@ -217,7 +262,10 @@ private:
         std::atomic<float> fadeInMs { 0.0f }, fadeOutMs { 0.0f }, start { 0.0f }, end { 1.0f }, gainDb { 0.0f };
     };
 
-    void handleTransport() noexcept;
+    static int clampIndex (int i) { return i < 0 ? 0 : (i >= kNumPatterns ? kNumPatterns - 1 : i); }
+    void handleTransport (int numSamples) noexcept;
+    void resyncToHost (double sps) noexcept;
+    double playingSamplesPerStep() const noexcept;
     void fireColumn (int column, double samplesPerStep) noexcept;
     void triggerCell (int row, const CellValue& c, double stretchFactor, long long gate) noexcept;
     void startVoice (int slot, int chokeGroup, const CellValue& v, double stretchFactor, long long gate) noexcept;
@@ -235,7 +283,17 @@ private:
     float readRegion (const Voice& v, const float* data, double pos) const noexcept;
     float nextRandom01() noexcept;
 
-    Pattern pattern;
+    std::array<Pattern, kNumPatterns> patterns;
+    std::array<std::atomic<float>, kNumPatterns> patTempo;
+    std::array<std::atomic<int>,   kNumPatterns> patQuantize;
+    std::array<std::atomic<int>,   kNumPatterns> patLength;
+    std::atomic<int>  selectedPattern { 0 };
+    std::atomic<int>  playingPatternPublic { 0 };
+    std::atomic<bool> syncToHost { true };
+    std::atomic<bool> running { false };
+    std::atomic<bool> followingHostPublic { false };
+    std::atomic<bool> hostTempoPublic { false };
+    std::atomic<float> effectiveTempoPublic { kDefaultTempo };
     std::array<std::atomic<const SampleData*>, kNumSlots> slots;
     std::array<AtomicSlotSettings, kNumSlots> slotSettings;
 
@@ -252,8 +310,6 @@ private:
 
     // Shared settings.
     std::atomic<bool>  playingRequest { false };
-    std::atomic<float> tempo { kDefaultTempo };
-    std::atomic<int>   quantizeIndex;
     std::atomic<float> masterVolume { 0.8f };
     std::atomic<int>   playheadColumn { -1 };
     std::atomic<int>   activeVoices { 0 };
@@ -261,6 +317,11 @@ private:
     // Audio-thread state.
     double sampleRate = 48000.0;
     bool   wasPlaying = false;
+    bool   wasFollowing = false;
+    int    playIdx = 0;                 // pattern being played
+    HostPosition host;
+    double expectedPpq = 0.0;           // where the DAW should be at the next block if nothing jumped
+    double effectiveTempo = kDefaultTempo;
     int    column = -1;
     double samplesToNextStep = 0.0;
     double lastSamplesPerStep = 0.0;

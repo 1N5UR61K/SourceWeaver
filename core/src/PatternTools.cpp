@@ -258,13 +258,18 @@ void applyFunction (CellGrid& g, Selection& sel, Function f, uint32_t seed, floa
                     if (sel.get (r, c) && g[(size_t) cellIndex (r, c)].active) steps.push_back ({ r, c });
             if (steps.size() < 2) break;
 
+            // Pick the steps that move (chance = amount), put them in a random order and pair them up:
+            // each pair trades columns once (so a swap is never undone by a second one).
+            std::vector<size_t> chosen;
             for (size_t k = 0; k < steps.size(); ++k)
+                if (hashUnit (seed, (uint32_t) k, 13) < amount) chosen.push_back (k);
+            const auto order = shuffledOrder ((int) chosen.size(), seed, 14);
+
+            for (size_t p = 0; p + 1 < chosen.size(); p += 2)
             {
-                if (hashUnit (seed, (uint32_t) k, 13) >= amount) continue;
-                const size_t j = hashBits (seed, (uint32_t) k, 14) % (uint32_t) steps.size();
-                auto& a = steps[k];
-                auto& b = steps[j];
-                if (j == k || a.col == b.col) continue;
+                auto& a = steps[chosen[(size_t) order[p]]];
+                auto& b = steps[chosen[(size_t) order[p + 1]]];
+                if (a.col == b.col) continue;
 
                 // The two new spots must be in the selection and free (or be each other, on the same row).
                 const bool sameRow = a.row == b.row;

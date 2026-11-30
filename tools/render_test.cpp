@@ -628,6 +628,165 @@ void testStretchPool (double sr)
     check (allFinite (out) && rms (out) > 0.01f && peak (out) <= 1.0f,
            "32 rows in independent mode at once: plays cleanly (extra voices fall back to tape)");
 }
+//==============================================================================
+// Phase 4: 16 patterns, pattern length, following the DAW
+//==============================================================================
+float genMarkerQuiet (double, int, std::mt19937&) { return 0.25f; }
+
+/** Renders while pretending to be a DAW: position advances with the audio, `jumpAt` sends it back. */
+Stereo renderHost (Engine& e, long long frames, int block, double bpm, double startPpq, double sr,
+                   long long jumpAtFrame = -1, double jumpToPpq = 0.0, long long stopAtFrame = -1)
+{
+    Stereo out;
+    out.L.resize ((size_t) frames);
+    out.R.resize ((size_t) frames);
+    double ppq = startPpq;
+    for (long long pos = 0; pos < frames; pos += block)
+    {
+        const int n = (int) std::min<long long> (block, frames - pos);
+        if (jumpAtFrame >= 0 && pos == jumpAtFrame) ppq = jumpToPpq;
+        HostPosition h;
+        h.valid = true;
+        h.playing = stopAtFrame < 0 || pos < stopAtFrame;
+        h.bpm = bpm;
+        h.ppq = ppq;
+        e.setHostPosition (h);
+        e.process (out.L.data() + pos, out.R.data() + pos, n);
+        e.collectGarbage();
+        if (h.playing) ppq += (double) n * bpm / (60.0 * sr);
+    }
+    return out;
+}
+
+void testPatternLength (double sr)
+{
+    Engine e;
+    e.prepare (sr, 512);
+    e.setSample (0, makeSample (sr, 0.002, 1, genMarker));
+    e.setPatternLength (12);
+    e.getPattern().set (0, 0, on());
+    e.getPattern().set (0, 20, on());   // past the end: kept, but never plays
+    e.setPlaying (true);
+    const double sps = e.getSamplesPerStep();
+    const auto o = onsets (render (e, (long long) std::ceil (sps * 36 - 1e-6), 333));
+    bool exact = o.size() == 3;
+    for (size_t k = 0; k < o.size() && exact; ++k)
+        exact = o[k] == (long long) std::ceil ((double) k * 12.0 * sps - 1e-6);
+    check (exact && e.getPattern().get (0, 20).active,
+           "pattern length 12: wraps every 12 steps, steps after the end are kept but silent (" + std::to_string (o.size()) + " hits)");
+}
+
+void testPatternSwitch (double sr)
+{
+    Engine e;
+    e.prepare (sr, 512);
+    e.setSample (0, makeSample (sr, 0.002, 1, genMarker));
+    e.setSample (1, makeSample (sr, 0.002, 1, genMarkerQuiet));
+    for (int p : { 0, 1 }) e.setPatternLength (p, 8);
+    e.setTempo (0, 120.0f);
+    e.setTempo (1, 60.0f);
+    e.getPattern (0).set (0, 0, on());
+    e.getPattern (1).set (1, 0, on());
+    e.selectPattern (0);
+    e.setPlaying (true);
+    const double sps0 = e.getSamplesPerStep();
+
+    // Ask for pattern 2 during step 3: it must wait for the end of pattern 1's pass.
+    Stereo a = render (e, (long long) (sps0 * 3.5), 256);
+    e.selectPattern (1);
+    check (e.getPlayingPattern() == 0, "pattern switch: still playing pattern 1 until its end");
+    const double sps1 = e.getSamplesPerStep();   // pattern 2 is slower (60 BPM)
+    Stereo b = render (e, (long long) (sps0 * 4.5 + sps1 * 8.5), 256);
+    a.L.insert (a.L.end(), b.L.begin(), b.L.end());
+    a.R.insert (a.R.end(), b.R.begin(), b.R.end());
+    const auto o = onsets (a);
+    const long long t1 = (long long) std::ceil (8.0 * sps0 - 1e-6), t2 = (long long) std::ceil (8.0 * sps0 + 8.0 * sps1 - 1e-6);
+    const auto peakAt = [&a] (long long from)
+    {
+        float p = 0.0f;
+        for (long long i = from; i < from + 60 && i < (long long) a.L.size(); ++i) p = std::max (p, std::fabs (a.L[(size_t) i]));
+        return p;
+    };
+    const bool quieter = o.size() == 3 && peakAt (o[1]) < peakAt (o[0]) * 0.6f;
+    check (o.size() == 3 && o[0] == 0 && std::llabs (o[1] - t1) <= 1 && std::llabs (o[2] - t2) <= 1 && quieter
+               && e.getPlayingPattern() == 1,
+           "pattern switch: pattern 2 starts exactly at the end of pattern 1, with its own sound and tempo");
+
+    // Stopped: choosing a pattern takes effect straight away.
+    e.setPlaying (false);
+    render (e, 2048, 256);
+    e.selectPattern (0);
+    e.setPlaying (true);
+    const auto c = onsets (render (e, 4096, 256));
+    check (! c.empty() && e.getPlayingPattern() == 0, "pattern switch: when stopped, the chosen pattern plays at once");
+}
+
+void testHostSync (double sr)
+{
+    const double bpm = 100.0;
+    const auto setup = [sr] (Engine& e)
+    {
+        e.prepare (sr, 512);
+        e.setTempo (120.0f);   // must be ignored: the DAW says 100
+        e.setSample (0, makeSample (sr, 0.002, 1, genMarker));
+        for (int c = 0; c < kNumSteps; ++c) e.getPattern().set (0, c, on());
+    };
+    const double sps = sr * 60.0 / bpm * 0.25;   // 1/16 at 100 BPM
+
+    // Starts with the DAW at the song start: every step lands on the DAW's grid.
+    {
+        Engine e; setup (e);
+        const auto o = onsets (renderHost (e, (long long) (sps * 16.5), 480, bpm, 0.0, sr));
+        int worst = 0;
+        for (size_t k = 0; k < o.size(); ++k)
+            worst = std::max (worst, (int) std::llabs (o[k] - (long long) std::ceil ((double) k * sps - 1e-6)));
+        check (o.size() == 17 && worst <= 1 && e.isFollowingHost() && std::abs (e.getEffectiveTempo() - 100.0f) < 0.01f,
+               "host sync: follows the DAW's play and tempo (" + std::to_string (o.size()) + " steps, worst error "
+                   + std::to_string (worst) + " samples)");
+    }
+    // DAW starts in the middle of step 5: the next step (6) comes exactly on the DAW's grid.
+    {
+        Engine e; setup (e);
+        const double startPpq = 1.1;   // beat 1.1 = step 4.4
+        const auto o = onsets (renderHost (e, (long long) (sps * 3.0), 512, bpm, startPpq, sr));
+        const long long expected = (long long) std::ceil ((5.0 * 0.25 - startPpq) * sr * 60.0 / bpm - 1e-6);
+        check (! o.empty() && std::llabs (o[0] - expected) <= 1,
+               "host sync: starting mid-song lines up with the DAW's position");
+    }
+    // DAW loops back (jump): the pattern restarts with it.
+    {
+        Engine e; setup (e);
+        e.getPattern().clear();
+        e.getPattern().set (0, 0, on());   // only step 1
+        const long long jumpAt = 512 * 20;
+        const auto o = onsets (renderHost (e, jumpAt + 4096, 512, bpm, 0.0, sr, jumpAt, 0.0));
+        check (o.size() == 2 && o[0] == 0 && o[1] == jumpAt, "host sync: when the DAW jumps back, step 1 plays again at once");
+    }
+    // DAW stops: so does the sequencer.
+    {
+        Engine e; setup (e);
+        const long long stopAt = 512 * 30;
+        const Stereo s = renderHost (e, stopAt + (long long) (sr * 0.5), 512, bpm, 0.0, sr, -1, 0.0, stopAt);
+        float after = 0.0f;
+        for (size_t i = (size_t) stopAt + (size_t) (sr * 0.1); i < s.L.size(); ++i) after = std::max (after, std::fabs (s.L[i]));
+        check (after == 0.0f && ! e.isRunning(), "host sync: stops when the DAW stops");
+    }
+    // Same result whatever the DAW's buffer size.
+    {
+        Engine a; setup (a);
+        Engine b; setup (b);
+        const Stereo x = renderHost (a, (long long) (sps * 20), 64, bpm, 0.3, sr);
+        const Stereo y = renderHost (b, (long long) (sps * 20), 1024, bpm, 0.3, sr);
+        check (x.L == y.L && x.R == y.R, "host sync: identical with 64- and 1024-sample buffers");
+    }
+    // Sync off: the pattern's own tempo, and the DAW's play button is ignored.
+    {
+        Engine e; setup (e);
+        e.setSyncToHost (false);
+        const auto o = onsets (renderHost (e, 4096, 512, bpm, 0.0, sr));
+        check (o.empty() && ! e.isRunning(), "host sync off: the DAW's play does not start it");
+    }
+}
 } // namespace
 
 int main (int argc, char** argv)
@@ -657,6 +816,11 @@ int main (int argc, char** argv)
     testTrimFadesGain (sr);
     testPhase2BlockSizes (sr);
     testStretchPool (sr);
+
+    std::printf ("Phase 4\n");
+    testPatternLength (sr);
+    testPatternSwitch (sr);
+    testHostSync (sr);
 
     std::printf (failures == 0 ? "ALL CHECKS PASSED\n" : "%d CHECK(S) FAILED\n", failures);
     return failures == 0 ? 0 : 1;

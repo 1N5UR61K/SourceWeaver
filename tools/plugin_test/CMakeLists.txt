@@ -1,4 +1,4 @@
-﻿# Headless test of the plugin classes (Source functions, undo/redo, window drawing).
+# Headless test of the plugin classes (Source functions, undo/redo, window drawing).
 juce_add_console_app(SourcererPluginTest PRODUCT_NAME "SourcererPluginTest")
 target_sources(SourcererPluginTest PRIVATE
   main.cpp
@@ -7,7 +7,7 @@ target_sources(SourcererPluginTest PRIVATE
   ../../plugin/GridView.cpp
   ../../plugin/RowList.cpp
   ../../plugin/CellEditor.cpp
-  ../../plugin/SoundPanel.cpp ../../plugin/ToolPanels.cpp)
+  ../../plugin/SoundPanel.cpp ../../plugin/ToolPanels.cpp ../../plugin/PatternStrip.cpp)
 target_include_directories(SourcererPluginTest PRIVATE ../../plugin)
 target_compile_definitions(SourcererPluginTest PRIVATE
   JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1 JUCE_MODAL_LOOPS_PERMITTED=1

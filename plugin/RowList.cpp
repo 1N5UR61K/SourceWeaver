@@ -67,9 +67,16 @@ void RowList::paint (juce::Graphics& g)
         }
 
         const bool empty = proc.isSlotEmpty (row);
+        const bool missingFile = proc.isSlotMissing (row);
         const auto num = juce::String (row + 1).paddedLeft ('0', 2);
         g.setColour (look::textDim);
         g.drawText (num, area.withWidth (20.0f).translated (2.0f, 0.0f), juce::Justification::centredLeft, false);
+        if (missingFile)
+        {
+            g.setColour (juce::Colour (0xffe0705a));
+            g.drawText (proc.getSlotName (row) + " (missing)", area.withTrimmedLeft (24.0f), juce::Justification::centredLeft, true);
+            continue;
+        }
         g.setColour (empty ? look::textDim.withAlpha (0.5f) : look::text);
         g.drawText (empty ? juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x94")) : proc.getSlotName (row),
                     area.withTrimmedLeft (24.0f), juce::Justification::centredLeft, true);
