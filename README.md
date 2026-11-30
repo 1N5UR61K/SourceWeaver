@@ -81,7 +81,9 @@ A 32 × 32 grid sample sequencer. Columns = time (32 steps = 2 bars at 1/16), ro
   - **Drum pattern**: beats that behave like classic drum-machine patterns. It learned the habits of the
     Pocket Operations beats (only statistics are stored, not the beats). Style, Density, Wildness, Variation
     (how different bar 2 is), Ghost notes, Ratchets, Humanize, and a Fill at the end.
-    It uses the rows with drum sounds. Their roles are guessed from the file names (kick, snare, hat, clap, ride,
+    **Play on**: *Drum rows* (only rows whose sound is a drum) or *Any rows, in order* (any sounds: the 1st row you
+    write to plays the kick part, the 2nd the snare part, then closed hat, open hat, clap, rim, cymbal...).
+    Drum rows mode uses the rows with drum sounds. Their roles are guessed from the file names (kick, snare, hat, clap, ride,
     tom...) and shown as a small tag next to the name. Right-click a row name → **Drum role** to change it
     (works on several selected rows at once). Other rows are left alone.
   - **Euclidean rhythm**: hits spread as evenly as possible (Steps, Hits, Rotate). *Hits per row* adds hits on every

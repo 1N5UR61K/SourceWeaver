@@ -521,6 +521,21 @@ int main()
         roles.fill (DrumRole::none);
         const auto msg = generate (GenKind::drum, s, g, other5, all32, tmpl, getDefaultQuantizeIndex(), roles.data());
         check (! msg.empty() && g == other5, "drums: no drum rows = a message and no change");
+
+        // Any rows, in order: works on sounds that aren't drums at all.
+        s = {}; s.drAnyRows = true; s.seed = 3; s.drFill = false;
+        GenTarget pads { { 10, 12, 14 }, 0, 32 };
+        const auto msg2 = generate (GenKind::drum, s, g, other5, pads, tmpl, getDefaultQuantizeIndex(), roles.data());
+        int backbeat2 = 0;
+        for (uint32_t seed = 1; seed <= 20; ++seed)
+        {
+            s.seed = seed;
+            generate (GenKind::drum, s, g2, other5, pads, tmpl, getDefaultQuantizeIndex(), roles.data());
+            backbeat2 += (active (g2, 12, 4) || active (g2, 12, 12)) ? 1 : 0;
+        }
+        check (msg2.empty() && rowHits (g, 10) > 0 && rowHits (g, 12) > 0 && active (g, 5, 5) && rowHits (g, 11) == 0
+                   && backbeat2 >= 16 && drumRoleForPosition (0) == DrumRole::kick && drumRoleForPosition (2) == DrumRole::closedHat,
+               "drums on any rows: 1st row plays the kick part, 2nd the snare part (backbeat), rows between untouched");
     }
 
     std::printf (failures == 0 ? "ALL EDIT CHECKS PASSED\n" : "%d EDIT CHECK(S) FAILED\n", failures);

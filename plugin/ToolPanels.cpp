@@ -412,11 +412,27 @@ void GeneratorPanel::build()
     {
         case src::GenKind::drum:
         {
-            hint.setText ("Beats that behave like classic drum-machine patterns (learned from their habits).\n"
-                          "Uses the rows tagged as drums: right-click a row name to change its role.", juce::dontSendNotification);
+            hint.setText ("Beats that behave like classic drum-machine patterns.\n"
+                          "Play on: drum rows only, or any rows in order (1st row = kick part,\n"
+                          "2nd = snare, 3rd = closed hat, 4th = open hat, 5th = clap...).",
+                          juce::dontSendNotification);
             juce::StringArray styles { "Any style" };
             for (int i = 0; i < src::kNumDrumStyles; ++i) styles.add (src::drumStyleName (i));
             addChoice ("Style", "Which family of beats to learn from.", styles, s.drStyle, 1);
+            {
+                // With no drum sounds found, start in "any rows" mode so it always does something.
+                bool anyDrums = false;
+                for (int r : targets.soundRows) anyDrums = anyDrums || proc.getDrumRole (r) != src::DrumRole::none;
+                if (! anyDrums) s.drAnyRows = true;
+            }
+            choiceSpecs.push_back ({ "Play on",
+                                     "Drum rows: only rows whose sound is a drum (guessed from the name, or set by\n"
+                                     "right-clicking a row name).\n"
+                                     "Any rows, in order: whatever the sounds are, the rows you write to take the parts in order:\n"
+                                     "1st = kick, 2nd = snare, 3rd = closed hat, 4th = open hat, 5th = clap, then rim, cymbal...",
+                                     { "Drum rows (by role)", "Any rows, in order" },
+                                     [this] { return settings.drAnyRows ? 1 : 0; },
+                                     [this] (int i) { settings.drAnyRows = i == 1; } });
             addPct ("Density", "How busy the beat is. 50% = typical for the style.", s.drDensity);
             addPct ("Wildness", "How far the beat strays from what the style usually does.", s.drWild);
             addPct ("Variation", "How different the second bar (and later ones) is from the first.", s.drVariation);
@@ -568,10 +584,14 @@ void GeneratorPanel::apply()
     if (text.isEmpty() && kind == src::GenKind::drum)
     {
         juce::StringArray used;
-        for (int r : target.rows)
-            if (roles[(size_t) r] != src::DrumRole::none && used.size() < 8)
-                used.add (juce::String (src::drumRoleName (roles[(size_t) r])) + " " + juce::String (r + 1));
-        text = "Drum rows: " + used.joinIntoString (", ");
+        for (size_t k = 0; k < target.rows.size(); ++k)
+        {
+            const int r = target.rows[k];
+            const auto role = settings.drAnyRows ? src::drumRoleForPosition ((int) k) : roles[(size_t) r];
+            if (role != src::DrumRole::none && used.size() < 8)
+                used.add (juce::String (src::drumRoleName (role)) + " " + juce::String (r + 1));
+        }
+        text = "Rows: " + used.joinIntoString (", ") + (used.size() >= 8 ? " ..." : "");
     }
     note.setText (text, juce::dontSendNotification);
 }

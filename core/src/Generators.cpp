@@ -564,6 +564,15 @@ const char* drumRoleName (DrumRole r)
     return i >= 0 && i < kNumDrumRoles ? names[i] : "None";
 }
 
+DrumRole drumRoleForPosition (int position)
+{
+    using R = DrumRole;
+    static const R order[] = { R::kick, R::snare, R::closedHat, R::openHat, R::clap, R::rim, R::cymbal, R::shaker,
+                               R::cowbell, R::lowTom, R::midTom, R::highTom, R::conga };
+    constexpr int n = (int) (sizeof (order) / sizeof (order[0]));
+    return position < 0 ? R::none : order[position % n];
+}
+
 const char* drumStyleName (int style)
 {
     static const char* names[kNumDrumStyles] = { "Basic / Breaks", "House / Techno", "Hip-Hop", "Funk / Soul / Pop",
@@ -648,6 +657,14 @@ std::string generate (GenKind kind, const GenSettings& s, CellGrid& grid, const 
     {
         case GenKind::drum:
         {
+            // Any rows: the target rows take the drum parts in order, whatever their sounds are.
+            std::array<DrumRole, kNumRows> byOrder;
+            byOrder.fill (DrumRole::none);
+            if (s.drAnyRows)
+            {
+                for (size_t k = 0; k < t.rows.size(); ++k) byOrder[(size_t) t.rows[k]] = drumRoleForPosition ((int) k);
+                roles = byOrder.data();
+            }
             // Only the drum rows are rewritten: other rows in the target stay as they were.
             GenTarget drums = t;
             drums.rows.clear();

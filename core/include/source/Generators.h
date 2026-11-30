@@ -26,6 +26,10 @@ const char* drumRoleName (DrumRole);          // "Kick", "Snare", ...
 /** Guesses a role from a sample's file name ("BD_01", "Snare tight", "open hat"...), or none. */
 DrumRole    guessDrumRole (const std::string& name);
 
+/** The role a row plays when the drum generator uses any rows in order (kick, snare, closed hat, open hat,
+    clap, rim, cymbal, shaker, cowbell, low/mid/high tom, conga, then round again). */
+DrumRole    drumRoleForPosition (int position);
+
 /** Style families learned from the book. -1 = any style (all of them together). */
 constexpr int kNumDrumStyles = 8;
 const char* drumStyleName (int style);        // "Basic / Breaks", "House / Techno", ...
@@ -74,6 +78,8 @@ struct GenSettings
 
     // Drum pattern
     int   drStyle = -1;             // -1 = any style
+    bool  drAnyRows = false;        // false = only rows with a drum role; true = any target rows, in order
+                                    // (1st = kick, 2nd = snare, 3rd = closed hat ...: see drumRoleForPosition)
     float drDensity = 0.5f;         // 0.5 = typical for the style
     float drWild = 0.25f;           // how far to depart from the typical
     float drVariation = 0.4f;       // how different the second bar (and later) is from the first
