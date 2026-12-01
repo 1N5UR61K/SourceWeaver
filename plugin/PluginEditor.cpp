@@ -5,7 +5,8 @@
 namespace
 {
 constexpr int kPatternBar = 32;
-constexpr int kTopBar = 40, kToolBar = 36, kStatusBar = 24, kRowListWidth = 150, kMargin = 8, kSoundPanelWidth = 280;
+constexpr int kTopBar = 54, kToolBar = 50, kStatusBar = 28, kRowListWidth = 168, kMargin = 10, kSoundPanelWidth = 290;
+constexpr int kCaption = 14;   // the small spaced-capitals caption above each group of controls
 
 void styleLabel (juce::Label& l, const juce::String& text)
 {
@@ -103,7 +104,8 @@ void NumberBox::paint (juce::Graphics& g)
 SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
     : AudioProcessorEditor (p), proc (p), patternStrip (p), rowList (p), grid (p), soundPanel (p)
 {
-    setLookAndFeel (&lnf);
+    setLookAndFeel (&lnf.get());
+    juce::LookAndFeel::setDefaultLookAndFeel (&lnf.get());
     auto& engine = proc.getEngine();
     lastFolder = juce::File::getSpecialLocation (juce::File::userMusicDirectory);
 
@@ -395,84 +397,144 @@ SourceweaverEditor::~SourceweaverEditor()
     proc.learn (SourceweaverProcessor::LearnTarget::numTargets);
     proc.removeChangeListener (this);
     setLookAndFeel (nullptr);
+    if (lnf.getReferenceCount() == 1) juce::LookAndFeel::setDefaultLookAndFeel (nullptr);   // the last window closing
 }
 
 //==============================================================================
 void SourceweaverEditor::paint (juce::Graphics& g)
 {
     g.fillAll (look::background);
+
+    // Top bars: matte panels separated by thin rules.
     g.setColour (look::panel);
     g.fillRect (0, 0, getWidth(), kTopBar + kToolBar);
+    g.setColour (look::lineBeat);
+    g.fillRect (0, kTopBar - 1, getWidth(), 1);
     g.setColour (look::lineBar);
     g.fillRect (0, kTopBar + kToolBar - 1, getWidth(), 1);
+    look::drawScanlines (g, { 0, 0, getWidth(), kTopBar + kToolBar });
 
+    for (const auto& [name, r] : captions)
+        look::drawCaption (g, name, { r.getX(), r.getY() - kCaption, r.getWidth(), kCaption - 2 });
+
+    // The sigil and the name, above the row list.
+    {
+        const auto b = brandArea.toFloat();
+        look::drawSigil (g, b.withWidth (b.getHeight()).reduced (1.0f), look::brass, 1.1f);
+        auto t = b.withTrimmedLeft (b.getHeight() + 6.0f);
+        g.setFont (look::captionFont (11.0f));
+        g.setColour (look::text);
+        g.drawText ("SOURCE", t.removeFromTop (t.getHeight() * 0.5f), juce::Justification::bottomLeft, false);
+        g.setColour (look::brass);
+        g.drawText ("WEAVER", t, juce::Justification::topLeft, false);
+    }
+
+    // Status bar: what is under the mouse, in words, and what the colours mean.
     auto status = getLocalBounds().removeFromBottom (kStatusBar);
     g.setColour (look::panel);
     g.fillRect (status);
-    g.setColour (look::textDim);
-    g.setFont (juce::FontOptions (13.0f));
-    const auto voices = juce::String (proc.getEngine().getNumActiveVoices()) + " voices";
-    g.drawText (statusText, status.reduced (kMargin, 0), juce::Justification::centredLeft, true);
-    g.drawText (voices, status.reduced (kMargin, 0), juce::Justification::centredRight, false);
+    g.setColour (look::lineBar);
+    g.fillRect (status.removeFromTop (1));
+    auto s = status.reduced (kMargin, 0);
+    auto& e = proc.getEngine();
+    const int held = e.getNumHeldMidiNotes();
+    const auto voices = juce::String (e.getNumActiveVoices()) + " VOICES" + (held > 0 ? "  /  " + juce::String (held) + " MIDI NOTES" : juce::String());
+    g.setFont (look::captionFont (10.0f));
+    g.setColour (held > 0 ? look::phosphor : look::textDim);
+    g.drawText (voices, s.removeFromRight (190), juce::Justification::centredRight, false);
+    if (getWidth() > 1300)
+    {
+        g.setColour (look::textDim.withAlpha (0.8f));
+        g.drawText (juce::String::fromUTF8 ("BRIGHT = VOLUME   COLOUR = PITCH   TICK = PAN   DOT = CHANCE   BASE = TIMING   GREEN = MIDI"),
+                    s.removeFromRight (520), juce::Justification::centredRight, false);
+    }
+    g.setColour (look::text.withAlpha (0.9f));
+    g.setFont (look::font (13.0f));
+    g.drawText (statusText, s, juce::Justification::centredLeft, true);
 }
 
 void SourceweaverEditor::resized()
 {
     auto area = getLocalBounds();
+    captions.clear();
+    // Each group of controls gets a caption above it (drawn in paint()).
+    auto group = [this] (const juce::String& name, std::initializer_list<juce::Component*> comps)
+    {
+        juce::Rectangle<int> u;
+        for (auto* c : comps)
+            if (c->isVisible() && ! c->getBounds().isEmpty()) u = u.isEmpty() ? c->getBounds() : u.getUnion (c->getBounds());
+        if (! u.isEmpty()) captions.push_back ({ name, u });
+    };
 
-    auto top = area.removeFromTop (kTopBar).reduced (kMargin, 6);
+    auto topBar = area.removeFromTop (kTopBar);
+    topBar.removeFromTop (kCaption + 4);
+    auto top = topBar.reduced (kMargin, 0).withTrimmedBottom (6);
+    const int gapG = 14;   // between groups
     fileButton.setBounds (top.removeFromLeft (52));   // first thing, top-left (right under the window's Options)
-    top.removeFromLeft (10);
+    group ("PROJECT", { &fileButton });
+    top.removeFromLeft (gapG);
     playButton.setBounds (top.removeFromLeft (64));
-    if (recButton.isVisible()) { top.removeFromLeft (2); recButton.setBounds (top.removeFromLeft (58)); }
-    top.removeFromLeft (8);
+    if (recButton.isVisible()) { top.removeFromLeft (3); recButton.setBounds (top.removeFromLeft (58)); }
+    top.removeFromLeft (3);
     undoButton.setBounds (top.removeFromLeft (52));
-    top.removeFromLeft (2);
+    top.removeFromLeft (3);
     redoButton.setBounds (top.removeFromLeft (52));
-    top.removeFromLeft (4);
+    group ("TRANSPORT", { &playButton, &recButton, &undoButton, &redoButton });
+    top.removeFromLeft (gapG - 6);
     quantizeLabel.setBounds (top.removeFromLeft (38));
     quantize.setBounds (top.removeFromLeft (76));
     tempoLabel.setBounds (top.removeFromLeft (38));
     tempo.setBounds (top.removeFromLeft (66));
     lengthLabel.setBounds (top.removeFromLeft (44));
     lengthBox.setBounds (top.removeFromLeft (50));
-    top.removeFromLeft (6);
-    if (syncButton.isVisible()) { syncButton.setBounds (top.removeFromLeft (50)); top.removeFromLeft (6); }
-    top.removeFromLeft (4);
+    if (syncButton.isVisible()) { top.removeFromLeft (4); syncButton.setBounds (top.removeFromLeft (50)); }
+    group ("TIME", { &quantizeLabel, &quantize, &tempoLabel, &tempo, &lengthLabel, &lengthBox, &syncButton });
+    top.removeFromLeft (gapG);
     sourceButton.setBounds (top.removeFromLeft (70));
-    top.removeFromLeft (4);
+    top.removeFromLeft (3);
     generateButton.setBounds (top.removeFromLeft (78));
-    top.removeFromLeft (4);
+    group ("CREATE", { &sourceButton, &generateButton });
+    top.removeFromLeft (gapG);
     midiButton.setBounds (top.removeFromLeft (52));
-    top.removeFromLeft (4);
-    exportLabel.setBounds (top.removeFromLeft (48));
+    group ("MIDI", { &midiButton });
+    top.removeFromLeft (gapG);
+    exportLabel.setBounds ({});
     wavButton.setBounds (top.removeFromLeft (46));
-    top.removeFromLeft (2);
+    top.removeFromLeft (3);
     midButton.setBounds (top.removeFromLeft (48));
-    volume.setBounds (top.removeFromRight (104));
-    volumeLabel.setBounds (top.removeFromRight (juce::jlimit (0, 52, top.getWidth() - 4)));
+    group ("EXPORT / DRAG", { &wavButton, &midButton });
+    volume.setBounds (top.removeFromRight (124));
+    volumeLabel.setBounds ({});
+    group ("OUTPUT", { &volume });
 
-    auto tools = area.removeFromTop (kToolBar).reduced (kMargin, 6);
+    auto toolBar = area.removeFromTop (kToolBar);
+    toolBar.removeFromTop (kCaption + 2);
+    auto tools = toolBar.reduced (kMargin, 0).withTrimmedBottom (6);
     for (auto* b : { &drawButton, &lineButton, &eraseButton, &selectButton, &moveButton, &timingButton, &chanceButton })
     {
-        b->setBounds (tools.removeFromLeft (52));
-        tools.removeFromLeft (2);
+        b->setBounds (tools.removeFromLeft (54));
+        tools.removeFromLeft (3);
     }
-    tools.removeFromLeft (4);
-    monoButton.setBounds (tools.removeFromLeft (48));
-    clearGridButton.setBounds (tools.removeFromRight (76));
-    tools.removeFromRight (8);
-    curveButton.setBounds (tools.removeFromRight (54));
-    tools.removeFromRight (2);
-    mutateButton.setBounds (tools.removeFromRight (60));
-    tools.removeFromRight (2);
-    functionButton.setBounds (tools.removeFromRight (68));
-    tools.removeFromRight (8);
+    tools.removeFromLeft (3);
+    monoButton.setBounds (tools.removeFromLeft (50));
+    group ("TOOLS", { &drawButton, &lineButton, &eraseButton, &selectButton, &moveButton, &timingButton, &chanceButton, &monoButton });
+    clearGridButton.setBounds (tools.removeFromRight (80));
+    group ("ERASE ALL", { &clearGridButton });
+    tools.removeFromRight (gapG);
+    curveButton.setBounds (tools.removeFromRight (56));
+    tools.removeFromRight (3);
+    mutateButton.setBounds (tools.removeFromRight (62));
+    tools.removeFromRight (3);
+    functionButton.setBounds (tools.removeFromRight (70));
+    group ("TRANSFORM", { &functionButton, &mutateButton, &curveButton });
+    tools.removeFromRight (gapG);
     guideButton.setBounds (tools.removeFromRight (56));
-    tools.removeFromRight (6);
+    group ("VIEW", { &guideButton });
+    tools.removeFromRight (gapG);
 
     // The options area shows the settings of the selected tool.
-    auto options = tools.withTrimmedLeft (6);
+    auto options = tools.withTrimmedLeft (gapG);
+    captions.push_back ({ "TOOL OPTIONS", options });
     {
         auto o = options;
         const auto optLabel = o.removeFromLeft (52);
@@ -497,7 +559,11 @@ void SourceweaverEditor::resized()
 
     area.removeFromBottom (kStatusBar);
     soundPanel.setBounds (area.removeFromRight (kSoundPanelWidth));
-    patternStrip.setBounds (area.removeFromTop (kPatternBar).reduced (kMargin, 3).withTrimmedLeft (kRowListWidth - 62));
+    {
+        auto pb = area.removeFromTop (kPatternBar).reduced (kMargin, 3);
+        brandArea = pb.removeFromLeft (kRowListWidth - 62).withTrimmedTop (1);
+        patternStrip.setBounds (pb);
+    }
     area.reduce (kMargin, kMargin);
     auto rows = area.removeFromLeft (kRowListWidth);
     grid.setBounds (area);

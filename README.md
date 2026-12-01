@@ -1,4 +1,6 @@
 # Sourceweaver
+(formerly "Sourcerer")
+
 
 A 32 × 32 grid sample sequencer. Columns = time (32 steps = 2 bars at 1/16), rows = sounds
 (32 sample slots, "the Source"). Full plan: `PLAN.md`.
@@ -120,6 +122,20 @@ A 32 × 32 grid sample sequencer. Columns = time (32 steps = 2 bars at 1/16), ro
   - MIDI: one track per row, named after its sound.
 - **Rec** (standalone app): records what you hear to `Documents\Sourceweaver\Output`. Click again to stop.
 - **Guide** moved to the tool bar to make room.
+
+## MIDI sequencer (sequence external instruments)
+- **A row without a sample sends a MIDI note** instead. With no samples loaded at all, Sourceweaver is a MIDI
+  sequencer with every tool and generator. MIDI rows show their note in green (e.g. `C1 · ch 1`).
+- Row 1 = C1, row 2 = C#1 ... on channel 1 (matches General MIDI drums: row 1 kick, row 3 snare, row 7 closed hat).
+- Step volume = velocity. Step pitch = semitones added to the row's note. Repeats play several notes, stretch holds
+  the note longer.
+- **Sound panel → MIDI NOTE OUT**: Output (Auto / Sample only / MIDI note only / Sample + MIDI note), Note,
+  Channel, Length (how long notes are held, as % of the step). Several rows selected = all change at once.
+  **Note layout...** sets many rows in one go: chromatic, major, minor, pentatonic, dorian, or a GM drum map
+  (and *Send All Notes Off* for stuck notes).
+- **In a DAW**: route Sourceweaver's MIDI output to another instrument track (how depends on the DAW).
+- **Standalone**: choose the MIDI output (your synth / interface) under **Options → Audio/MIDI Settings**.
+- Clicking a MIDI row's name plays its note. Double-click (or right-click → Load sample) to put a sample there.
 
 Not in yet: Mac and Linux builds. See `PLAN.md`, section 13.
 

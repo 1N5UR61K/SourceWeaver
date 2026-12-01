@@ -70,6 +70,7 @@ void GridView::paint (juce::Graphics& g)
 
     for (int row = 0; row < kNumRows; ++row)
     {
+        const bool midiRow = proc.rowSendsMidi (row) && proc.isSlotEmpty (row);
         for (int col = 0; col < kNumSteps; ++col)
         {
             const float x = origin.x + (float) col * cellSize;
@@ -84,20 +85,26 @@ void GridView::paint (juce::Graphics& g)
             }
             else
             {
-                g.setColour (look::cellColour (c));
+                g.setColour (look::cellColour (c, midiRow));
                 g.fillRect (x, y, inner, inner);
+                if (midiRow && inner >= 8.0f)
+                {
+                    // MIDI steps: a thin inner frame, like a lit segment on a display.
+                    g.setColour (look::background.withAlpha (0.45f));
+                    g.drawRect (x + 2.0f, y + 2.0f, inner - 4.0f, inner - 4.0f, 1.0f);
+                }
 
                 // Pan tick: where the sound sits left-to-right.
                 const float tickW = juce::jmax (1.0f, inner * 0.14f);
                 const float tx = x + (c.pan + 1.0f) * 0.5f * (inner - tickW);
-                g.setColour (juce::Colours::black.withAlpha (0.55f));
+                g.setColour (look::background.withAlpha (0.7f));
                 g.fillRect (tx, y + inner * 0.2f, tickW, inner * 0.6f);
 
                 // Chance below 100 %: a corner dot that gets fainter as the chance drops.
                 if (c.probability < 0.995f)
                 {
                     const float d = juce::jmax (3.0f, inner * 0.24f);
-                    g.setColour (juce::Colours::white.withAlpha (0.35f + 0.6f * (1.0f - c.probability)));
+                    g.setColour (look::background.withAlpha (0.5f + 0.5f * (1.0f - c.probability)));
                     g.fillEllipse (x + inner - d - 1.0f, y + 1.0f, d, d);
                 }
 
@@ -106,7 +113,7 @@ void GridView::paint (juce::Graphics& g)
                 {
                     const double ratio = src::getNoteLength (c.timing).beats / stepBeats;
                     const float h = juce::jmax (2.0f, inner * 0.13f);
-                    g.setColour (juce::Colours::black.withAlpha (0.7f));
+                    g.setColour (look::background.withAlpha (0.8f));
                     if (ratio < 0.999)
                     {
                         const int hits = juce::jlimit (2, 8, (int) std::floor (1.0 / ratio + 1.0e-9));
@@ -125,7 +132,7 @@ void GridView::paint (juce::Graphics& g)
             const float f = flash[(size_t) (row * kNumSteps + col)];
             if (f > 0.02f)
             {
-                g.setColour (juce::Colours::white.withAlpha (f * 0.75f));
+                g.setColour ((midiRow ? look::phosphor : look::text).withAlpha (f * 0.8f));
                 g.fillRect (x, y, inner, inner);
             }
         }
@@ -157,8 +164,13 @@ void GridView::paint (juce::Graphics& g)
 
     if (playCol >= 0)
     {
+        // Playhead: a phosphor scan column with bright edges, like an oscilloscope trace.
+        const float px = origin.x + (float) playCol * cellSize;
         g.setColour (look::playhead);
-        g.fillRect (origin.x + (float) playCol * cellSize, origin.y, inner, cellSize * (float) kNumRows);
+        g.fillRect (px, origin.y, inner, cellSize * (float) kNumRows);
+        g.setColour (look::phosphor.withAlpha (0.55f));
+        g.fillRect (px - 1.0f, origin.y - 3.0f, 1.0f, cellSize * (float) kNumRows + 6.0f);
+        g.fillRect (px + inner, origin.y - 3.0f, 1.0f, cellSize * (float) kNumRows + 6.0f);
     }
 
     paintSelection (g);
@@ -177,7 +189,7 @@ void GridView::paint (juce::Graphics& g)
             const int r0 = hoverRow - (size - 1) / 2, c0 = hoverCol - (size - 1) / 2;
             r = { origin.x + (float) c0 * cellSize, origin.y + (float) r0 * cellSize, (float) size * cellSize, (float) size * cellSize };
         }
-        g.setColour (juce::Colours::white.withAlpha (0.6f));
+        g.setColour (look::text.withAlpha (0.75f));
         g.drawRect (r.translated (-1.0f, -1.0f).withSizeKeepingCentre (r.getWidth() + 1.0f, r.getHeight() + 1.0f), 1.0f);
     }
 }
@@ -187,7 +199,7 @@ void GridView::paintSelection (juce::Graphics& g)
     if (! selection.any()) return;
 
     // A light tint over the selected cells and an outline around the selected shape.
-    g.setColour (juce::Colours::white.withAlpha (0.13f));
+    g.setColour (look::brass.withAlpha (0.14f));
     for (int r = 0; r < kNumRows; ++r)
         for (int c = 0; c < kNumSteps; ++c)
             if (selection.get (r, c))

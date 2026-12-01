@@ -3,6 +3,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "Look.h"
 
 namespace
 {
@@ -27,6 +28,8 @@ int main (int argc, char** argv)
     const juce::File in { juce::String (argv[1]) }, out { juce::String (argv[2]) };
     out.createDirectory();
 
+    juce::SharedResourcePointer<look::LookAndFeel> lookForTest;   // as in the app: every panel uses the Sourceweaver look
+    juce::LookAndFeel::setDefaultLookAndFeel (&lookForTest.get());
     SourceweaverProcessor proc;
     proc.prepareToPlay (48000.0, 256);
     juce::StringArray errors;
@@ -824,6 +827,7 @@ int main (int argc, char** argv)
     }
 
     proc.getEngine().setPlaying (false);
+    juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
     std::printf (failures == 0 ? "ALL PLUGIN CHECKS PASSED\n" : "%d PLUGIN CHECK(S) FAILED\n", failures);
     return failures == 0 ? 0 : 1;
 }

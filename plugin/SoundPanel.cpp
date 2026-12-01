@@ -51,7 +51,12 @@ void WaveformView::rebuildPeaks()
 
 void WaveformView::paint (juce::Graphics& g)
 {
-    g.fillAll (look::background);
+    // A small oscilloscope: dark glass, a faint graticule and scanlines, a phosphor trace.
+    g.fillAll (juce::Colour (0xff131311));
+    g.setColour (look::phosphor.withAlpha (0.07f));
+    for (int i = 1; i < 8; ++i) g.fillRect (getWidth() * i / 8, 0, 1, getHeight());
+    for (int i = 1; i < 4; ++i) g.fillRect (0, getHeight() * i / 4, getWidth(), 1);
+    look::drawScanlines (g, getLocalBounds(), 0.18f, 2);
     g.setColour (look::lineBar);
     g.drawRect (getLocalBounds());
 
@@ -59,8 +64,8 @@ void WaveformView::paint (juce::Graphics& g)
     if (s != cachedSample || getWidth() != cachedWidth) rebuildPeaks();
     if (s == nullptr)
     {
-        g.setColour (look::textDim);
-        g.setFont (juce::FontOptions (13.0f));
+        g.setColour (proc.rowSendsMidi (slot) ? look::phosphor : look::textDim);
+        g.setFont (look::font (13.0f));
         g.drawText (proc.rowSendsMidi (slot) ? "No sample: this row sends MIDI " + proc.rowMidiText (slot)
                                              : juce::String ("No sound in this row"),
                     getLocalBounds(), juce::Justification::centred);
@@ -75,15 +80,15 @@ void WaveformView::paint (juce::Graphics& g)
     {
         const float px = 2.0f + (float) x;
         const bool inside = px >= x0 && px <= x1;
-        g.setColour (inside ? look::accent : look::textDim.withAlpha (0.35f));
+        g.setColour (inside ? look::phosphor.withAlpha (0.9f) : look::textDim.withAlpha (0.3f));
         g.drawVerticalLine ((int) px, mid - peaks[x].second * half, mid - peaks[x].first * half + 1.0f);
     }
 
     // Shade what is trimmed away, then draw the two handles.
-    g.setColour (juce::Colours::black.withAlpha (0.35f));
+    g.setColour (juce::Colours::black.withAlpha (0.4f));
     g.fillRect (juce::Rectangle<float> (0.0f, 0.0f, x0, (float) getHeight()));
     g.fillRect (juce::Rectangle<float> (x1, 0.0f, (float) getWidth() - x1, (float) getHeight()));
-    g.setColour (look::text);
+    g.setColour (look::brass);
     for (float x : { x0, x1 })
     {
         g.fillRect (x - 1.0f, 0.0f, 2.0f, (float) getHeight());
@@ -139,7 +144,7 @@ void WaveformView::mouseDoubleClick (const juce::MouseEvent&)
 SoundPanel::SoundPanel (SourceweaverProcessor& p) : proc (p), wave (p)
 {
     title.setColour (juce::Label::textColourId, look::text);
-    title.setFont (juce::FontOptions (15.0f, juce::Font::bold));
+    title.setFont (look::font (15.0f, true));
     addAndMakeVisible (title);
 
     listen.setTooltip ("Hear this sound with its current settings.");
@@ -185,7 +190,7 @@ SoundPanel::SoundPanel (SourceweaverProcessor& p) : proc (p), wave (p)
     // MIDI section.
     midiHeader.setText ("MIDI NOTE OUT", juce::dontSendNotification);
     midiHeader.setColour (juce::Label::textColourId, look::text);
-    midiHeader.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+    midiHeader.setFont (look::captionFont (10.5f));
     addAndMakeVisible (midiHeader);
     for (auto [l, txt] : { std::pair<juce::Label*, const char*> { &outputLabel, "Output" } })
     {
@@ -317,6 +322,7 @@ void SoundPanel::refresh()
     updateEnabled();
     updating = false;
     wave.repaint();
+    repaint();
 }
 
 void SoundPanel::updateEnabled()
@@ -334,7 +340,7 @@ void SoundPanel::updateEnabled()
         c->setAlpha (midi ? 1.0f : 0.4f);
     midiHeader.setText (midi ? "MIDI NOTE OUT  -  sending " + proc.rowMidiText (slot) : juce::String ("MIDI NOTE OUT  -  off for this row"),
                         juce::dontSendNotification);
-    midiHeader.setColour (juce::Label::textColourId, midi ? look::accent : look::textDim);
+    midiHeader.setColour (juce::Label::textColourId, midi ? look::phosphor : look::textDim);
 }
 
 void SoundPanel::showLayoutMenu()
@@ -413,6 +419,7 @@ void SoundPanel::paint (juce::Graphics& g)
     g.fillAll (look::panel);
     g.setColour (look::lineBar);
     g.fillRect (0, 0, 1, getHeight());
+    look::drawCaption (g, proc.isSlotEmpty (slot) ? "SAMPLE  -  NONE IN THIS ROW" : "SAMPLE PLAYBACK", sampleCaption);
 }
 
 void SoundPanel::resized()
@@ -423,7 +430,9 @@ void SoundPanel::resized()
     title.setBounds (top);
     area.removeFromTop (6);
     wave.setBounds (area.removeFromTop (96));
-    area.removeFromTop (10);
+    area.removeFromTop (8);
+    sampleCaption = area.removeFromTop (14);
+    area.removeFromTop (6);
 
     auto choiceRow = [&area] (juce::Label& l, juce::TextButton& a, juce::TextButton& b)
     {

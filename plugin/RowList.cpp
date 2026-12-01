@@ -42,8 +42,16 @@ int RowList::rowAt (float y) const
 void RowList::paint (juce::Graphics& g)
 {
     g.fillAll (look::background);
-    const float fontH = juce::jlimit (7.0f, 13.0f, cell - 1.0f);
+    const float fontH = juce::jlimit (7.0f, 13.5f, cell - 1.0f);
     g.setFont (juce::FontOptions (fontH));
+    if (top > 14.0f)
+    {
+        g.setFont (look::captionFont (9.5f));
+        g.setColour (look::textDim);
+        g.drawText (proc.isMidiOnly() ? "ROWS  -  MIDI NOTES" : "ROWS  -  SOURCE", juce::Rectangle<float> (2.0f, top - 14.0f, (float) getWidth() - 6.0f, 12.0f),
+                    juce::Justification::centredLeft, false);
+        g.setFont (juce::FontOptions (fontH));
+    }
 
     for (int row = 0; row < src::kNumRows; ++row)
     {
@@ -52,9 +60,14 @@ void RowList::paint (juce::Graphics& g)
 
         if (row == selectedRow || selected[(size_t) row])
         {
-            const float a = row == selectedRow ? 0.32f : 0.16f;
-            g.setColour (look::accent.withAlpha (row == hoverRow ? a + 0.12f : a));
+            const float a = row == selectedRow ? 0.26f : 0.13f;
+            g.setColour (look::brass.withAlpha (row == hoverRow ? a + 0.1f : a));
             g.fillRect (area);
+            if (row == selectedRow)
+            {
+                g.setColour (look::brass);
+                g.fillRect (area.withWidth (2.0f));
+            }
         }
         else if (row == hoverRow)
         {
@@ -71,14 +84,14 @@ void RowList::paint (juce::Graphics& g)
         const bool missingFile = proc.isSlotMissing (row);
         const auto num = juce::String (row + 1).paddedLeft ('0', 2);
         g.setColour (look::textDim);
-        g.drawText (num, area.withWidth (20.0f).translated (2.0f, 0.0f), juce::Justification::centredLeft, false);
+        g.drawText (num, area.withWidth (20.0f).translated (5.0f, 0.0f), juce::Justification::centredLeft, false);
         if (missingFile)
         {
             g.setColour (juce::Colour (0xffe0705a));
             g.drawText (proc.getSlotName (row) + " (missing)", area.withTrimmedLeft (24.0f), juce::Justification::centredLeft, true);
             continue;
         }
-        auto nameArea = area.withTrimmedLeft (24.0f);
+        auto nameArea = area.withTrimmedLeft (28.0f);
         const auto role = proc.getDrumRole (row);
         const bool midiRow = proc.rowSendsMidi (row);
         if ((! empty || midiRow) && role != src::DrumRole::none)

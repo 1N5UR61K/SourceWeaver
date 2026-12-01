@@ -73,6 +73,7 @@ private:
     juce::Slider overlapCount, gain, fadeIn, fadeOut;
     juce::Label overlapLabel, gainLabel, fadeInLabel, fadeOutLabel;
     juce::Label help;
+    juce::Rectangle<int> sampleCaption;
 
     // MIDI sequencer: what this row sends when it has no sample (or is set to MIDI).
     juce::Label midiHeader, outputLabel, noteLabel, channelLabel, lengthLabel;

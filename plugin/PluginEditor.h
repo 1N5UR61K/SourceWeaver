@@ -131,7 +131,7 @@ private:
     juce::Array<juce::File> expandDroppedFiles (const juce::StringArray& paths) const;
 
     SourceweaverProcessor& proc;
-    look::LookAndFeel lnf;
+    juce::SharedResourcePointer<look::LookAndFeel> lnf;   // also the default look, so dialogs and pop-ups match
 
     juce::TextButton playButton { "Play" };
     juce::TextButton undoButton { "Undo" }, redoButton { "Redo" };
@@ -206,6 +206,8 @@ private:
     GridView grid;
     SoundPanel soundPanel;
     juce::String statusText;
+    std::vector<std::pair<juce::String, juce::Rectangle<int>>> captions;   // group captions (set in resized)
+    juce::Rectangle<int> brandArea;
     int lastVoiceCount = -1;
 
     juce::File lastFolder, randomFolder;

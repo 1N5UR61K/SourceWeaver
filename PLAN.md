@@ -28,8 +28,8 @@ A sample sequencer built on a **32 × 32 grid** (changed from 64 × 64 on 2026-1
 - Uses: glitchy percussion, slow ambient textures, wave sequences, additive/granular-style tone clouds.
 
 ### Name
-**Sourceweaver** (sorcerer + source), chosen 2026-11-29. Do a quick check that no existing plugin uses the name
-before any public release.
+**Sourceweaver** (weaving sounds from a source). First called "Sourcerer" (2026-11-29); renamed on 2026-12-01
+because a big audio brand already has a plugin with a similar name. Do a quick check before any public release.
 
 ---
 
@@ -40,7 +40,7 @@ before any public release.
 | AU | — | ✅ later | — |
 | Standalone | ✅ phase 1 | ✅ later | ✅ later |
 
-Instrument plugin: stereo out (optionally 16 stereo outs later for per-row routing), MIDI in.
+Instrument plugin: stereo out (optionally 16 stereo outs later for per-row routing), MIDI in, **MIDI out** (the MIDI sequencer).
 
 ---
 
@@ -245,6 +245,7 @@ All generators are deterministic per seed, with a "Roll" button for a new one (s
 | 4 ✅ | 16 patterns + pattern window, pattern length, host sync, save/load (pattern, source, project), plugin state, slice-to-grid | build full projects |
 | 5 ✅ | Generate menu: Drum generator (statistics learned from the book) + Euclidean, Fibonacci, random walk, density, automata, Markov, polymeter (§8b) | generate endless beats |
 | 6 ✅ | MIDI note/CC input, banks, MIDI Learn, Export WAV/MIDI, drag & drop, standalone recording, preferences | integrate with DAW and controllers |
+| 6b ✅ | Rename to Sourceweaver, **MIDI sequencer** (rows without samples send MIDI notes), new look | sequence external instruments |
 | 7 | Mac + Linux builds, polish, performance pass | use it everywhere |
 | 8 | Strata FX integration | full instrument + FX |
 
@@ -298,3 +299,21 @@ All generators are deterministic per seed, with a "Roll" button for a new one (s
     - Drag & drop files are made in Documents/Sourceweaver/Output.
     - The Rec button exists in the standalone app only.
     - Default window: 1220×800.
+17. MIDI sequencer (owner's request, 2026-12-01; details are Claude's choices, open to change):
+    - Every row has an **Output**: Auto (its sample, or a MIDI note when it has no sample), Sample only, MIDI note
+      only, or Sample + MIDI note. So a project with no samples is a pure MIDI sequencer with every tool and generator.
+    - Each row has a MIDI note, channel and length (% of the step). Default: row 1 = C1 (36), row 2 = C#1 ... on
+      channel 1, the same as MIDI in "by note", which also lines up with the General MIDI drum map.
+    - A step's volume = velocity, pitch = semitones added to the row's note. Repeats send several notes, stretch
+      holds the note longer. Cut (in the row's settings) ends the row's last note when a new one starts.
+    - Notes are sample-accurate and come out of the plugin (VST3 MIDI out) and, in the standalone app, out of the
+      MIDI output chosen under Options → Audio/MIDI settings. Stop always ends every note.
+    - Note layout (Sound panel): chromatic, major, minor, pentatonics, dorian, or the GM drum map, applied to the
+      selected rows (or from this row down), optionally with high notes at the top.
+    - In a MIDI-only project, drum roles for the Drum generator come from the GM drum note (36 kick, 38 snare...).
+    - Export .mid uses each MIDI row's note, channel and length.
+18. Look (owner's brief, 2026-12-01): "occult minimalism & sacred geometry". Matte charcoal surfaces (not black),
+    bone-white text, brass for controls you touch, phosphor green for MIDI and what is sounding, thin monoline
+    glyphs (a sigil, diamond slider thumbs), oscilloscope-style waveform with scanlines, and a spaced-capitals
+    caption over every group of controls. The status bar spells out the step under the mouse and what the colours
+    mean. Distressed ink-stamp textures are left out for now (they cost clarity at small sizes).

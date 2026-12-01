@@ -3,7 +3,7 @@
 
 namespace
 {
-constexpr float kLabelWidth = 62.0f;
+constexpr float kLabelWidth = 76.0f;
 }
 
 PatternStrip::PatternStrip (SourceweaverProcessor& p) : proc (p)
@@ -36,8 +36,8 @@ void PatternStrip::paint (juce::Graphics& g)
     const bool blinkOn = (juce::Time::getMillisecondCounter() / 250) % 2 == 0;
 
     g.setColour (look::textDim);
-    g.setFont (juce::FontOptions (13.0f));
-    g.drawText ("Patterns", juce::Rectangle<float> (0.0f, 0.0f, kLabelWidth - 6.0f, (float) getHeight()),
+    g.setFont (look::captionFont (10.0f));
+    g.drawText ("PATTERNS", juce::Rectangle<float> (0.0f, 0.0f, kLabelWidth - 6.0f, (float) getHeight()),
                 juce::Justification::centredLeft);
 
     for (int i = 0; i < src::kNumPatterns; ++i)
@@ -47,25 +47,31 @@ void PatternStrip::paint (juce::Graphics& g)
         const bool isPlaying = running && i == playing;
         const bool waiting = running && isSel && i != playing;   // chosen, starts at the end of the current one
 
-        juce::Colour fill = look::cellOff;
-        if (isSel && (! waiting || blinkOn)) fill = look::accent.darker (0.35f);
-        g.setColour (fill);
-        g.fillRoundedRectangle (r, 3.0f);
+        const bool lit = isSel && (! waiting || blinkOn);
+        g.setColour (lit ? look::brass : look::raised);
+        g.fillRect (r);
+        g.setColour (lit ? look::brass.brighter (0.2f) : look::lineBar);
+        g.drawRect (r, 1.0f);
 
         if (isPlaying)
         {
-            g.setColour (look::text);
-            g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, 1.5f);
+            // The one sounding now: a phosphor underline.
+            g.setColour (look::phosphor);
+            g.fillRect (r.getX() + 2.0f, r.getBottom() - 3.0f, r.getWidth() - 4.0f, 2.0f);
         }
 
-        g.setColour (isSel ? juce::Colours::white : look::text);
-        g.setFont (juce::FontOptions (13.0f, isSel ? juce::Font::bold : juce::Font::plain));
-        g.drawText (juce::String (i + 1), r, juce::Justification::centred);
+        g.setColour (lit ? look::background : look::text);
+        g.setFont (look::font (13.0f, isSel));
+        g.drawText (juce::String (i + 1).paddedLeft ('0', 2), r, juce::Justification::centred);
 
         if (! proc.isPatternEmpty (i))
         {
-            g.setColour (isSel ? juce::Colours::white.withAlpha (0.8f) : look::accent);
-            g.fillEllipse (r.getRight() - 6.0f, r.getY() + 3.0f, 3.5f, 3.5f);
+            // Has steps: a small diamond in the corner.
+            juce::Path d;
+            const float cx = r.getRight() - 5.0f, cy = r.getY() + 5.0f;
+            d.addQuadrilateral (cx, cy - 2.5f, cx + 2.5f, cy, cx, cy + 2.5f, cx - 2.5f, cy);
+            g.setColour (lit ? look::background : look::brass);
+            g.fillPath (d);
         }
     }
 }
