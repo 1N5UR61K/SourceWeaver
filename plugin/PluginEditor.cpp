@@ -100,7 +100,7 @@ void NumberBox::paint (juce::Graphics& g)
 }
 
 //==============================================================================
-SourcererEditor::SourcererEditor (SourcererProcessor& p)
+SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
     : AudioProcessorEditor (p), proc (p), patternStrip (p), rowList (p), grid (p), soundPanel (p)
 {
     setLookAndFeel (&lnf);
@@ -194,7 +194,7 @@ SourcererEditor::SourcererEditor (SourcererProcessor& p)
     midiButton.onClick = [this] { showMidiMenu(); };
     addAndMakeVisible (midiButton);
 
-    recButton.setTooltip ("Record what you hear to a .wav file in Documents\\Sourcerer\\Output.\nClick again to stop.");
+    recButton.setTooltip ("Record what you hear to a .wav file in Documents\\Sourceweaver\\Output.\nClick again to stop.");
     recButton.onClick = [this] { toggleRecording(); };
     addChildComponent (recButton);
     recButton.setVisible (proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone);
@@ -385,20 +385,20 @@ SourcererEditor::SourcererEditor (SourcererProcessor& p)
 
     // Reopened with sounds that have moved? Offer to find them.
     if (! proc.getMissing().empty())
-        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<SourcererEditor> (this)]
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<SourceweaverEditor> (this)]
                                          { if (safe != nullptr) safe->askAboutMissing(); });
 }
 
-SourcererEditor::~SourcererEditor()
+SourceweaverEditor::~SourceweaverEditor()
 {
     proc.onCellControl = nullptr;
-    proc.learn (SourcererProcessor::LearnTarget::numTargets);
+    proc.learn (SourceweaverProcessor::LearnTarget::numTargets);
     proc.removeChangeListener (this);
     setLookAndFeel (nullptr);
 }
 
 //==============================================================================
-void SourcererEditor::paint (juce::Graphics& g)
+void SourceweaverEditor::paint (juce::Graphics& g)
 {
     g.fillAll (look::background);
     g.setColour (look::panel);
@@ -416,7 +416,7 @@ void SourcererEditor::paint (juce::Graphics& g)
     g.drawText (voices, status.reduced (kMargin, 0), juce::Justification::centredRight, false);
 }
 
-void SourcererEditor::resized()
+void SourceweaverEditor::resized()
 {
     auto area = getLocalBounds();
 
@@ -509,7 +509,7 @@ void SourcererEditor::resized()
     if (learnOverlay != nullptr) learnOverlay->setBounds (getLocalBounds());
 }
 
-bool SourcererEditor::keyPressed (const juce::KeyPress& key)
+bool SourceweaverEditor::keyPressed (const juce::KeyPress& key)
 {
     const auto mods = key.getModifiers();
     if (learnOverlay != nullptr && key == juce::KeyPress::escapeKey) { setLearnMode (false); return true; }
@@ -552,7 +552,7 @@ bool SourcererEditor::keyPressed (const juce::KeyPress& key)
 }
 
 //==============================================================================
-void SourcererEditor::updateSelectButtons()
+void SourceweaverEditor::updateSelectButtons()
 {
     const bool any = grid.getSelection().any();
     duplicateButton.setEnabled (any);
@@ -561,7 +561,7 @@ void SourcererEditor::updateSelectButtons()
     pasteButton.setEnabled (grid.hasClipboard());
 }
 
-void SourcererEditor::showFunctionMenu()
+void SourceweaverEditor::showFunctionMenu()
 {
     const bool any = grid.getSelection().any();
     const int varPct = juce::roundToInt (grid.getVariation() * 100.0f);
@@ -578,7 +578,7 @@ void SourcererEditor::showFunctionMenu()
     m.addSubMenu ("Random switch  (steps trade places: same rhythm, sounds shuffled)", sw);
 
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&functionButton),
-                     [safe = juce::Component::SafePointer<SourcererEditor> (this), varPct] (int r)
+                     [safe = juce::Component::SafePointer<SourceweaverEditor> (this), varPct] (int r)
                      {
                          if (safe == nullptr || r == 0) return;
                          auto& g = safe->grid;
@@ -596,25 +596,25 @@ void SourcererEditor::showFunctionMenu()
                      });
 }
 
-void SourcererEditor::openMutate()
+void SourceweaverEditor::openMutate()
 {
     auto panel = std::make_unique<MutatePanel> (proc, grid.getSelection(), mutateState,
-                                                [safe = juce::Component::SafePointer<SourcererEditor> (this)]
+                                                [safe = juce::Component::SafePointer<SourceweaverEditor> (this)]
                                                 { if (safe != nullptr) safe->updateUndoButtons(); });
     juce::CallOutBox::launchAsynchronously (std::move (panel), mutateButton.getBounds(), this);
 }
 
-void SourcererEditor::openCurve()
+void SourceweaverEditor::openCurve()
 {
     src::CellValue tmpl;
     tmpl.active = true;
     auto panel = std::make_unique<CurvePanel> (proc, grid.getToolArea(), curveSettings, tmpl,
-                                               [safe = juce::Component::SafePointer<SourcererEditor> (this)]
+                                               [safe = juce::Component::SafePointer<SourceweaverEditor> (this)]
                                                { if (safe != nullptr) safe->updateUndoButtons(); });
     juce::CallOutBox::launchAsynchronously (std::move (panel), curveButton.getBounds(), this);
 }
 
-void SourcererEditor::showGenerateMenu()
+void SourceweaverEditor::showGenerateMenu()
 {
     using K = src::GenKind;
     juce::PopupMenu m;
@@ -629,13 +629,13 @@ void SourcererEditor::showGenerateMenu()
         if (k == K::drum) m.addSeparator();
     }
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&generateButton),
-                     [safe = juce::Component::SafePointer<SourcererEditor> (this)] (int r)
+                     [safe = juce::Component::SafePointer<SourceweaverEditor> (this)] (int r)
                      {
                          if (safe != nullptr && r > 0) safe->openGenerator ((src::GenKind) (r - 1));
                      });
 }
 
-void SourcererEditor::openGenerator (src::GenKind kind)
+void SourceweaverEditor::openGenerator (src::GenKind kind)
 {
     GeneratorPanel::Targets t;
     const auto& sel = grid.getSelection();
@@ -643,14 +643,16 @@ void SourcererEditor::openGenerator (src::GenKind kind)
     t.selection = sel.bounds();
     t.selectedRows = rowList.getSelectedRows();
     for (int r = 0; r < src::kNumRows; ++r)
-        if (! proc.isSlotEmpty (r) || proc.isSlotMissing (r)) t.soundRows.push_back (r);
+        if (! proc.isSlotEmpty (r) || proc.isSlotMissing (r) || proc.getRowMidi (r).output == src::RowOutput::midi
+            || proc.getRowMidi (r).output == src::RowOutput::both)
+            t.soundRows.push_back (r);
     if (t.soundRows.empty()) for (int r = 0; r < src::kNumRows; ++r) t.soundRows.push_back (r);
     t.length = proc.getEngine().getPatternLength();
 
     src::CellValue tmpl;
     tmpl.active = true;
     auto panel = std::make_unique<GeneratorPanel> (proc, kind, genSettings, t, tmpl,
-                                                   [safe = juce::Component::SafePointer<SourcererEditor> (this)]
+                                                   [safe = juce::Component::SafePointer<SourceweaverEditor> (this)]
                                                    {
                                                        if (safe != nullptr) { safe->updateUndoButtons(); safe->grid.repaint(); }
                                                    });
@@ -660,7 +662,7 @@ void SourcererEditor::openGenerator (src::GenKind kind)
 //==============================================================================
 // Phase 6: MIDI, export, recording
 //==============================================================================
-void SourcererEditor::showMidiMenu()
+void SourceweaverEditor::showMidiMenu()
 {
     const auto ms = proc.getMidiSettings();
     juce::PopupMenu m;
@@ -675,7 +677,7 @@ void SourcererEditor::showMidiMenu()
     m.addItem (4, "MIDI Learn (link knobs and faders)...");
     m.addItem (5, "MIDI settings...");
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&midiButton),
-                     [safe = juce::Component::SafePointer<SourcererEditor> (this)] (int r)
+                     [safe = juce::Component::SafePointer<SourceweaverEditor> (this)] (int r)
                      {
                          if (safe == nullptr) return;
                          auto& p = safe->proc;
@@ -687,10 +689,10 @@ void SourcererEditor::showMidiMenu()
                      });
 }
 
-void SourcererEditor::showMidiSettings()
+void SourceweaverEditor::showMidiSettings()
 {
     const auto ms = proc.getMidiSettings();
-    auto* w = new juce::AlertWindow ("MIDI settings", "How incoming MIDI plays Sourcerer. These settings are kept for every project.",
+    auto* w = new juce::AlertWindow ("MIDI settings", "How incoming MIDI plays Sourceweaver. These settings are kept for every project.",
                                      juce::MessageBoxIconType::NoIcon, this);
     w->addComboBox ("mode", { "By note: each note plays a row", "By channel: channels 1-16 play rows, the note sets the pitch" },
                     "Notes choose rows");
@@ -719,7 +721,7 @@ void SourcererEditor::showMidiSettings()
     {
         if (result == 1)
         {
-            SourcererProcessor::MidiSettings s;
+            SourceweaverProcessor::MidiSettings s;
             s.rowMode = w->getComboBoxComponent ("mode")->getSelectedItemIndex();
             s.lowestNote = w->getComboBoxComponent ("low")->getSelectedItemIndex();
             s.velocityToVolume = w->getComboBoxComponent ("vel")->getSelectedItemIndex() == 0;
@@ -731,7 +733,7 @@ void SourcererEditor::showMidiSettings()
     }), true);
 }
 
-bool SourcererEditor::applyCellControl (int which, float v)
+bool SourceweaverEditor::applyCellControl (int which, float v)
 {
     const auto& sel = grid.getSelection();
     if (! sel.any()) return false;
@@ -751,7 +753,7 @@ bool SourcererEditor::applyCellControl (int which, float v)
     return true;
 }
 
-void SourcererEditor::exportWavDialog()
+void SourceweaverEditor::exportWavDialog()
 {
     auto* w = new juce::AlertWindow ("Export WAV", "Pattern " + juce::String (proc.getEngine().getSelectedPattern() + 1)
                                                        + ", rendered faster than real time.",
@@ -766,12 +768,12 @@ void SourcererEditor::exportWavDialog()
     w->enterModalState (true, juce::ModalCallbackFunction::create ([this, w] (int result)
     {
         if (result != 1) return;
-        SourcererProcessor::ExportOptions opt;
+        SourceweaverProcessor::ExportOptions opt;
         opt.sampleRate = w->getComboBoxComponent ("rate")->getSelectedItemIndex() == 0 ? 44100.0 : 48000.0;
         opt.bits = std::array<int, 3> { 16, 24, 32 }[(size_t) juce::jlimit (0, 2, w->getComboBoxComponent ("bits")->getSelectedItemIndex())];
         opt.ringOut = w->getComboBoxComponent ("end")->getSelectedItemIndex() == 1;
         const int pattern = proc.getEngine().getSelectedPattern();
-        chooser = std::make_unique<juce::FileChooser> ("Export WAV", SourcererProcessor::getUserFolder ("Output")
+        chooser = std::make_unique<juce::FileChooser> ("Export WAV", SourceweaverProcessor::getUserFolder ("Output")
                                                                          .getChildFile (proc.suggestedExportName (pattern) + ".wav"), "*.wav");
         chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
                                   | juce::FileBrowserComponent::warnAboutOverwriting,
@@ -787,10 +789,10 @@ void SourcererEditor::exportWavDialog()
     }), true);
 }
 
-void SourcererEditor::exportMidiDialog()
+void SourceweaverEditor::exportMidiDialog()
 {
     const int pattern = proc.getEngine().getSelectedPattern();
-    chooser = std::make_unique<juce::FileChooser> ("Export MIDI (one track per row)", SourcererProcessor::getUserFolder ("MIDI")
+    chooser = std::make_unique<juce::FileChooser> ("Export MIDI (one track per row)", SourceweaverProcessor::getUserFolder ("MIDI")
                                                        .getChildFile (proc.suggestedExportName (pattern) + ".mid"), "*.mid");
     chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
                               | juce::FileBrowserComponent::warnAboutOverwriting,
@@ -805,7 +807,7 @@ void SourcererEditor::exportMidiDialog()
                           });
 }
 
-void SourcererEditor::toggleRecording()
+void SourceweaverEditor::toggleRecording()
 {
     if (proc.isRecording())
     {
@@ -815,22 +817,22 @@ void SourcererEditor::toggleRecording()
         repaint();
         return;
     }
-    const auto name = "Sourcerer recording " + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S") + ".wav";
-    const auto err = proc.startRecording (SourcererProcessor::getUserFolder ("Output").getChildFile (name));
+    const auto name = "Sourceweaver recording " + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S") + ".wav";
+    const auto err = proc.startRecording (SourceweaverProcessor::getUserFolder ("Output").getChildFile (name));
     if (err.isNotEmpty()) reportErrors ({ err }, "Could not record");
     recButton.setToggleState (proc.isRecording(), juce::dontSendNotification);
 }
 
-void SourcererEditor::setLearnMode (bool on)
+void SourceweaverEditor::setLearnMode (bool on)
 {
     if (! on)
     {
-        proc.learn (SourcererProcessor::LearnTarget::numTargets);
+        proc.learn (SourceweaverProcessor::LearnTarget::numTargets);
         learnOverlay.reset();
         return;
     }
-    using T = SourcererProcessor::LearnTarget;
-    learnOverlay = std::make_unique<LearnOverlay> (proc, [safe = juce::Component::SafePointer<SourcererEditor> (this)]
+    using T = SourceweaverProcessor::LearnTarget;
+    learnOverlay = std::make_unique<LearnOverlay> (proc, [safe = juce::Component::SafePointer<SourceweaverEditor> (this)]
                                                    {
                                                        if (safe != nullptr)
                                                            juce::MessageManager::callAsync ([safe] { if (safe != nullptr) safe->setLearnMode (false); });
@@ -843,7 +845,7 @@ void SourcererEditor::setLearnMode (bool on)
 }
 
 //==============================================================================
-LearnOverlay::LearnOverlay (SourcererProcessor& p, std::function<void()> onDone) : proc (p)
+LearnOverlay::LearnOverlay (SourceweaverProcessor& p, std::function<void()> onDone) : proc (p)
 {
     done.onClick = std::move (onDone);
     done.setTooltip ("Finish MIDI Learn (or press Esc).");
@@ -869,7 +871,7 @@ void LearnOverlay::paint (juce::Graphics& g)
     g.fillRect (bar);
     g.setColour (look::accent);
     g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
-    const bool waiting = proc.getLearning() != SourcererProcessor::LearnTarget::numTargets;
+    const bool waiting = proc.getLearning() != SourceweaverProcessor::LearnTarget::numTargets;
     g.drawText (waiting ? "MIDI Learn: now move a knob, fader or button on your controller..."
                         : "MIDI Learn: click a control, then move a knob or fader. Right-click a control to unlink it.",
                 bar.reduced (8, 0), juce::Justification::centredLeft, true);
@@ -885,7 +887,7 @@ void LearnOverlay::paint (juce::Graphics& g)
         g.setColour (look::accent);
         g.drawRect (r, isWaiting ? 2 : 1);
         const auto text = proc.mappingText (t);
-        const auto label = isWaiting ? juce::String ("move a knob") : text.isNotEmpty() ? text : SourcererProcessor::learnTargetName (t);
+        const auto label = isWaiting ? juce::String ("move a knob") : text.isNotEmpty() ? text : SourceweaverProcessor::learnTargetName (t);
         auto tag = juce::Rectangle<int> (r.getX(), r.getBottom() + 1, juce::jmax (r.getWidth(), 70), 14);
         g.setColour (look::background);
         g.fillRect (tag);
@@ -900,21 +902,21 @@ void LearnOverlay::mouseDown (const juce::MouseEvent& e)
         if (c != nullptr && areaOf (c).contains (e.getPosition()))
         {
             if (e.mods.isPopupMenu()) proc.forgetMapping (t);
-            else proc.learn (proc.getLearning() == t ? SourcererProcessor::LearnTarget::numTargets : t);
+            else proc.learn (proc.getLearning() == t ? SourceweaverProcessor::LearnTarget::numTargets : t);
             repaint();
             return;
         }
 }
 
 //==============================================================================
-void SourcererEditor::togglePlay()
+void SourceweaverEditor::togglePlay()
 {
     auto& e = proc.getEngine();
     e.setPlaying (! e.isPlaying());
     updatePlayButton();
 }
 
-void SourcererEditor::updatePlayButton()
+void SourceweaverEditor::updatePlayButton()
 {
     const bool playing = proc.getEngine().isPlaying() || proc.getEngine().isRunning();
     playButton.setButtonText (playing ? "Stop" : "Play");
@@ -922,25 +924,25 @@ void SourcererEditor::updatePlayButton()
                           playing ? look::accent.darker (0.3f) : look::panel.brighter (0.1f));
 }
 
-void SourcererEditor::updateUndoButtons()
+void SourceweaverEditor::updateUndoButtons()
 {
     undoButton.setEnabled (proc.getHistory().canUndo());
     redoButton.setEnabled (proc.getHistory().canRedo());
 }
 
-void SourcererEditor::doUndo()
+void SourceweaverEditor::doUndo()
 {
     if (proc.getHistory().undo()) grid.repaint();
     updateUndoButtons();
 }
 
-void SourcererEditor::doRedo()
+void SourceweaverEditor::doRedo()
 {
     if (proc.getHistory().redo()) grid.repaint();
     updateUndoButtons();
 }
 
-void SourcererEditor::editPattern (const std::function<void()>& change)
+void SourceweaverEditor::editPattern (const std::function<void()>& change)
 {
     auto& h = proc.getHistory();
     h.begin();
@@ -950,7 +952,7 @@ void SourcererEditor::editPattern (const std::function<void()>& change)
     updateUndoButtons();
 }
 
-void SourcererEditor::selectTool (GridView::Tool t)
+void SourceweaverEditor::selectTool (GridView::Tool t)
 {
     using T = GridView::Tool;
     grid.setTool (t);
@@ -974,7 +976,7 @@ void SourcererEditor::selectTool (GridView::Tool t)
     chanceToolLabel.setVisible (t == T::chance); chanceValue.setVisible (t == T::chance);
 }
 
-void SourcererEditor::fillTimingChoices()
+void SourceweaverEditor::fillTimingChoices()
 {
     const int q = proc.getEngine().getQuantizeIndex();
     lastQuantizeForTiming = q;
@@ -997,13 +999,14 @@ void SourcererEditor::fillTimingChoices()
     timingChoice.setSelectedId (selected != 0 ? selected : src::findNoteLength ("1/64") + 2, juce::sendNotification);
 }
 
-void SourcererEditor::setHoverText (int row, int col)
+void SourceweaverEditor::setHoverText (int row, int col)
 {
     if (row < 0)
         statusText = "Click a row name to hear it. Drop audio files or folders anywhere to add them.";
     else
     {
-        const auto name = proc.isSlotEmpty (row) ? juce::String ("(empty)") : proc.getSlotName (row);
+        const auto name = ! proc.isSlotEmpty (row) ? proc.getSlotName (row)
+                        : proc.rowSendsMidi (row) ? "MIDI " + proc.rowMidiText (row) : juce::String ("(empty)");
         statusText = "Row " + juce::String (row + 1) + "  " + name;
         if (col >= 0)
         {
@@ -1018,7 +1021,7 @@ void SourcererEditor::setHoverText (int row, int col)
     repaint (getLocalBounds().removeFromBottom (kStatusBar));
 }
 
-void SourcererEditor::timerCallback()
+void SourceweaverEditor::timerCallback()
 {
     updatePlayButton();
     updateUndoButtons();
@@ -1042,7 +1045,7 @@ void SourcererEditor::timerCallback()
     }
 }
 
-void SourcererEditor::changeListenerCallback (juce::ChangeBroadcaster*)
+void SourceweaverEditor::changeListenerCallback (juce::ChangeBroadcaster*)
 {
     rowList.repaint();
     soundPanel.refresh();
@@ -1058,7 +1061,7 @@ void SourcererEditor::changeListenerCallback (juce::ChangeBroadcaster*)
     if (! proc.isRecording()) recButton.setButtonText ("Rec");
 }
 
-void SourcererEditor::refreshPatternControls()
+void SourceweaverEditor::refreshPatternControls()
 {
     auto& e = proc.getEngine();
     const bool host = e.isUsingHostTempo();
@@ -1085,7 +1088,7 @@ void SourcererEditor::refreshPatternControls()
 }
 
 //==============================================================================
-void SourcererEditor::showSourceMenu()
+void SourceweaverEditor::showSourceMenu()
 {
     juce::PopupMenu m;
     m.addSectionHeader ("Fill the Source (" + juce::String (src::kNumSlots) + " sounds)");
@@ -1095,7 +1098,7 @@ void SourcererEditor::showSourceMenu()
     if (randomFolder.isDirectory())
         m.addItem (4, "Re-roll random from \"" + randomFolder.getFileName() + "\"");
     m.addItem (5, "Slice one long file into " + juce::String (src::kNumSlots) + "...  (replaces all)");
-    using S = SourcererProcessor::SliceToGrid;
+    using S = SourceweaverProcessor::SliceToGrid;
     const auto slice = proc.getSliceToGrid();
     juce::PopupMenu sliceMenu;
     sliceMenu.addItem (20, "Off: load every file whole", true, slice == S::off);
@@ -1114,7 +1117,7 @@ void SourcererEditor::showSourceMenu()
                      {
                          if (result >= 20 && result <= 23)
                          {
-                             proc.setSliceToGrid ((SourcererProcessor::SliceToGrid) (result - 20));
+                             proc.setSliceToGrid ((SourceweaverProcessor::SliceToGrid) (result - 20));
                              return;
                          }
                          switch (result)
@@ -1138,7 +1141,7 @@ void SourcererEditor::showSourceMenu()
 //==============================================================================
 // Files
 //==============================================================================
-void SourcererEditor::showFileMenu()
+void SourceweaverEditor::showFileMenu()
 {
     const auto project = proc.getProjectFile();
     const int pat = proc.getEngine().getSelectedPattern() + 1;
@@ -1155,7 +1158,7 @@ void SourcererEditor::showFileMenu()
     m.addItem (7, "Save Source...");
     m.addItem (8, "Load Source...");
     m.addSeparator();
-    m.addItem (9, "Show the Sourcerer folder");
+    m.addItem (9, "Show the Sourceweaver folder");
 
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&fileButton), [this] (int r)
     {
@@ -1173,15 +1176,15 @@ void SourcererEditor::showFileMenu()
             case 6: loadPatternFile (p); break;
             case 7: saveSourceFile(); break;
             case 8: loadSourceFile(); break;
-            case 9: SourcererProcessor::getUserFolder ({}).revealToUser(); break;
+            case 9: SourceweaverProcessor::getUserFolder ({}).revealToUser(); break;
             default: break;
         }
     });
 }
 
-void SourcererEditor::openProject()
+void SourceweaverEditor::openProject()
 {
-    chooser = std::make_unique<juce::FileChooser> ("Open a Sourcerer project", SourcererProcessor::getUserFolder ("Projects"),
+    chooser = std::make_unique<juce::FileChooser> ("Open a Sourceweaver project", SourceweaverProcessor::getUserFolder ("Projects"),
                                                    "*.srcproj");
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                           [this] (const juce::FileChooser& fc)
@@ -1195,7 +1198,7 @@ void SourcererEditor::openProject()
                           });
 }
 
-void SourcererEditor::saveProject (bool askForName)
+void SourceweaverEditor::saveProject (bool askForName)
 {
     const auto current = proc.getProjectFile();
     if (! askForName && current != juce::File())
@@ -1209,7 +1212,7 @@ void SourcererEditor::saveProject (bool askForName)
         }
         return;
     }
-    const auto start = current != juce::File() ? current : SourcererProcessor::getUserFolder ("Projects").getChildFile ("My project.srcproj");
+    const auto start = current != juce::File() ? current : SourceweaverProcessor::getUserFolder ("Projects").getChildFile ("My project.srcproj");
     chooser = std::make_unique<juce::FileChooser> ("Save the project (Source + 16 patterns)", start, "*.srcproj");
     chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
                               | juce::FileBrowserComponent::warnAboutOverwriting,
@@ -1224,10 +1227,10 @@ void SourcererEditor::saveProject (bool askForName)
                           });
 }
 
-void SourcererEditor::savePatternFile (int pattern)
+void SourceweaverEditor::savePatternFile (int pattern)
 {
     chooser = std::make_unique<juce::FileChooser> ("Save pattern " + juce::String (pattern + 1),
-                                                   SourcererProcessor::getUserFolder ("Patterns").getChildFile ("Pattern " + juce::String (pattern + 1) + ".srcpat"),
+                                                   SourceweaverProcessor::getUserFolder ("Patterns").getChildFile ("Pattern " + juce::String (pattern + 1) + ".srcpat"),
                                                    "*.srcpat");
     chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
                               | juce::FileBrowserComponent::warnAboutOverwriting,
@@ -1236,7 +1239,7 @@ void SourcererEditor::savePatternFile (int pattern)
                               auto f = fc.getResult();
                               if (f == juce::File()) return;
                               f = f.withFileExtension ("srcpat");
-                              juce::ValueTree t ("SourcererPattern");
+                              juce::ValueTree t ("SourceweaverPattern");
                               t.setProperty ("version", 1, nullptr);
                               t.appendChild (proc.patternToTree (pattern, f), nullptr);
                               const auto err = proc.saveToFile (t, f);
@@ -1244,10 +1247,10 @@ void SourcererEditor::savePatternFile (int pattern)
                           });
 }
 
-void SourcererEditor::loadPatternFile (int pattern)
+void SourceweaverEditor::loadPatternFile (int pattern)
 {
     chooser = std::make_unique<juce::FileChooser> ("Load a pattern into pattern " + juce::String (pattern + 1),
-                                                   SourcererProcessor::getUserFolder ("Patterns"), "*.srcpat");
+                                                   SourceweaverProcessor::getUserFolder ("Patterns"), "*.srcpat");
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                           [this, pattern] (const juce::FileChooser& fc)
                           {
@@ -1258,10 +1261,10 @@ void SourcererEditor::loadPatternFile (int pattern)
                           });
 }
 
-void SourcererEditor::saveSourceFile()
+void SourceweaverEditor::saveSourceFile()
 {
     chooser = std::make_unique<juce::FileChooser> ("Save the Source (the 32 sounds and their settings)",
-                                                   SourcererProcessor::getUserFolder ("Sources").getChildFile ("My kit.src"), "*.src");
+                                                   SourceweaverProcessor::getUserFolder ("Sources").getChildFile ("My kit.src"), "*.src");
     chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
                               | juce::FileBrowserComponent::warnAboutOverwriting,
                           [this] (const juce::FileChooser& fc)
@@ -1269,7 +1272,7 @@ void SourcererEditor::saveSourceFile()
                               auto f = fc.getResult();
                               if (f == juce::File()) return;
                               f = f.withFileExtension ("src");
-                              juce::ValueTree t ("SourcererSource");
+                              juce::ValueTree t ("SourceweaverSource");
                               t.setProperty ("version", 1, nullptr);
                               t.appendChild (proc.sourceToTree (f), nullptr);
                               const auto err = proc.saveToFile (t, f);
@@ -1277,10 +1280,10 @@ void SourcererEditor::saveSourceFile()
                           });
 }
 
-void SourcererEditor::loadSourceFile()
+void SourceweaverEditor::loadSourceFile()
 {
     chooser = std::make_unique<juce::FileChooser> ("Load a Source (replaces all 32 sounds)",
-                                                   SourcererProcessor::getUserFolder ("Sources"), "*.src");
+                                                   SourceweaverProcessor::getUserFolder ("Sources"), "*.src");
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                           [this] (const juce::FileChooser& fc)
                           {
@@ -1294,7 +1297,7 @@ void SourcererEditor::loadSourceFile()
                           });
 }
 
-void SourcererEditor::loadDroppedSourcererFile (const juce::File& f)
+void SourceweaverEditor::loadDroppedSourceweaverFile (const juce::File& f)
 {
     if (! f.hasFileExtension ("srcpat")) proc.getEngine().setPlaying (false);
     juce::MouseCursor::showWaitCursor();
@@ -1303,7 +1306,7 @@ void SourcererEditor::loadDroppedSourcererFile (const juce::File& f)
     afterLoad (err);
 }
 
-void SourcererEditor::afterLoad (const juce::String& error)
+void SourceweaverEditor::afterLoad (const juce::String& error)
 {
     shownPattern = -1;
     refreshPatternControls();
@@ -1315,7 +1318,7 @@ void SourcererEditor::afterLoad (const juce::String& error)
     else if (! proc.getMissing().empty()) askAboutMissing();
 }
 
-void SourcererEditor::askAboutMissing()
+void SourceweaverEditor::askAboutMissing()
 {
     const auto& m = proc.getMissing();
     if (m.empty()) return;
@@ -1333,7 +1336,7 @@ void SourcererEditor::askAboutMissing()
                                       .withButton ("Search a folder...")
                                       .withButton ("Not now")
                                       .withAssociatedComponent (this),
-                                  [safe = juce::Component::SafePointer<SourcererEditor> (this)] (int result)
+                                  [safe = juce::Component::SafePointer<SourceweaverEditor> (this)] (int result)
                                   {
                                       if (safe == nullptr || result != 1) return;
                                       auto* ed = safe.getComponent();
@@ -1355,7 +1358,7 @@ void SourcererEditor::askAboutMissing()
                                   });
 }
 
-void SourcererEditor::chooseFiles()
+void SourceweaverEditor::chooseFiles()
 {
     chooser = std::make_unique<juce::FileChooser> ("Add samples to the Source", lastFolder, proc.getAudioWildcard());
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
@@ -1371,7 +1374,7 @@ void SourcererEditor::chooseFiles()
                           });
 }
 
-void SourcererEditor::chooseFolder()
+void SourceweaverEditor::chooseFolder()
 {
     chooser = std::make_unique<juce::FileChooser> ("Add a folder of samples", lastFolder);
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
@@ -1390,7 +1393,7 @@ void SourcererEditor::chooseFolder()
                           });
 }
 
-void SourcererEditor::chooseRandomFolder()
+void SourceweaverEditor::chooseRandomFolder()
 {
     chooser = std::make_unique<juce::FileChooser> ("Pick a folder: sounds are chosen at random from it and all its subfolders",
                                                    randomFolder.isDirectory() ? randomFolder : lastFolder);
@@ -1404,7 +1407,7 @@ void SourcererEditor::chooseRandomFolder()
                           });
 }
 
-void SourcererEditor::rerollRandom()
+void SourceweaverEditor::rerollRandom()
 {
     if (! randomFolder.isDirectory()) return;
     juce::StringArray errors;
@@ -1416,7 +1419,7 @@ void SourcererEditor::rerollRandom()
     reportErrors (errors, "Random Source");
 }
 
-void SourcererEditor::chooseFileToSlice()
+void SourceweaverEditor::chooseFileToSlice()
 {
     chooser = std::make_unique<juce::FileChooser> ("Pick one long file to cut into " + juce::String (src::kNumSlots) + " slices",
                                                    lastFolder, proc.getAudioWildcard());
@@ -1434,7 +1437,7 @@ void SourcererEditor::chooseFileToSlice()
                           });
 }
 
-void SourcererEditor::chooseFileForRow (int row)
+void SourceweaverEditor::chooseFileForRow (int row)
 {
     const auto start = proc.getSlotFile (row).existsAsFile() ? proc.getSlotFile (row) : lastFolder;
     chooser = std::make_unique<juce::FileChooser> ("Load a sample into row " + juce::String (row + 1),
@@ -1451,7 +1454,7 @@ void SourcererEditor::chooseFileForRow (int row)
                           });
 }
 
-void SourcererEditor::reportErrors (const juce::StringArray& errors, const juce::String& title)
+void SourceweaverEditor::reportErrors (const juce::StringArray& errors, const juce::String& title)
 {
     if (errors.isEmpty()) return;
     juce::StringArray shown;
@@ -1466,7 +1469,7 @@ void SourcererEditor::reportErrors (const juce::StringArray& errors, const juce:
                                   nullptr);
 }
 
-void SourcererEditor::confirm (const juce::String& title, const juce::String& message, const juce::String& okText,
+void SourceweaverEditor::confirm (const juce::String& title, const juce::String& message, const juce::String& okText,
                                std::function<void()> action)
 {
     juce::AlertWindow::showAsync (juce::MessageBoxOptions()
@@ -1480,7 +1483,7 @@ void SourcererEditor::confirm (const juce::String& title, const juce::String& me
 }
 
 //==============================================================================
-juce::Array<juce::File> SourcererEditor::expandDroppedFiles (const juce::StringArray& paths) const
+juce::Array<juce::File> SourceweaverEditor::expandDroppedFiles (const juce::StringArray& paths) const
 {
     juce::Array<juce::File> files;
     for (const auto& p : paths)
@@ -1492,23 +1495,23 @@ juce::Array<juce::File> SourcererEditor::expandDroppedFiles (const juce::StringA
     return files;
 }
 
-bool SourcererEditor::isInterestedInFileDrag (const juce::StringArray& paths)
+bool SourceweaverEditor::isInterestedInFileDrag (const juce::StringArray& paths)
 {
     for (const auto& p : paths)
     {
         const juce::File f (p);
-        if (f.isDirectory() || proc.isAudioFile (f) || SourcererProcessor::isSourcererFile (f)) return true;
+        if (f.isDirectory() || proc.isAudioFile (f) || SourceweaverProcessor::isSourceweaverFile (f)) return true;
     }
     return false;
 }
 
-void SourcererEditor::filesDropped (const juce::StringArray& paths, int x, int y)
+void SourceweaverEditor::filesDropped (const juce::StringArray& paths, int x, int y)
 {
     // A project, pattern or Source file: load it.
     for (const auto& p : paths)
-        if (SourcererProcessor::isSourcererFile (juce::File (p)))
+        if (SourceweaverProcessor::isSourceweaverFile (juce::File (p)))
         {
-            loadDroppedSourcererFile (juce::File (p));
+            loadDroppedSourceweaverFile (juce::File (p));
             return;
         }
 

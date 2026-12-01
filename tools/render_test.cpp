@@ -1,4 +1,4 @@
-// Offline render test for the Sourcerer engine.
+// Offline render test for the Sourceweaver engine.
 // Renders patterns to WAV files and checks: silence, NaN/Inf, clipping, timing accuracy,
 // block-size independence, pitch, clicks on cut/stop, and safe sample replacement.
 //
@@ -831,12 +831,127 @@ void testMidiRecord (double sr)
     stopped.prepare (sr, 512);
     check (stopped.recordNote (0, on()) == -1, "MIDI record: nothing recorded while stopped");
 }
+struct MidiEv { long long at; int status, d1, d2; };
+
+std::vector<MidiEv> renderMidi (Engine& e, long long total, int block)
+{
+    std::vector<MidiEv> ev;
+    std::vector<float> L ((size_t) block), R ((size_t) block);
+    for (long long p = 0; p < total; p += block)
+    {
+        const int n = (int) std::min<long long> (block, total - p);
+        e.process (L.data(), R.data(), n);
+        for (int k = 0; k < e.getNumMidiOut(); ++k)
+        {
+            const auto& m = e.getMidiOut()[k];
+            ev.push_back ({ p + m.offset, m.status, m.data1, m.data2 });
+        }
+    }
+    return ev;
+}
+
+void testMidiOut (double sr)
+{
+    auto setup = [&] (Engine& e)
+    {
+        e.prepare (sr, 512);
+        CellValue c = on (1.0f);
+        e.getPattern().set (0, 0, c);
+        e.getPattern().set (0, 4, c);
+        c.pitch = 3.0f;
+        e.getPattern().set (1, 2, c);                          // note 37 + 3 = 40
+        CellValue r = on (0.5f);
+        r.timing = findNoteLength ("1/32");
+        e.getPattern().set (2, 6, r);                          // two hits inside step 7
+        RowMidi m = e.getRowMidi (3);
+        m.channel = 10; m.note = 60; m.length = 1.0f;
+        e.setRowMidi (3, m);
+        e.getPattern().set (3, 1, on (0.8f));
+        e.setPlaying (true);
+    };
+
+    Engine e;
+    setup (e);
+    const double sps = e.getSamplesPerStep();
+    const auto ev = renderMidi (e, (long long) (8.0 * sps), 512);
+    auto near = [] (long long a, double b) { return std::llabs (a - (long long) std::ceil (b - 1e-6)) <= 1; };
+    auto find = [&] (int status, int note, double at)
+    {
+        for (const auto& x : ev) if (x.status == status && x.d1 == note && near (x.at, at)) return true;
+        return false;
+    };
+    const double len = 0.75 * sps;
+    const bool ons = find (0x90, 36, 0) && find (0x90, 36, 4 * sps) && find (0x90, 40, 2 * sps)
+                  && find (0x90, 38, 6 * sps) && find (0x90, 38, 6.5 * sps) && find (0x99, 60, sps);
+    const bool offs = find (0x80, 36, len) && find (0x80, 40, 2 * sps + len) && find (0x80, 38, 6 * sps + 0.5 * len)
+                   && find (0x80, 38, 6.5 * sps + 0.5 * len) && find (0x89, 60, 2 * sps);
+    int noteOns = 0;
+    for (const auto& x : ev) noteOns += (x.status & 0xF0) == 0x90 ? 1 : 0;
+    check (ons && noteOns == 6, "MIDI out: empty rows send notes on time (note = row note + pitch, channel per row; "
+                                + std::to_string (noteOns) + " notes)");
+    check (offs, "MIDI out: notes end after their length (75% of the step, repeats and channel 10 too)");
+
+    bool vel = false;
+    for (const auto& x : ev) if (x.status == 0x90 && x.d1 == 40) vel = x.d2 == 127;
+    check (vel, "MIDI out: step volume = velocity");
+
+    bool same = true;
+    for (int block : { 1, 7, 64, 4096 })
+    {
+        Engine f;
+        setup (f);
+        const auto g = renderMidi (f, (long long) (8.0 * sps), block);
+        same = same && g.size() == ev.size();
+        for (size_t k = 0; same && k < g.size(); ++k)
+            same = g[k].at == ev[k].at && g[k].status == ev[k].status && g[k].d1 == ev[k].d1;
+    }
+    check (same, "MIDI out: identical events for block sizes 1, 7, 64, 512, 4096");
+
+    // Stopping ends held notes at once.
+    Engine s;
+    setup (s);
+    std::vector<float> L (512), R (512);
+    long long pos = 0;
+    while (pos < (long long) (1.2 * sps)) { const int n = (int) std::min<long long> (256, (long long) (1.2 * sps) - pos); s.process (L.data(), R.data(), n); pos += n; }
+    s.setPlaying (false);
+    s.process (L.data(), R.data(), 64);
+    bool offAtStop = false;
+    for (int k = 0; k < s.getNumMidiOut(); ++k)
+        offAtStop = offAtStop || (s.getMidiOut()[k].status == 0x89 && s.getMidiOut()[k].offset == 0);
+    check (offAtStop && s.getNumHeldMidiNotes() == 0, "MIDI out: Stop ends held notes");
+
+    // A row with a sample plays the sample (Auto), or both when asked.
+    Engine b;
+    b.prepare (sr, 512);
+    b.setSample (0, makeSample (sr, 0.05, 1, genMarker));
+    b.getPattern().set (0, 0, on());
+    b.setPlaying (true);
+    auto evA = renderMidi (b, 256, 256);
+    RowMidi m = b.getRowMidi (0);
+    m.output = RowOutput::both;
+    b.setRowMidi (0, m);
+    b.setPlaying (false);
+    std::vector<float> L2 (256), R2 (256);
+    b.process (L2.data(), R2.data(), 256);
+    b.setPlaying (true);
+    b.process (L2.data(), R2.data(), 256);
+    bool both = b.getNumMidiOut() == 1 && b.getMidiOut()[0].status == 0x90 && rms (Stereo { L2, R2 }) > 0.0f;
+    check (evA.empty() && both, "MIDI out: rows with a sample stay audio-only unless set to Both");
+
+    // Clicking a MIDI row's name sends a short note.
+    Engine a;
+    a.prepare (sr, 512);
+    a.audition (5, 0.8f, 0.0f, 0.0f);
+    const auto au = renderMidi (a, (long long) (0.4 * sr), 512);
+    check (au.size() == 2 && au[0].status == 0x90 && au[0].d1 == 41 && au[1].status == 0x80,
+           "MIDI out: audition of an empty row plays its note");
+}
 } // namespace
 
 int main (int argc, char** argv)
 {
     const double sr = argc > 1 ? std::atof (argv[1]) : 48000.0;
-    std::printf ("Sourcerer offline render test @ %.0f Hz\n", sr);
+    std::printf ("Sourceweaver offline render test @ %.0f Hz\n", sr);
 
     testTiming (sr, 120.0f, "1/16");
     testTiming (sr, 97.3f, "1/16");
@@ -868,6 +983,9 @@ int main (int argc, char** argv)
 
     std::printf ("Phase 6\n");
     testMidiRecord (sr);
+
+    std::printf ("MIDI sequencer\n");
+    testMidiOut (sr);
 
     std::printf (failures == 0 ? "ALL CHECKS PASSED\n" : "%d CHECK(S) FAILED\n", failures);
     return failures == 0 ? 0 : 1;

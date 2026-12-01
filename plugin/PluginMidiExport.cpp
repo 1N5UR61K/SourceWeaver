@@ -1,5 +1,5 @@
 // Phase 6: MIDI input (notes, CCs, banks, MIDI Learn), export (WAV / MIDI / drag files) and
-// recording the output (standalone). Part of SourcererProcessor.
+// recording the output (standalone). Part of SourceweaverProcessor.
 #include "PluginProcessor.h"
 #include "source/Timing.h"
 
@@ -8,9 +8,9 @@ namespace
 juce::PropertiesFile::Options prefsOptions()
 {
     juce::PropertiesFile::Options o;
-    o.applicationName = "Sourcerer";
+    o.applicationName = "Sourceweaver";
     o.filenameSuffix = ".prefs";
-    o.folderName = "Sourcerer";
+    o.folderName = "Sourceweaver";
     o.osxLibrarySubFolder = "Application Support";
     return o;
 }
@@ -21,7 +21,7 @@ constexpr double kMaxTailSeconds = 30.0;
 //==============================================================================
 // Preferences
 //==============================================================================
-void SourcererProcessor::loadPreferences()
+void SourceweaverProcessor::loadPreferences()
 {
     juce::PropertiesFile p (prefsOptions());
     midiRowMode.store (juce::jlimit (0, 1, p.getIntValue ("midiRowMode", 0)));
@@ -32,7 +32,7 @@ void SourcererProcessor::loadPreferences()
     midiCcPitch.store (juce::jlimit (0, 127, p.getIntValue ("midiCcPitch", 18)));
 }
 
-void SourcererProcessor::savePreferences()
+void SourceweaverProcessor::savePreferences()
 {
     juce::PropertiesFile p (prefsOptions());
     p.setValue ("midiRowMode", midiRowMode.load());
@@ -44,7 +44,7 @@ void SourcererProcessor::savePreferences()
     p.saveIfNeeded();
 }
 
-SourcererProcessor::MidiSettings SourcererProcessor::getMidiSettings() const
+SourceweaverProcessor::MidiSettings SourceweaverProcessor::getMidiSettings() const
 {
     MidiSettings s;
     s.rowMode = midiRowMode.load();
@@ -56,7 +56,7 @@ SourcererProcessor::MidiSettings SourcererProcessor::getMidiSettings() const
     return s;
 }
 
-void SourcererProcessor::setMidiSettings (const MidiSettings& s)
+void SourceweaverProcessor::setMidiSettings (const MidiSettings& s)
 {
     midiRowMode.store (juce::jlimit (0, 1, s.rowMode));
     midiLowestNote.store (juce::jlimit (0, 127 - 31, s.lowestNote));
@@ -70,7 +70,7 @@ void SourcererProcessor::setMidiSettings (const MidiSettings& s)
 //==============================================================================
 // Notes
 //==============================================================================
-int SourcererProcessor::midiRow (int channel, int note) const
+int SourceweaverProcessor::midiRow (int channel, int note) const
 {
     if (midiRowMode.load() == 1)
     {
@@ -81,7 +81,7 @@ int SourcererProcessor::midiRow (int channel, int note) const
     return juce::isPositiveAndBelow (row, src::kNumRows) ? row : -1;
 }
 
-src::CellValue SourcererProcessor::midiCell (int note, int velocity) const
+src::CellValue SourceweaverProcessor::midiCell (int note, int velocity) const
 {
     src::CellValue c;
     c.active = true;
@@ -90,8 +90,15 @@ src::CellValue SourcererProcessor::midiCell (int note, int velocity) const
     return c;
 }
 
-int SourcererProcessor::midiNoteForRow (int row, float pitch, int& channel) const
+int SourceweaverProcessor::midiNoteForRow (int row, float pitch, int& channel) const
 {
+    if (engine.rowSendsMidi (row))
+    {
+        // A MIDI row exports exactly what it plays.
+        const auto m = engine.getRowMidi (row);
+        channel = m.channel;
+        return juce::jlimit (0, 127, m.note + (int) std::lround (pitch));
+    }
     if (midiRowMode.load() == 1)
     {
         channel = row % 16 + 1;
@@ -101,7 +108,64 @@ int SourcererProcessor::midiNoteForRow (int row, float pitch, int& channel) cons
     return juce::jlimit (0, 127, midiLowestNote.load() + row);
 }
 
-void SourcererProcessor::handleNoteOn (const juce::MidiMessage& m) noexcept
+//==============================================================================
+// MIDI sequencer rows
+//==============================================================================
+bool SourceweaverProcessor::isMidiOnly() const
+{
+    for (int s = 0; s < src::kNumSlots; ++s)
+        if (! isSlotEmpty (s)) return false;
+    return true;
+}
+
+juce::String SourceweaverProcessor::rowMidiText (int row) const
+{
+    const auto m = engine.getRowMidi (row);
+    return noteName (m.note) + juce::String::fromUTF8 (" \xc2\xb7 ch ") + juce::String (m.channel);
+}
+
+juce::StringArray SourceweaverProcessor::noteLayoutNames()
+{
+    return { "Chromatic", "Major scale", "Minor scale", "Minor pentatonic", "Major pentatonic", "Dorian",
+             "Drum map (General MIDI)" };
+}
+
+void SourceweaverProcessor::applyNoteLayout (const std::vector<int>& rows, NoteLayout layout, int lowest, int channel,
+                                             bool highOnTop)
+{
+    static const std::vector<int> scales[] = {
+        { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 },
+        { 0, 2, 4, 5, 7, 9, 11 },
+        { 0, 2, 3, 5, 7, 8, 10 },
+        { 0, 3, 5, 7, 10 },
+        { 0, 2, 4, 7, 9 },
+        { 0, 2, 3, 5, 7, 9, 10 },
+    };
+    // Kick, snare, closed hat, open hat, clap, rim, crash, ride, low/mid/high tom, cowbell, shaker, congas...
+    static const int gmDrums[] = { 36, 38, 42, 46, 39, 37, 49, 51, 41, 45, 48, 56, 70, 63, 64, 62,
+                                   35, 40, 44, 47, 50, 52, 53, 54, 55, 57, 58, 59, 60, 61, 65, 66 };
+    const int n = (int) rows.size();
+    for (int i = 0; i < n; ++i)
+    {
+        const int k = highOnTop ? n - 1 - i : i;   // rows go top to bottom
+        int note;
+        if (layout == NoteLayout::gmDrums)
+            note = gmDrums[k % 32];
+        else
+        {
+            const auto& sc = scales[(int) layout];
+            const int sz = (int) sc.size();
+            note = lowest + 12 * (k / sz) + sc[(size_t) (k % sz)];
+        }
+        auto m = engine.getRowMidi (rows[(size_t) i]);
+        m.note = juce::jlimit (0, 127, note);
+        m.channel = juce::jlimit (1, 16, channel);
+        engine.setRowMidi (rows[(size_t) i], m);
+    }
+    sendChangeMessage();
+}
+
+void SourceweaverProcessor::handleNoteOn (const juce::MidiMessage& m) noexcept
 {
     const int row = midiRow (m.getChannel(), m.getNoteNumber());
     if (row < 0) return;
@@ -121,7 +185,7 @@ void SourcererProcessor::handleNoteOn (const juce::MidiMessage& m) noexcept
 //==============================================================================
 // Controllers and MIDI Learn
 //==============================================================================
-juce::String SourcererProcessor::learnTargetName (LearnTarget t)
+juce::String SourceweaverProcessor::learnTargetName (LearnTarget t)
 {
     switch (t)
     {
@@ -137,21 +201,21 @@ juce::String SourcererProcessor::learnTargetName (LearnTarget t)
     return {};
 }
 
-void SourcererProcessor::forgetMapping (LearnTarget t)
+void SourceweaverProcessor::forgetMapping (LearnTarget t)
 {
     mappings.erase (std::remove_if (mappings.begin(), mappings.end(), [t] (const MidiMapping& m) { return m.target == t; }),
                     mappings.end());
     sendChangeMessage();
 }
 
-juce::String SourcererProcessor::mappingText (LearnTarget t) const
+juce::String SourceweaverProcessor::mappingText (LearnTarget t) const
 {
     for (const auto& m : mappings)
         if (m.target == t) return "CC " + juce::String (m.cc) + " ch " + juce::String (m.channel);
     return {};
 }
 
-void SourcererProcessor::handleControlChange (int channel, int cc, int value)
+void SourceweaverProcessor::handleControlChange (int channel, int cc, int value)
 {
     if (learning != LearnTarget::numTargets)
     {
@@ -197,7 +261,7 @@ void SourcererProcessor::handleControlChange (int channel, int cc, int value)
     }
 }
 
-void SourcererProcessor::applyLearnTarget (LearnTarget t, float v)
+void SourceweaverProcessor::applyLearnTarget (LearnTarget t, float v)
 {
     switch (t)
     {
@@ -216,7 +280,7 @@ void SourcererProcessor::applyLearnTarget (LearnTarget t, float v)
     sendChangeMessage();
 }
 
-juce::ValueTree SourcererProcessor::mappingsToTree() const
+juce::ValueTree SourceweaverProcessor::mappingsToTree() const
 {
     juce::ValueTree t ("MidiMap");
     for (const auto& m : mappings)
@@ -230,7 +294,7 @@ juce::ValueTree SourcererProcessor::mappingsToTree() const
     return t;
 }
 
-void SourcererProcessor::loadMappings (const juce::ValueTree& t)
+void SourceweaverProcessor::loadMappings (const juce::ValueTree& t)
 {
     if (! t.isValid()) return;
     mappings.clear();
@@ -245,7 +309,7 @@ void SourcererProcessor::loadMappings (const juce::ValueTree& t)
 //==============================================================================
 // The message-thread side: CCs from the queue, recorded notes -> undo steps
 //==============================================================================
-void SourcererProcessor::timerCallback()
+void SourceweaverProcessor::timerCallback()
 {
     engine.collectGarbage();
     const auto now = juce::Time::getMillisecondCounter();
@@ -299,13 +363,13 @@ void SourcererProcessor::timerCallback()
 //==============================================================================
 // Export
 //==============================================================================
-juce::String SourcererProcessor::suggestedExportName (int pattern) const
+juce::String SourceweaverProcessor::suggestedExportName (int pattern) const
 {
-    const auto base = projectFile != juce::File() ? projectFile.getFileNameWithoutExtension() : juce::String ("Sourcerer");
+    const auto base = projectFile != juce::File() ? projectFile.getFileNameWithoutExtension() : juce::String ("Sourceweaver");
     return base + " pattern " + juce::String (pattern + 1);
 }
 
-juce::String SourcererProcessor::renderPattern (int pattern, const ExportOptions& opt, juce::AudioBuffer<float>& out)
+juce::String SourceweaverProcessor::renderPattern (int pattern, const ExportOptions& opt, juce::AudioBuffer<float>& out)
 {
     pattern = juce::jlimit (0, src::kNumPatterns - 1, pattern);
     auto off = std::make_unique<src::Engine>();
@@ -376,7 +440,7 @@ juce::String SourcererProcessor::renderPattern (int pattern, const ExportOptions
     return {};
 }
 
-juce::String SourcererProcessor::exportWav (int pattern, const ExportOptions& opt, const juce::File& file)
+juce::String SourceweaverProcessor::exportWav (int pattern, const ExportOptions& opt, const juce::File& file)
 {
     juce::AudioBuffer<float> buf;
     const auto err = renderPattern (pattern, opt, buf);
@@ -395,7 +459,7 @@ juce::String SourcererProcessor::exportWav (int pattern, const ExportOptions& op
     return {};
 }
 
-juce::String SourcererProcessor::exportMidi (int pattern, const juce::File& file)
+juce::String SourceweaverProcessor::exportMidi (int pattern, const juce::File& file)
 {
     pattern = juce::jlimit (0, src::kNumPatterns - 1, pattern);
     constexpr int ppq = 960;
@@ -438,11 +502,12 @@ juce::String SourcererProcessor::exportMidi (int pattern, const juce::File& file
                 if (t < len - 1.0e-6) hits = std::max (1, (int) std::floor (len / t + 1.0e-9));
                 len = t;
             }
+            const double gate = engine.rowSendsMidi (row) ? len * engine.getRowMidi (row).length : len - 1.0;
             for (int h = 0; h < hits; ++h)
             {
                 const double on = start + h * len;
                 track.addEvent (juce::MidiMessage::noteOn (channel, note, vel), on);
-                track.addEvent (juce::MidiMessage::noteOff (channel, note), on + std::max (1.0, len - 1.0));
+                track.addEvent (juce::MidiMessage::noteOff (channel, note), on + std::max (1.0, gate));
             }
         }
         track.updateMatchedPairs();
@@ -456,7 +521,7 @@ juce::String SourcererProcessor::exportMidi (int pattern, const juce::File& file
     return {};
 }
 
-juce::File SourcererProcessor::makeDragFile (int pattern, bool midi, juce::String& error)
+juce::File SourceweaverProcessor::makeDragFile (int pattern, bool midi, juce::String& error)
 {
     const auto dir = getUserFolder ("Output");
     auto file = dir.getChildFile (suggestedExportName (pattern) + (midi ? ".mid" : ".wav"));
@@ -470,7 +535,7 @@ juce::File SourcererProcessor::makeDragFile (int pattern, bool midi, juce::Strin
 //==============================================================================
 // Recording the output (standalone)
 //==============================================================================
-juce::String SourcererProcessor::startRecording (const juce::File& file)
+juce::String SourceweaverProcessor::startRecording (const juce::File& file)
 {
     stopRecording();
     file.getParentDirectory().createDirectory();
@@ -491,7 +556,7 @@ juce::String SourcererProcessor::startRecording (const juce::File& file)
     return {};
 }
 
-void SourcererProcessor::stopRecording()
+void SourceweaverProcessor::stopRecording()
 {
     if (recWriterOwner == nullptr) return;
     recWriter.store (nullptr);

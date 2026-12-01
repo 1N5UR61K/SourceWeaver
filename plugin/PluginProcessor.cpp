@@ -11,7 +11,7 @@ namespace
 constexpr double kMaxSampleSeconds = 300.0;   // longer files are cut to 5 minutes for now
 }
 
-SourcererProcessor::SourcererProcessor()
+SourceweaverProcessor::SourceweaverProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true))
 {
     formats.registerBasicFormats();
@@ -19,26 +19,37 @@ SourcererProcessor::SourcererProcessor()
     startTimerHz (30);
 }
 
-SourcererProcessor::~SourcererProcessor()
+SourceweaverProcessor::~SourceweaverProcessor()
 {
     stopTimer();
     stopRecording();
     recThread.stopThread (2000);
 }
 
-void SourcererProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
+void SourceweaverProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     engine.prepare (sampleRate, samplesPerBlock);
     scratch.assign ((size_t) juce::jmax (1, samplesPerBlock), 0.0f);
+    midiOutBuffer.ensureSize ((size_t) src::kMaxMidiOutEvents * 8);
 }
 
-bool SourcererProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
+void SourceweaverProcessor::collectMidiOut (int offset) noexcept
+{
+    const auto* ev = engine.getMidiOut();
+    for (int k = 0; k < engine.getNumMidiOut(); ++k)
+    {
+        const juce::uint8 bytes[3] = { ev[k].status, ev[k].data1, ev[k].data2 };
+        midiOutBuffer.addEvent (bytes, 3, offset + ev[k].offset);
+    }
+}
+
+bool SourceweaverProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
     const auto out = layouts.getMainOutputChannelSet();
     return out == juce::AudioChannelSet::stereo() || out == juce::AudioChannelSet::mono();
 }
 
-void SourcererProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+void SourceweaverProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
 
@@ -62,6 +73,7 @@ void SourcererProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     // Controllers go to a queue for the message thread.
     const int n = buffer.getNumSamples();
     int done = 0;
+    midiOutBuffer.clear();
     for (const auto meta : midi)
     {
         const auto m = meta.getMessage();
@@ -83,7 +95,8 @@ void SourcererProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     }
     renderSegment (buffer, done, n - done, hp);
     for (int ch = 2; ch < buffer.getNumChannels(); ++ch) buffer.clear (ch, 0, n);
-    midi.clear();
+    midi.clear();   // the input was used above; what goes out is the sequencer's notes
+    midi.addEvents (midiOutBuffer, 0, n, 0);
 
     // Recording the output (standalone). No locks: the writer is only deleted once we're out of here.
     recBusy.store (1);
@@ -95,7 +108,7 @@ void SourcererProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     recBusy.store (0);
 }
 
-void SourcererProcessor::renderSegment (juce::AudioBuffer<float>& buffer, int start, int len, const src::HostPosition& hp) noexcept
+void SourceweaverProcessor::renderSegment (juce::AudioBuffer<float>& buffer, int start, int len, const src::HostPosition& hp) noexcept
 {
     if (len <= 0) return;
     // The DAW's position moves on with the audio inside the block.
@@ -111,6 +124,7 @@ void SourcererProcessor::renderSegment (juce::AudioBuffer<float>& buffer, int st
     {
         engine.setHostPosition (hostAt (start));
         engine.process (buffer.getWritePointer (0) + start, buffer.getWritePointer (1) + start, len);
+        collectMidiOut (start);
     }
     else if (channels == 1)
     {
@@ -122,33 +136,34 @@ void SourcererProcessor::renderSegment (juce::AudioBuffer<float>& buffer, int st
             const int l = juce::jmin (chunk, len - pos);
             engine.setHostPosition (hostAt (start + pos));
             engine.process (out + pos, scratch.data(), l);
+            collectMidiOut (start + pos);
             for (int i = 0; i < l; ++i) out[pos + i] = 0.5f * (out[pos + i] + scratch[(size_t) i]);
         }
     }
 }
 
-juce::AudioProcessorEditor* SourcererProcessor::createEditor()
+juce::AudioProcessorEditor* SourceweaverProcessor::createEditor()
 {
-    return new SourcererEditor (*this);
+    return new SourceweaverEditor (*this);
 }
 
 //==============================================================================
-juce::String SourcererProcessor::getSlotName (int slot) const
+juce::String SourceweaverProcessor::getSlotName (int slot) const
 {
     return juce::isPositiveAndBelow (slot, src::kNumSlots) ? slotNames[(size_t) slot] : juce::String();
 }
 
-juce::File SourcererProcessor::getSlotFile (int slot) const
+juce::File SourceweaverProcessor::getSlotFile (int slot) const
 {
     return juce::isPositiveAndBelow (slot, src::kNumSlots) ? slotFiles[(size_t) slot] : juce::File();
 }
 
-bool SourcererProcessor::isAudioFile (const juce::File& f) const
+bool SourceweaverProcessor::isAudioFile (const juce::File& f) const
 {
     return f.existsAsFile() && f.hasFileExtension ("wav;aif;aiff;flac");
 }
 
-juce::Array<juce::File> SourcererProcessor::findAudioFiles (const juce::File& folder, bool includeSubfolders) const
+juce::Array<juce::File> SourceweaverProcessor::findAudioFiles (const juce::File& folder, bool includeSubfolders) const
 {
     juce::Array<juce::File> result;
     for (const auto& entry : juce::RangedDirectoryIterator (folder, includeSubfolders, "*", juce::File::findFiles))
@@ -166,7 +181,7 @@ juce::Array<juce::File> SourcererProcessor::findAudioFiles (const juce::File& fo
     return result;
 }
 
-juce::String SourcererProcessor::loadIntoSlot (int slot, const juce::File& file)
+juce::String SourceweaverProcessor::loadIntoSlot (int slot, const juce::File& file)
 {
     if (! juce::isPositiveAndBelow (slot, src::kNumSlots)) return "No such slot.";
 
@@ -206,7 +221,7 @@ juce::String SourcererProcessor::loadIntoSlot (int slot, const juce::File& file)
     return {};
 }
 
-int SourcererProcessor::addFiles (const juce::Array<juce::File>& files, juce::StringArray& errors)
+int SourceweaverProcessor::addFiles (const juce::Array<juce::File>& files, juce::StringArray& errors)
 {
     const auto countFree = [this] (int from)
     {
@@ -235,7 +250,7 @@ int SourcererProcessor::addFiles (const juce::Array<juce::File>& files, juce::St
     return loaded;
 }
 
-int SourcererProcessor::loadFilesAt (int firstSlot, const juce::Array<juce::File>& files, juce::StringArray& errors)
+int SourceweaverProcessor::loadFilesAt (int firstSlot, const juce::Array<juce::File>& files, juce::StringArray& errors)
 {
     int loaded = 0, slot = juce::jmax (0, firstSlot);
     for (const auto& f : files)
@@ -255,7 +270,7 @@ int SourcererProcessor::loadFilesAt (int firstSlot, const juce::Array<juce::File
     return loaded;
 }
 
-int SourcererProcessor::randomFromFolderTree (const juce::File& folder, juce::StringArray& errors)
+int SourceweaverProcessor::randomFromFolderTree (const juce::File& folder, juce::StringArray& errors)
 {
     auto candidates = findAudioFiles (folder, true);
     if (candidates.isEmpty())
@@ -284,13 +299,13 @@ int SourcererProcessor::randomFromFolderTree (const juce::File& folder, juce::St
     return slot;
 }
 
-juce::File SourcererProcessor::getSlicesFolder()
+juce::File SourceweaverProcessor::getSlicesFolder()
 {
     return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
-        .getChildFile ("Sourcerer").getChildFile ("Waves");
+        .getChildFile ("Sourceweaver").getChildFile ("Waves");
 }
 
-int SourcererProcessor::sliceFileIntoSource (const juce::File& file, juce::StringArray& errors, const juce::File& outputRoot)
+int SourceweaverProcessor::sliceFileIntoSource (const juce::File& file, juce::StringArray& errors, const juce::File& outputRoot)
 {
     std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
     if (reader == nullptr) { errors.add (file.getFileName() + ": not a readable audio file."); return 0; }
@@ -322,7 +337,7 @@ int SourcererProcessor::sliceFileIntoSource (const juce::File& file, juce::Strin
     return loaded;
 }
 
-bool SourcererProcessor::writeWavSlice (juce::AudioFormatReader& reader, juce::int64 start, juce::int64 length,
+bool SourceweaverProcessor::writeWavSlice (juce::AudioFormatReader& reader, juce::int64 start, juce::int64 length,
                                         const juce::File& out, juce::StringArray& errors)
 {
     const int channels = juce::jmin (2, (int) reader.numChannels);
@@ -350,7 +365,7 @@ bool SourcererProcessor::writeWavSlice (juce::AudioFormatReader& reader, juce::i
     return true;   // the writer closes the file when it goes away
 }
 
-double SourcererProcessor::getSliceSeconds() const
+double SourceweaverProcessor::getSliceSeconds() const
 {
     const double tempo = engine.isFollowingHost() ? (double) engine.getEffectiveTempo() : (double) engine.getTempo();
     double beats = 1.0;
@@ -364,7 +379,7 @@ double SourcererProcessor::getSliceSeconds() const
     return beats * 60.0 / juce::jmax (1.0, tempo);
 }
 
-juce::Array<juce::File> SourcererProcessor::filesForSlots (const juce::File& file, int maxCount, juce::StringArray& errors,
+juce::Array<juce::File> SourceweaverProcessor::filesForSlots (const juce::File& file, int maxCount, juce::StringArray& errors,
                                                            const juce::File& outputRoot)
 {
     if (sliceToGrid == SliceToGrid::off || maxCount <= 0) return { file };
@@ -398,7 +413,7 @@ juce::Array<juce::File> SourcererProcessor::filesForSlots (const juce::File& fil
     return result;
 }
 
-void SourcererProcessor::resetSlotInfo (int slot)
+void SourceweaverProcessor::resetSlotInfo (int slot)
 {
     engine.setSample (slot, nullptr);
     engine.setSlotSettings (slot, {});
@@ -409,29 +424,53 @@ void SourcererProcessor::resetSlotInfo (int slot)
                    missing.end());
 }
 
-void SourcererProcessor::clearSlot (int slot)
+void SourceweaverProcessor::clearSlot (int slot)
 {
     if (! juce::isPositiveAndBelow (slot, src::kNumSlots)) return;
     resetSlotInfo (slot);
     sendChangeMessage();
 }
 
-void SourcererProcessor::clearSource()
+void SourceweaverProcessor::clearSource()
 {
     for (int s = 0; s < src::kNumSlots; ++s) resetSlotInfo (s);
     sendChangeMessage();
 }
 
-src::DrumRole SourcererProcessor::getDrumRole (int slot) const
+src::DrumRole SourceweaverProcessor::getDrumRole (int slot) const
 {
     if (! juce::isPositiveAndBelow (slot, src::kNumSlots)) return src::DrumRole::none;
     const int o = roleOverride[(size_t) slot];
     if (o != kAutoRole) return (src::DrumRole) juce::jlimit (-1, src::kNumDrumRoles - 1, o);
+    const auto out = engine.getRowMidi (slot).output;
+    if (slotNames[(size_t) slot].isEmpty() && engine.rowSendsMidi (slot)
+        && (isMidiOnly() || out == src::RowOutput::midi || out == src::RowOutput::both))
+    {
+        // A MIDI row: guess from the General MIDI drum map (what most drum machines use).
+        using R = src::DrumRole;
+        switch (engine.getRowMidi (slot).note)
+        {
+            case 35: case 36:          return R::kick;
+            case 38: case 40:          return R::snare;
+            case 39:                   return R::clap;
+            case 37:                   return R::rim;
+            case 42: case 44:          return R::closedHat;
+            case 46:                   return R::openHat;
+            case 49: case 51: case 52: case 55: case 57: case 59: return R::cymbal;
+            case 41: case 43:          return R::lowTom;
+            case 45: case 47:          return R::midTom;
+            case 48: case 50:          return R::highTom;
+            case 56:                   return R::cowbell;
+            case 69: case 70: case 82: return R::shaker;
+            case 60: case 61: case 62: case 63: case 64: return R::conga;
+            default:                   return R::none;
+        }
+    }
     if (slotNames[(size_t) slot].isEmpty()) return src::DrumRole::none;
     return src::guessDrumRole (slotNames[(size_t) slot].toStdString());
 }
 
-void SourcererProcessor::setDrumRoleOverride (int slot, int role)
+void SourceweaverProcessor::setDrumRoleOverride (int slot, int role)
 {
     if (! juce::isPositiveAndBelow (slot, src::kNumSlots)) return;
     roleOverride[(size_t) slot] = role == kAutoRole ? kAutoRole : juce::jlimit (-1, src::kNumDrumRoles - 1, role);
@@ -441,7 +480,7 @@ void SourcererProcessor::setDrumRoleOverride (int slot, int role)
 //==============================================================================
 // Patterns
 //==============================================================================
-void SourcererProcessor::selectPattern (int index)
+void SourceweaverProcessor::selectPattern (int index)
 {
     index = juce::jlimit (0, src::kNumPatterns - 1, index);
     if (index == engine.getSelectedPattern()) return;
@@ -451,7 +490,7 @@ void SourcererProcessor::selectPattern (int index)
     sendChangeMessage();
 }
 
-bool SourcererProcessor::isPatternEmpty (int index)
+bool SourceweaverProcessor::isPatternEmpty (int index)
 {
     const auto& p = engine.getPattern (index);
     for (int r = 0; r < src::kNumRows; ++r)
@@ -463,15 +502,15 @@ bool SourcererProcessor::isPatternEmpty (int index)
 //==============================================================================
 // Saving and loading
 //==============================================================================
-juce::File SourcererProcessor::getUserFolder (const juce::String& sub)
+juce::File SourceweaverProcessor::getUserFolder (const juce::String& sub)
 {
-    const auto root = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Sourcerer");
+    const auto root = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Sourceweaver");
     for (auto name : { "Projects", "Patterns", "Sources", "MIDI", "Waves", "Output" })
         root.getChildFile (name).createDirectory();
     return sub.isEmpty() ? root : root.getChildFile (sub);
 }
 
-juce::ValueTree SourcererProcessor::slotToTree (int slot, const juce::File& savedAs) const
+juce::ValueTree SourceweaverProcessor::slotToTree (int slot, const juce::File& savedAs) const
 {
     const auto s = engine.getSlotSettings (slot);
     const auto file = slotFiles[(size_t) slot];
@@ -494,7 +533,7 @@ juce::ValueTree SourcererProcessor::slotToTree (int slot, const juce::File& save
     return t;
 }
 
-void SourcererProcessor::loadSlotFromTree (const juce::ValueTree& t, const juce::File& loadedFrom)
+void SourceweaverProcessor::loadSlotFromTree (const juce::ValueTree& t, const juce::File& loadedFrom)
 {
     const int slot = t.getProperty ("index", -1);
     if (! juce::isPositiveAndBelow (slot, src::kNumSlots)) return;
@@ -536,14 +575,14 @@ void SourcererProcessor::loadSlotFromTree (const juce::ValueTree& t, const juce:
     missing.push_back ({ slot, slotFiles[(size_t) slot] });
 }
 
-bool SourcererProcessor::isSlotMissing (int slot) const
+bool SourceweaverProcessor::isSlotMissing (int slot) const
 {
     for (const auto& m : missing)
         if (m.slot == slot) return true;
     return false;
 }
 
-void SourcererProcessor::forgetMissing()
+void SourceweaverProcessor::forgetMissing()
 {
     for (const auto& m : std::vector<Missing> (missing))
     {
@@ -555,7 +594,7 @@ void SourcererProcessor::forgetMissing()
     sendChangeMessage();
 }
 
-int SourcererProcessor::relinkMissing (const juce::File& folder)
+int SourceweaverProcessor::relinkMissing (const juce::File& folder)
 {
     if (missing.empty() || ! folder.isDirectory()) return 0;
     std::map<juce::String, juce::File> byName;
@@ -580,16 +619,34 @@ int SourcererProcessor::relinkMissing (const juce::File& folder)
     return found;
 }
 
-juce::ValueTree SourcererProcessor::sourceToTree (const juce::File& savedAs)
+juce::ValueTree SourceweaverProcessor::sourceToTree (const juce::File& savedAs)
 {
     juce::ValueTree t ("Source");
     for (int s = 0; s < src::kNumSlots; ++s)
         if (! isSlotEmpty (s) || isSlotMissing (s))
             t.appendChild (slotToTree (s, savedAs), nullptr);
+
+    // Each row's MIDI note settings (only the ones changed from the default).
+    juce::ValueTree rows ("MidiRows");
+    for (int r = 0; r < src::kNumRows; ++r)
+    {
+        const auto m = engine.getRowMidi (r);
+        const src::RowMidi d = defaultRowMidi (r);
+        if (m.output == d.output && m.channel == d.channel && m.note == d.note && std::abs (m.length - d.length) < 1.0e-4f)
+            continue;
+        juce::ValueTree row ("Row");
+        row.setProperty ("index", r, nullptr);
+        row.setProperty ("output", (int) m.output, nullptr);
+        row.setProperty ("channel", m.channel, nullptr);
+        row.setProperty ("note", m.note, nullptr);
+        row.setProperty ("length", m.length, nullptr);
+        rows.appendChild (row, nullptr);
+    }
+    if (rows.getNumChildren() > 0) t.appendChild (rows, nullptr);
     return t;
 }
 
-juce::ValueTree SourcererProcessor::patternToTree (int p, const juce::File&)
+juce::ValueTree SourceweaverProcessor::patternToTree (int p, const juce::File&)
 {
     juce::ValueTree t ("Pattern");
     t.setProperty ("index", p, nullptr);
@@ -615,10 +672,10 @@ juce::ValueTree SourcererProcessor::patternToTree (int p, const juce::File&)
     return t;
 }
 
-juce::String SourcererProcessor::loadPatternTree (int p, const juce::ValueTree& tree)
+juce::String SourceweaverProcessor::loadPatternTree (int p, const juce::ValueTree& tree)
 {
     auto t = tree.hasType ("Pattern") ? tree : tree.getChildWithName ("Pattern");
-    if (! t.isValid()) return "This is not a Sourcerer pattern.";
+    if (! t.isValid()) return "This is not a Sourceweaver pattern.";
 
     engine.setTempo (p, (float) t.getProperty ("tempo", src::kDefaultTempo));
     const int q = src::findNoteLength (t.getProperty ("grid", "1/16").toString().toRawUTF8());
@@ -645,21 +702,34 @@ juce::String SourcererProcessor::loadPatternTree (int p, const juce::ValueTree& 
     return {};
 }
 
-juce::String SourcererProcessor::loadSourceTree (const juce::ValueTree& tree, const juce::File& loadedFrom)
+juce::String SourceweaverProcessor::loadSourceTree (const juce::ValueTree& tree, const juce::File& loadedFrom)
 {
     auto t = tree.hasType ("Source") ? tree : tree.getChildWithName ("Source");
-    if (! t.isValid()) return "This is not a Sourcerer Source.";
+    if (! t.isValid()) return "This is not a Sourceweaver Source.";
     missing.clear();
     for (int s = 0; s < src::kNumSlots; ++s) resetSlotInfo (s);
     for (const auto& slot : t)
         if (slot.hasType ("Slot")) loadSlotFromTree (slot, loadedFrom);
+
+    for (int r = 0; r < src::kNumRows; ++r) engine.setRowMidi (r, defaultRowMidi (r));
+    for (const auto& row : t.getChildWithName ("MidiRows"))
+    {
+        const int r = row.getProperty ("index", -1);
+        if (! juce::isPositiveAndBelow (r, src::kNumRows)) continue;
+        src::RowMidi m = defaultRowMidi (r);
+        m.output = (src::RowOutput) juce::jlimit (0, 3, (int) row.getProperty ("output", 0));
+        m.channel = row.getProperty ("channel", m.channel);
+        m.note = row.getProperty ("note", m.note);
+        m.length = row.getProperty ("length", m.length);
+        engine.setRowMidi (r, m);
+    }
     sendChangeMessage();
     return {};
 }
 
-juce::ValueTree SourcererProcessor::projectToTree (const juce::File& savedAs)
+juce::ValueTree SourceweaverProcessor::projectToTree (const juce::File& savedAs)
 {
-    juce::ValueTree t ("SourcererProject");
+    juce::ValueTree t ("SourceweaverProject");
     t.setProperty ("version", 1, nullptr);
     t.setProperty ("selectedPattern", engine.getSelectedPattern(), nullptr);
     t.setProperty ("masterVolume", engine.getMasterVolume(), nullptr);
@@ -674,9 +744,9 @@ juce::ValueTree SourcererProcessor::projectToTree (const juce::File& savedAs)
     return t;
 }
 
-juce::String SourcererProcessor::loadProjectTree (const juce::ValueTree& t, const juce::File& loadedFrom)
+juce::String SourceweaverProcessor::loadProjectTree (const juce::ValueTree& t, const juce::File& loadedFrom)
 {
-    if (! t.hasType ("SourcererProject")) return "This is not a Sourcerer project.";
+    if (! t.hasType ("SourceweaverProject") && ! t.hasType ("SourcererProject")) return "This is not a Sourceweaver project.";
     engine.setPlaying (false);
     engine.setMasterVolume ((float) t.getProperty ("masterVolume", 0.8f));
     engine.setSyncToHost ((bool) t.getProperty ("syncToHost", true));
@@ -704,50 +774,50 @@ juce::String SourcererProcessor::loadProjectTree (const juce::ValueTree& t, cons
     return {};
 }
 
-juce::String SourcererProcessor::saveToFile (const juce::ValueTree& t, const juce::File& file)
+juce::String SourceweaverProcessor::saveToFile (const juce::ValueTree& t, const juce::File& file)
 {
     const auto xml = t.createXml();
     if (xml == nullptr || ! xml->writeTo (file)) return "Could not save " + file.getFullPathName();
     return {};
 }
 
-juce::String SourcererProcessor::loadFile (const juce::File& file)
+juce::String SourceweaverProcessor::loadFile (const juce::File& file)
 {
     const auto xml = juce::XmlDocument::parse (file);
     if (xml == nullptr) return file.getFileName() + ": could not be read.";
     const auto t = juce::ValueTree::fromXml (*xml);
 
-    if (t.hasType ("SourcererProject"))
+    if (t.hasType ("SourceweaverProject") || t.hasType ("SourcererProject"))   // older files used the old name
     {
         const auto err = loadProjectTree (t, file);
         if (err.isEmpty()) projectFile = file;
         return err;
     }
-    if (t.hasType ("SourcererPattern") || t.hasType ("Pattern"))
+    if (t.hasType ("SourceweaverPattern") || t.hasType ("SourcererPattern") || t.hasType ("Pattern"))
     {
         history.begin();   // loading a pattern can be undone
         const auto err = loadPatternTree (engine.getSelectedPattern(), t);
         history.commit();
         return err;
     }
-    if (t.hasType ("SourcererSource") || t.hasType ("Source"))
+    if (t.hasType ("SourceweaverSource") || t.hasType ("SourcererSource") || t.hasType ("Source"))
         return loadSourceTree (t, file);
-    return file.getFileName() + ": not a Sourcerer file.";
+    return file.getFileName() + ": not a Sourceweaver file.";
 }
 
-void SourcererProcessor::newProject()
+void SourceweaverProcessor::newProject()
 {
-    loadProjectTree (juce::ValueTree ("SourcererProject"));
+    loadProjectTree (juce::ValueTree ("SourceweaverProject"));
     projectFile = juce::File();
 }
 
-void SourcererProcessor::getStateInformation (juce::MemoryBlock& dest)
+void SourceweaverProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
     if (const auto xml = projectToTree().createXml())
         copyXmlToBinary (*xml, dest);
 }
 
-void SourcererProcessor::setStateInformation (const void* data, int size)
+void SourceweaverProcessor::setStateInformation (const void* data, int size)
 {
     const auto xml = getXmlFromBinary (data, size);
     if (xml == nullptr) return;
@@ -759,7 +829,7 @@ void SourcererProcessor::setStateInformation (const void* data, int size)
         juce::MessageManager::callAsync ([this, t] { applyState (t); });
 }
 
-void SourcererProcessor::applyState (const juce::ValueTree& state)
+void SourceweaverProcessor::applyState (const juce::ValueTree& state)
 {
     loadProjectTree (state);
 }
@@ -767,5 +837,5 @@ void SourcererProcessor::applyState (const juce::ValueTree& state)
 //==============================================================================
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
-    return new SourcererProcessor();
+    return new SourceweaverProcessor();
 }

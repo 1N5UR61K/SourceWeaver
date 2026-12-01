@@ -1,4 +1,4 @@
-# Sourcerer
+# Sourceweaver
 
 A 32 × 32 grid sample sequencer. Columns = time (32 steps = 2 bars at 1/16), rows = sounds
 (32 sample slots, "the Source"). Full plan: `PLAN.md`.
@@ -9,7 +9,7 @@ A 32 × 32 grid sample sequencer. Columns = time (32 steps = 2 bars at 1/16), ro
   - *Random from folder tree*: picks 32 sounds at random from a folder and all its subfolders.
     *Re-roll* picks again from the same folder.
   - *Slice one long file*: cuts it into 32 equal pieces, saved as .wav files in
-    `Documents\Sourcerer\Waves\<name> slices\`.
+    `Documents\Sourceweaver\Waves\<name> slices\`.
   - You can also drop files or folders onto the window. Dropping onto a row loads from that row downwards.
   - Click a row name to hear it. Right-click or double-click it to load another sample or clear it.
 - **Draw:** click or drag on the grid to place steps, and right-click to erase.
@@ -64,15 +64,15 @@ A 32 × 32 grid sample sequencer. Columns = time (32 steps = 2 bars at 1/16), ro
   **Steps** (length 1–32, e.g. 12 or 24 for 3/4; steps after the end are shaded and kept).
   Undo history is per pattern and starts fresh when you switch.
 - **File** button: New / Open / Save / Save as project (`.srcproj`, everything), save/load a pattern (`.srcpat`)
-  and a Source (`.src`). Ctrl+S saves, Ctrl+O opens. Default folders: `Documents\Sourcerer\Projects`, `Patterns`,
+  and a Source (`.src`). Ctrl+S saves, Ctrl+O opens. Default folders: `Documents\Sourceweaver\Projects`, `Patterns`,
   `Sources`. You can also drop these files onto the window.
 - Files only point to your sound files (no audio inside). If you move a project folder together with its sounds,
-  they're still found. Sounds that can't be found show in **red**, and Sourcerer offers to search a folder for them.
+  they're still found. Sounds that can't be found show in **red**, and Sourceweaver offers to search a folder for them.
 - **In a DAW**: everything is saved inside the DAW project. **Sync** (on by default) follows the DAW's tempo,
   play/stop and song position (loops too). Turn it off to use each pattern's own tempo and the Play button.
 - **The standalone app** reopens exactly where you left it.
 - **Source → Slice longer samples to grid**: files longer than 1 step / 1 beat / 1 bar are cut into pieces of
-  that length that fill the next empty rows (saved in `Documents\Sourcerer\Waves`). Short sounds stay whole.
+  that length that fill the next empty rows (saved in `Documents\Sourceweaver\Waves`). Short sounds stay whole.
 
 ## Phase 5: generators
 - **Generate** (next to Source) opens a small live box for each generator. You hear the result while you move its
@@ -118,7 +118,7 @@ A 32 × 32 grid sample sequencer. Columns = time (32 steps = 2 bars at 1/16), ro
   - WAV: 44.1 or 48 kHz, 16 / 24 / 32-bit float, rendered faster than real time. *Ends cleanly* makes a perfect
     loop (sounds still ringing at the end are heard at the start); *Let sounds ring out* adds the tail.
   - MIDI: one track per row, named after its sound.
-- **Rec** (standalone app): records what you hear to `Documents\Sourcerer\Output`. Click again to stop.
+- **Rec** (standalone app): records what you hear to `Documents\Sourceweaver\Output`. Click again to stop.
 - **Guide** moved to the tool bar to make room.
 
 Not in yet: Mac and Linux builds. See `PLAN.md`, section 13.
@@ -130,4 +130,4 @@ cmake --build build/clang --config Release
 ctest --test-dir build/clang -C Release --output-on-failure
 ```
 `core/` is the JUCE-free engine, and `tools/` holds the offline render test (`source_render`) plus a headless
-plugin test (`SourcererPluginTest <input folder> <output folder>`). `plugin/` is the JUCE VST3 + Standalone.
+plugin test (`SourceweaverPluginTest <input folder> <output folder>`). `plugin/` is the JUCE VST3 + Standalone.

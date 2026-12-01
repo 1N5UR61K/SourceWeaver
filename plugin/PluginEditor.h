@@ -65,34 +65,34 @@ private:
     bool dragging = false;
 };
 
-class SourcererEditor;
+class SourceweaverEditor;
 
 /** MIDI Learn mode: covers the window, outlines the controls a knob can move, and links them. */
 class LearnOverlay : public juce::Component
 {
 public:
-    LearnOverlay (SourcererProcessor&, std::function<void()> onDone);
-    void setTargets (std::vector<std::pair<SourcererProcessor::LearnTarget, juce::Component*>> t) { targets = std::move (t); repaint(); }
+    LearnOverlay (SourceweaverProcessor&, std::function<void()> onDone);
+    void setTargets (std::vector<std::pair<SourceweaverProcessor::LearnTarget, juce::Component*>> t) { targets = std::move (t); repaint(); }
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void resized() override;
 
 private:
-    SourcererProcessor& proc;
-    std::vector<std::pair<SourcererProcessor::LearnTarget, juce::Component*>> targets;
+    SourceweaverProcessor& proc;
+    std::vector<std::pair<SourceweaverProcessor::LearnTarget, juce::Component*>> targets;
     juce::TextButton done { "Done" };
     juce::Rectangle<int> areaOf (juce::Component*) const;
 };
 
 //==============================================================================
-class SourcererEditor : public juce::AudioProcessorEditor,
+class SourceweaverEditor : public juce::AudioProcessorEditor,
                         public juce::FileDragAndDropTarget,
                         private juce::ChangeListener,
                         private juce::Timer
 {
 public:
-    explicit SourcererEditor (SourcererProcessor&);
-    ~SourcererEditor() override;
+    explicit SourceweaverEditor (SourceweaverProcessor&);
+    ~SourceweaverEditor() override;
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -130,7 +130,7 @@ private:
     int  lastQuantizeForTiming = -1;
     juce::Array<juce::File> expandDroppedFiles (const juce::StringArray& paths) const;
 
-    SourcererProcessor& proc;
+    SourceweaverProcessor& proc;
     look::LookAndFeel lnf;
 
     juce::TextButton playButton { "Play" };
@@ -170,7 +170,7 @@ private:
     void loadSourceFile();
     void afterLoad (const juce::String& error);
     void askAboutMissing();
-    void loadDroppedSourcererFile (const juce::File&);
+    void loadDroppedSourceweaverFile (const juce::File&);
 
     MutatePanel::State mutateState;
     src::CurveSettings curveSettings;
@@ -212,5 +212,5 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
     juce::TooltipWindow tooltips { this, 600 };
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SourcererEditor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SourceweaverEditor)
 };

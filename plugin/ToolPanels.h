@@ -17,7 +17,7 @@ public:
         bool offsetMode = false;
     };
 
-    MutatePanel (SourcererProcessor&, const src::Selection&, State&, std::function<void()> onClosed);
+    MutatePanel (SourceweaverProcessor&, const src::Selection&, State&, std::function<void()> onClosed);
     ~MutatePanel() override;
 
     void resized() override;
@@ -33,7 +33,7 @@ private:
     void loadSliders();
     src::MutateSettings& current() { return state.offsetMode ? state.offset : state.random; }
 
-    SourcererProcessor& proc;
+    SourceweaverProcessor& proc;
     src::Selection selection;
     State& state;
     std::function<void()> onClosed;
@@ -53,7 +53,7 @@ private:
 class CurvePanel : public juce::Component
 {
 public:
-    CurvePanel (SourcererProcessor&, const src::Area& area, src::CurveSettings&, const src::CellValue& cellTemplate,
+    CurvePanel (SourceweaverProcessor&, const src::Area& area, src::CurveSettings&, const src::CellValue& cellTemplate,
                 std::function<void()> onClosed);
     ~CurvePanel() override;
 
@@ -65,7 +65,7 @@ public:
 private:
     void apply();
 
-    SourcererProcessor& proc;
+    SourceweaverProcessor& proc;
     src::Area area;
     src::CurveSettings& settings;
     src::CellValue cellTemplate;
@@ -98,7 +98,7 @@ public:
         int length = src::kNumSteps;     // pattern length (columns used for rows / all sounds)
     };
 
-    GeneratorPanel (SourcererProcessor&, src::GenKind, src::GenSettings&, const Targets&, const src::CellValue& tmpl,
+    GeneratorPanel (SourceweaverProcessor&, src::GenKind, src::GenSettings&, const Targets&, const src::CellValue& tmpl,
                     std::function<void()> onClosed);
     ~GeneratorPanel() override;
 
@@ -136,7 +136,7 @@ private:
     void updateEnabled();
     src::GenTarget currentTarget() const;
 
-    SourcererProcessor& proc;
+    SourceweaverProcessor& proc;
     src::GenKind kind;
     src::GenSettings& settings;
     Targets targets;

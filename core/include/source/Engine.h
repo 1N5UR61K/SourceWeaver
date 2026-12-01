@@ -1,5 +1,5 @@
 #pragma once
-// Sourcerer sound engine (JUCE-free).
+// Sourceweaver sound engine (JUCE-free).
 //
 // Threading rules
 //  - "message thread" = the one GUI/editing thread. Everything marked [msg] must only be
@@ -63,6 +63,30 @@ struct SlotSettings
     float     start = 0.0f, end = 1.0f;        // trim, as a fraction of the file
     float     gainDb = 0.0f;
 };
+
+//==============================================================================
+/** What a row does when one of its steps plays. Auto = its sample if it has one, otherwise a MIDI note
+    (so with no samples loaded, Sourceweaver is a MIDI sequencer). */
+enum class RowOutput { automatic = 0, sample = 1, midi = 2, both = 3 };
+
+/** A row's MIDI note settings (used when the row sends MIDI). */
+struct RowMidi
+{
+    RowOutput output = RowOutput::automatic;
+    int   channel = 1;       // 1..16
+    int   note = 36;         // 0..127; the step's pitch is added in semitones
+    float length = 0.75f;    // note length as a fraction of the step (or repeat / stretch) length, 0.05..1
+};
+
+/** One MIDI message for the host, at a sample offset inside the last process() call. */
+struct MidiOutEvent
+{
+    int     offset = 0;
+    uint8_t status = 0, data1 = 0, data2 = 0;
+};
+
+constexpr int kMaxMidiOutEvents = 1024;   // per process() call
+constexpr int kMaxMidiNotes = 128;        // MIDI notes held at once
 
 //==============================================================================
 struct CellValue
@@ -198,6 +222,19 @@ public:
     void playNote (int slot, const CellValue& cell) noexcept;
     int  recordNote (int row, const CellValue& cell, CellValue* previous = nullptr) noexcept;
 
+    //--- MIDI out (rows without a sample, or set to MIDI) -------------------------
+    /** Per-row MIDI settings (any thread; values are clamped). Default: row r = note 36 + r, channel 1. */
+    void    setRowMidi (int row, const RowMidi&);
+    RowMidi getRowMidi (int row) const;
+    /** Whether a row sends MIDI notes / plays its sample right now (depends on Auto and whether it has a sample). */
+    bool    rowSendsMidi (int row) const;
+    bool    rowPlaysSample (int row) const;
+    /** The MIDI messages made by the last process() call (audio thread, right after process()). */
+    int     getNumMidiOut() const noexcept     { return numMidiOut; }
+    const MidiOutEvent* getMidiOut() const noexcept { return midiOut.data(); }
+    /** Ends every MIDI note at the start of the next block (any thread). */
+    void    allMidiNotesOff()                  { midiPanic.store (true); }
+    int     getNumHeldMidiNotes() const        { return heldMidiPublic.load(); }
     //--- info -----------------------------------------------------------------
     int  getNumActiveVoices() const        { return activeVoices.load(); }
     double getSampleRate() const           { return sampleRate; }
@@ -289,6 +326,26 @@ private:
     void scanStaleVoices (uint64_t epochAtStart) noexcept;
     float readRegion (const Voice& v, const float* data, double pos) const noexcept;
     float nextRandom01() noexcept;
+
+    struct HeldNote { bool on = false; uint8_t channel = 0, note = 0; int row = -1; long long remaining = 0; };
+    struct AtomicRowMidi
+    {
+        std::atomic<int> output { 0 }, channel { 1 }, note { 36 };
+        std::atomic<float> length { 0.75f };
+    };
+    void addMidi (uint8_t status, uint8_t d1, uint8_t d2) noexcept;
+    void startMidiNote (int row, const CellValue& c, long long gate) noexcept;
+    void endMidiNote (HeldNote& h) noexcept;
+    void endAllMidiNotes() noexcept;
+    void endDueMidiNotes() noexcept;
+    std::array<AtomicRowMidi, kNumRows> rowMidi;
+    std::array<MidiOutEvent, kMaxMidiOutEvents> midiOut {};
+    int numMidiOut = 0;
+    bool midiOutDone = false;              // the list belongs to the last process() call
+    int segmentOffset = 0;                 // where in the current process() call events land
+    std::array<HeldNote, kMaxMidiNotes> held {};
+    std::atomic<bool> midiPanic { false };
+    std::atomic<int>  heldMidiPublic { 0 };
 
     std::array<Pattern, kNumPatterns> patterns;
     std::array<std::atomic<float>, kNumPatterns> patTempo;

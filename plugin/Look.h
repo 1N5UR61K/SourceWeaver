@@ -15,6 +15,7 @@ const juce::Colour text         { 0xffd6dae2 };
 const juce::Colour textDim      { 0xff7d8594 };
 const juce::Colour accent       { 0xff3fd0c9 };
 const juce::Colour playhead     { 0x30ffffff };
+const juce::Colour midi         { 0xff5dff8a };
 
 /** Brightness = volume, colour tint = pitch (blue/purple below, teal at 0, orange above). */
 inline juce::Colour cellColour (const src::CellValue& c)

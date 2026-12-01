@@ -27,7 +27,7 @@ jobs:
         run: ${{ matrix.configure }}
 
       - name: Build
-        run: cmake --build build --config Release --target Sourcerer_VST3 Sourcerer_Standalone source_render --parallel 4
+        run: cmake --build build --config Release --target Sourceweaver_VST3 Sourceweaver_Standalone source_render --parallel 4
 
       - name: Offline audio test
         run: ctest --test-dir build -C Release --output-on-failure
@@ -36,7 +36,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist
-          ART=$(find build -type d -name "Sourcerer_artefacts" | head -1)
+          ART=$(find build -type d -name "Sourceweaver_artefacts" | head -1)
           cp -R "$ART"/Release/VST3/*.vst3 dist/
           cp -R "$ART"/Release/Standalone/* dist/
           cp README.md dist/
@@ -45,5 +45,5 @@ jobs:
       - name: Upload
         uses: actions/upload-artifact@v4
         with:
-          name: Sourcerer-${{ matrix.name }}
+          name: Sourceweaver-${{ matrix.name }}
           path: dist

@@ -5,22 +5,22 @@ FetchContent_Declare(JUCE
   GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(JUCE)
 
-juce_add_plugin(Sourcerer
+juce_add_plugin(Sourceweaver
   COMPANY_NAME "Strata Audio"
-  BUNDLE_ID com.strata-audio.sourcerer
+  BUNDLE_ID com.strata-audio.sourceweaver
   PLUGIN_MANUFACTURER_CODE Strt
-  PLUGIN_CODE Srcr
+  PLUGIN_CODE Swvr
   FORMATS VST3 Standalone
-  PRODUCT_NAME "Sourcerer"
+  PRODUCT_NAME "Sourceweaver"
   IS_SYNTH TRUE
   NEEDS_MIDI_INPUT TRUE
-  NEEDS_MIDI_OUTPUT FALSE
+  NEEDS_MIDI_OUTPUT TRUE
   IS_MIDI_EFFECT FALSE
   EDITOR_WANTS_KEYBOARD_FOCUS TRUE
   COPY_PLUGIN_AFTER_BUILD FALSE
-  VST3_CATEGORIES Instrument Sampler)
+  VST3_CATEGORIES Instrument Sampler Generator)
 
-target_sources(Sourcerer PRIVATE
+target_sources(Sourceweaver PRIVATE
   PluginProcessor.cpp
   PluginEditor.cpp
   GridView.cpp
@@ -28,13 +28,13 @@ target_sources(Sourcerer PRIVATE
   CellEditor.cpp
   SoundPanel.cpp ToolPanels.cpp PatternStrip.cpp PluginMidiExport.cpp)
 
-target_compile_definitions(Sourcerer PUBLIC
+target_compile_definitions(Sourceweaver PUBLIC
   JUCE_WEB_BROWSER=0
   JUCE_USE_CURL=0
   JUCE_VST3_CAN_REPLACE_VST2=0
   JUCE_DISPLAY_SPLASH_SCREEN=0)
 
-target_link_libraries(Sourcerer
+target_link_libraries(Sourceweaver
   PRIVATE
     source_core
     juce::juce_audio_utils

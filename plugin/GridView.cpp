@@ -13,7 +13,7 @@ bool inGrid (int r, int c) { return r >= 0 && r < kNumRows && c >= 0 && c < kNum
 src::CellValue& cellOf (src::CellGrid& g, int r, int c) { return g[(size_t) src::cellIndex (r, c)]; }
 } // namespace
 
-GridView::GridView (SourcererProcessor& p)
+GridView::GridView (SourceweaverProcessor& p)
     : proc (p)
 {
     setOpaque (true);
@@ -233,7 +233,7 @@ void GridView::placeCell (int row, int col)
     pat().set (row, col, c);
 
     // Let you hear what you just placed when the sequencer is stopped.
-    if (! proc.getEngine().isPlaying() && ! proc.isSlotEmpty (row))
+    if (! proc.getEngine().isPlaying() && (! proc.isSlotEmpty (row) || proc.rowSendsMidi (row)))
         proc.getEngine().audition (row, c.volume, c.pan, c.pitch);
 }
 

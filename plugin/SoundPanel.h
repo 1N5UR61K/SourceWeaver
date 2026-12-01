@@ -6,7 +6,7 @@
 class WaveformView : public juce::Component, public juce::SettableTooltipClient
 {
 public:
-    explicit WaveformView (SourcererProcessor&);
+    explicit WaveformView (SourceweaverProcessor&);
     void setSlot (int slot);
     std::function<void()> onTrimChanged;
 
@@ -20,7 +20,7 @@ private:
     void rebuildPeaks();
     float xFor (float fraction) const;
 
-    SourcererProcessor& proc;
+    SourceweaverProcessor& proc;
     int slot = 0;
     const src::SampleData* cachedSample = nullptr;
     int cachedWidth = 0;
@@ -33,7 +33,7 @@ private:
 class SoundPanel : public juce::Component
 {
 public:
-    explicit SoundPanel (SourcererProcessor&);
+    explicit SoundPanel (SourceweaverProcessor&);
 
     void setSlot (int slot);
     /** Several sounds: `main` is shown, and every change is applied to all of `all`. */
@@ -51,14 +51,15 @@ public:
     void resized() override;
 
 private:
-    enum class Field { playback, pitch, voices, overlapCount, gain, fadeIn, fadeOut };
+    enum class Field { playback, pitch, voices, overlapCount, gain, fadeIn, fadeOut,
+                       midiOutput, midiNote, midiChannel, midiLength };
     void push (Field);
     std::vector<int> slots { 0 };
     void setupChoice (juce::TextButton& a, juce::TextButton& b, int group, const char* tipA, const char* tipB);
     void setupSlider (juce::Slider& s, juce::Label& l, const juce::String& name, double lo, double hi, double step,
                       double skewMid, const juce::String& suffix, const juce::String& tip);
 
-    SourcererProcessor& proc;
+    SourceweaverProcessor& proc;
     int slot = 0;
     bool updating = false;
 
@@ -72,4 +73,15 @@ private:
     juce::Slider overlapCount, gain, fadeIn, fadeOut;
     juce::Label overlapLabel, gainLabel, fadeInLabel, fadeOutLabel;
     juce::Label help;
+
+    // MIDI sequencer: what this row sends when it has no sample (or is set to MIDI).
+    juce::Label midiHeader, outputLabel, noteLabel, channelLabel, lengthLabel;
+    juce::ComboBox output;
+    juce::Slider note, channel, length;
+    juce::TextButton layoutButton { "Note layout..." };
+    void showLayoutMenu();
+    void updateEnabled();
+public:
+    void setRowOutputForTest (int index) { output.setSelectedItemIndex (index, juce::sendNotificationSync); }
+    void setNoteForTest (int n) { note.setValue (n, juce::sendNotificationSync); }
 };

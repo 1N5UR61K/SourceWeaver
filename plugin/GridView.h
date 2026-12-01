@@ -17,7 +17,7 @@ public:
     static constexpr int kTimingRandomStretch = -3;
     static constexpr int kTimingRandomAny     = -4;
 
-    explicit GridView (SourcererProcessor&);
+    explicit GridView (SourceweaverProcessor&);
 
     void setTool (Tool t)               { tool = t; updateCursor(); repaint(); }
     Tool getTool() const                { return tool; }
@@ -91,7 +91,7 @@ private:
     void selectionChanged();
     void paintSelection (juce::Graphics&);
 
-    SourcererProcessor& proc;
+    SourceweaverProcessor& proc;
     src::Pattern& pat() { return proc.getEngine().getPattern(); }
 
     Tool tool = Tool::draw;

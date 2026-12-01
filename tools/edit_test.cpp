@@ -30,7 +30,7 @@ const CellValue& at (const CellGrid& g, int r, int c) { return g[(size_t) cellIn
 
 int main()
 {
-    std::printf ("Sourcerer editing tools test\n");
+    std::printf ("Sourceweaver editing tools test\n");
 
     // --- Pattern <-> grid round trip ------------------------------------------------
     {

@@ -8,13 +8,13 @@
 #include <array>
 
 /** Wraps the JUCE-free engine and owns the Source (sample slots + their names/files). */
-class SourcererProcessor : public juce::AudioProcessor,
+class SourceweaverProcessor : public juce::AudioProcessor,
                            public juce::ChangeBroadcaster,
                            private juce::Timer
 {
 public:
-    SourcererProcessor();
-    ~SourcererProcessor() override;
+    SourceweaverProcessor();
+    ~SourceweaverProcessor() override;
 
     //--- AudioProcessor -------------------------------------------------------
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
@@ -27,7 +27,7 @@ public:
 
     const juce::String getName() const override { return JucePlugin_Name; }
     bool acceptsMidi() const override { return true; }
-    bool producesMidi() const override { return false; }
+    bool producesMidi() const override { return true; }   // the MIDI sequencer's notes
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 0.0; }
 
@@ -48,7 +48,7 @@ public:
     bool isPatternEmpty (int index);
 
     //--- files: project (.srcproj), pattern (.srcpat), source (.src) -------------
-    static juce::File getUserFolder (const juce::String& sub);   // Documents/Sourcerer/<sub>, created if needed
+    static juce::File getUserFolder (const juce::String& sub);   // Documents/Sourceweaver/<sub>, created if needed
     juce::ValueTree projectToTree (const juce::File& savedAs = {});
     juce::ValueTree patternToTree (int pattern, const juce::File& savedAs = {});
     juce::ValueTree sourceToTree (const juce::File& savedAs = {});
@@ -58,9 +58,9 @@ public:
     juce::String loadSourceTree (const juce::ValueTree&, const juce::File& loadedFrom = {});
 
     juce::String saveToFile (const juce::ValueTree&, const juce::File&);
-    /** Reads any Sourcerer file and loads it (a pattern goes into the selected pattern, as one undo step). */
+    /** Reads any Sourceweaver file and loads it (a pattern goes into the selected pattern, as one undo step). */
     juce::String loadFile (const juce::File&);
-    static bool isSourcererFile (const juce::File& f) { return f.hasFileExtension ("srcproj;srcpat;src"); }
+    static bool isSourceweaverFile (const juce::File& f) { return f.hasFileExtension ("srcproj;srcpat;src"); }
     void newProject();
 
     juce::File getProjectFile() const      { return projectFile; }
@@ -79,7 +79,7 @@ public:
     void setSliceToGrid (SliceToGrid s) { sliceToGrid = s; }
     SliceToGrid getSliceToGrid() const  { return sliceToGrid; }
     /** The file itself, or (when slice-to-grid is on and it's longer than the chosen length) its slices,
-        saved as .wav files in Documents/Sourcerer/Waves. At most maxCount files. */
+        saved as .wav files in Documents/Sourceweaver/Waves. At most maxCount files. */
     juce::Array<juce::File> filesForSlots (const juce::File& file, int maxCount, juce::StringArray& errors,
                                            const juce::File& outputRoot = getSlicesFolder());
     double getSliceSeconds() const;
@@ -105,7 +105,7 @@ public:
         subfolders. Returns how many slots were filled. */
     int randomFromFolderTree (const juce::File& folder, juce::StringArray& errors);
     /** Cuts one long file into 32 equal slices, saves them as .wav files (in
-        Documents/Sourcerer/Waves) and loads them into the 32 rows. */
+        Documents/Sourceweaver/Waves) and loads them into the 32 rows. */
     int sliceFileIntoSource (const juce::File& file, juce::StringArray& errors,
                              const juce::File& outputRoot = getSlicesFolder());
     static juce::File getSlicesFolder();
@@ -123,6 +123,22 @@ public:
     static constexpr int kAutoRole = -2;
 
     void auditionSlot (int slot) { engine.audition (slot, 0.8f, 0.0f, 0.0f); }
+
+    //--- MIDI sequencer: rows without a sample (or set to MIDI) send notes ----------
+    static src::RowMidi defaultRowMidi (int row) { src::RowMidi m; m.note = 36 + row; return m; }
+    src::RowMidi getRowMidi (int row) const          { return engine.getRowMidi (row); }
+    void setRowMidi (int row, const src::RowMidi& m) { engine.setRowMidi (row, m); sendChangeMessage(); }
+    bool rowSendsMidi (int row) const                { return engine.rowSendsMidi (row); }
+    /** True when no row has a sample: Sourceweaver is purely a MIDI sequencer. */
+    bool isMidiOnly() const;
+    static juce::String noteName (int note)          { return juce::MidiMessage::getMidiNoteName (note, true, true, 3); }
+    /** "C1 · ch 1" for a MIDI row. */
+    juce::String rowMidiText (int row) const;
+    /** Note layouts for several rows at once (scale from a root note, or a General MIDI drum map). */
+    enum class NoteLayout { chromatic, major, minor, minorPentatonic, majorPentatonic, dorian, gmDrums };
+    static juce::StringArray noteLayoutNames();
+    void applyNoteLayout (const std::vector<int>& rows, NoteLayout, int lowestNote, int channel, bool highOnTop);
+    void sendAllNotesOff() { engine.allMidiNotesOff(); }
 
     //--- MIDI (Phase 6) ----------------------------------------------------------
     /** How incoming notes pick a row. Saved as preferences (for every project). */
@@ -178,7 +194,7 @@ public:
     juce::String renderPattern (int pattern, const ExportOptions&, juce::AudioBuffer<float>& out);
     juce::String exportWav (int pattern, const ExportOptions&, const juce::File&);
     juce::String exportMidi (int pattern, const juce::File&);
-    /** A ready-to-drag file in Documents/Sourcerer/Output (made fresh). */
+    /** A ready-to-drag file in Documents/Sourceweaver/Output (made fresh). */
     juce::File makeDragFile (int pattern, bool midi, juce::String& error);
     juce::String suggestedExportName (int pattern) const;
 
@@ -225,7 +241,7 @@ private:
     juce::uint32 lastCcEditMs = 0;
 
     // Recording the output.
-    juce::TimeSliceThread recThread { "Sourcerer recorder" };
+    juce::TimeSliceThread recThread { "Sourceweaver recorder" };
     std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> recWriterOwner;
     std::atomic<juce::AudioFormatWriter::ThreadedWriter*> recWriter { nullptr };
     std::atomic<int> recBusy { 0 };
@@ -250,6 +266,8 @@ private:
     juce::File projectFile;
     SliceToGrid sliceToGrid = SliceToGrid::off;
     std::vector<float> scratch;   // only used if a host gives us a mono output
+    juce::MidiBuffer midiOutBuffer;   // notes sent by the MIDI sequencer (reserved in prepareToPlay)
+    void collectMidiOut (int offset) noexcept;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SourcererProcessor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SourceweaverProcessor)
 };

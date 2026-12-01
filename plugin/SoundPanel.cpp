@@ -1,10 +1,10 @@
-﻿#include "SoundPanel.h"
+#include "SoundPanel.h"
 #include "Look.h"
 
 #include <algorithm>
 
 //==============================================================================
-WaveformView::WaveformView (SourcererProcessor& p) : proc (p)
+WaveformView::WaveformView (SourceweaverProcessor& p) : proc (p)
 {
     setTooltip ("Drag the two handles to trim where the sound starts and ends.\n"
                 "Double-click to reset to the whole file.");
@@ -61,7 +61,9 @@ void WaveformView::paint (juce::Graphics& g)
     {
         g.setColour (look::textDim);
         g.setFont (juce::FontOptions (13.0f));
-        g.drawText ("No sound in this row", getLocalBounds(), juce::Justification::centred);
+        g.drawText (proc.rowSendsMidi (slot) ? "No sample: this row sends MIDI " + proc.rowMidiText (slot)
+                                             : juce::String ("No sound in this row"),
+                    getLocalBounds(), juce::Justification::centred);
         return;
     }
 
@@ -134,7 +136,7 @@ void WaveformView::mouseDoubleClick (const juce::MouseEvent&)
 }
 
 //==============================================================================
-SoundPanel::SoundPanel (SourcererProcessor& p) : proc (p), wave (p)
+SoundPanel::SoundPanel (SourceweaverProcessor& p) : proc (p), wave (p)
 {
     title.setColour (juce::Label::textColourId, look::text);
     title.setFont (juce::FontOptions (15.0f, juce::Font::bold));
@@ -179,6 +181,47 @@ SoundPanel::SoundPanel (SourcererProcessor& p) : proc (p), wave (p)
     fadeIn.setDoubleClickReturnValue (true, 0.0);
     fadeOut.setDoubleClickReturnValue (true, 0.0);
     overlapCount.setDoubleClickReturnValue (true, 4.0);
+
+    // MIDI section.
+    midiHeader.setText ("MIDI NOTE OUT", juce::dontSendNotification);
+    midiHeader.setColour (juce::Label::textColourId, look::text);
+    midiHeader.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+    addAndMakeVisible (midiHeader);
+    for (auto [l, txt] : { std::pair<juce::Label*, const char*> { &outputLabel, "Output" } })
+    {
+        l->setText (txt, juce::dontSendNotification);
+        l->setColour (juce::Label::textColourId, look::textDim);
+        addAndMakeVisible (*l);
+    }
+    output.addItemList ({ "Auto (sample, or MIDI if empty)", "Sample only", "MIDI note only", "Sample + MIDI note" }, 1);
+    output.setTooltip ("What this row plays.\nAuto: its sample, or a MIDI note when the row has no sample.\n"
+                       "With no samples loaded at all, Sourceweaver is a MIDI sequencer.");
+    output.onChange = [this] { push (Field::midiOutput); };
+    addAndMakeVisible (output);
+
+    setupSlider (note, noteLabel, "Note", 0, 127, 1, 0, "",
+                 "The MIDI note this row sends. Each step's pitch is added in semitones.");
+    note.textFromValueFunction = [] (double v) { return SourceweaverProcessor::noteName ((int) v) + "  (" + juce::String ((int) v) + ")"; };
+    note.valueFromTextFunction = [] (const juce::String& s)
+    {
+        const auto t = s.trim();
+        if (t.containsOnly ("0123456789")) return t.getDoubleValue();
+        for (int n = 0; n < 128; ++n)
+            if (SourceweaverProcessor::noteName (n).equalsIgnoreCase (t.upToFirstOccurrenceOf (" ", false, false))) return (double) n;
+        return 60.0;
+    };
+    note.setTextBoxStyle (juce::Slider::TextBoxRight, false, 74, 20);
+    setupSlider (channel, channelLabel, "Channel", 1, 16, 1, 0, "", "The MIDI channel this row sends on (1-16).");
+    setupSlider (length, lengthLabel, "Length", 5, 100, 1, 0, " %",
+                 "How long each note is held, as a part of its step (or of its repeat / stretch).");
+    note.onValueChange    = [this] { push (Field::midiNote); };
+    channel.onValueChange = [this] { push (Field::midiChannel); };
+    length.onValueChange  = [this] { push (Field::midiLength); };
+    length.setDoubleClickReturnValue (true, 75.0);
+
+    layoutButton.setTooltip ("Set the notes of the selected rows in one go: a scale from this row's note, or a drum map.");
+    layoutButton.onClick = [this] { showLayoutMenu(); };
+    addAndMakeVisible (layoutButton);
 
     help.setText ("Click a row name on the left to choose which sound these settings are for.",
                   juce::dontSendNotification);
@@ -266,13 +309,85 @@ void SoundPanel::refresh()
     gain.setValue (set.gainDb, juce::dontSendNotification);
     fadeIn.setValue (set.fadeInMs, juce::dontSendNotification);
     fadeOut.setValue (set.fadeOutMs, juce::dontSendNotification);
+    const auto m = proc.getRowMidi (slot);
+    output.setSelectedItemIndex ((int) m.output, juce::dontSendNotification);
+    note.setValue (m.note, juce::dontSendNotification);
+    channel.setValue (m.channel, juce::dontSendNotification);
+    length.setValue (juce::roundToInt (m.length * 100.0f), juce::dontSendNotification);
+    updateEnabled();
     updating = false;
     wave.repaint();
+}
+
+void SoundPanel::updateEnabled()
+{
+    // Grey out what this row doesn't use right now.
+    const bool midi = proc.rowSendsMidi (slot);
+    const bool sample = proc.getEngine().rowPlaysSample (slot) && ! proc.isSlotEmpty (slot);
+    for (juce::Component* c : { (juce::Component*) &oneShot, (juce::Component*) &loop, (juce::Component*) &tape,
+                                (juce::Component*) &independent, (juce::Component*) &gain, (juce::Component*) &fadeIn,
+                                (juce::Component*) &fadeOut, (juce::Component*) &playbackLabel, (juce::Component*) &pitchLabel,
+                                (juce::Component*) &gainLabel, (juce::Component*) &fadeInLabel, (juce::Component*) &fadeOutLabel })
+        c->setAlpha (sample ? 1.0f : 0.4f);
+    for (juce::Component* c : { (juce::Component*) &note, (juce::Component*) &channel, (juce::Component*) &length,
+                                (juce::Component*) &noteLabel, (juce::Component*) &channelLabel, (juce::Component*) &lengthLabel })
+        c->setAlpha (midi ? 1.0f : 0.4f);
+    midiHeader.setText (midi ? "MIDI NOTE OUT  -  sending " + proc.rowMidiText (slot) : juce::String ("MIDI NOTE OUT  -  off for this row"),
+                        juce::dontSendNotification);
+    midiHeader.setColour (juce::Label::textColourId, midi ? look::accent : look::textDim);
+}
+
+void SoundPanel::showLayoutMenu()
+{
+    static bool highOnTop = false;
+    std::vector<int> rows = slots;
+    if (rows.size() <= 1) { rows.clear(); for (int r = slot; r < src::kNumRows; ++r) rows.push_back (r); }
+    std::sort (rows.begin(), rows.end());
+
+    const auto m = proc.getRowMidi (slot);
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Rows " + juce::String (rows.front() + 1) + "-" + juce::String (rows.back() + 1)
+                           + (slots.size() > 1 ? " (selected)" : " (this row down)") + ", from " + SourceweaverProcessor::noteName (m.note)
+                           + ", channel " + juce::String (m.channel));
+    const auto names = SourceweaverProcessor::noteLayoutNames();
+    for (int i = 0; i < names.size(); ++i) menu.addItem (i + 1, names[i]);
+    menu.addSeparator();
+    menu.addItem (100, "High notes at the top", true, highOnTop);
+    menu.addItem (101, "Send All Notes Off (stuck notes)");
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&layoutButton),
+                        [this, rows, m] (int r)
+                        {
+                            if (r == 100) { highOnTop = ! highOnTop; showLayoutMenu(); return; }
+                            if (r == 101) { proc.sendAllNotesOff(); return; }
+                            if (r <= 0) return;
+                            proc.applyNoteLayout (rows, (SourceweaverProcessor::NoteLayout) (r - 1), m.note, m.channel, highOnTop);
+                            refresh();
+                        });
 }
 
 void SoundPanel::push (Field field)
 {
     if (updating) return;
+    if (field == Field::midiOutput || field == Field::midiNote || field == Field::midiChannel || field == Field::midiLength)
+    {
+        for (int s : slots)
+        {
+            auto m = proc.getRowMidi (s);
+            switch (field)
+            {
+                case Field::midiOutput:  m.output = (src::RowOutput) juce::jmax (0, output.getSelectedItemIndex()); break;
+                case Field::midiNote:    m.note = (int) note.getValue(); break;
+                case Field::midiChannel: m.channel = (int) channel.getValue(); break;
+                case Field::midiLength:  m.length = (float) length.getValue() / 100.0f; break;
+                default: break;
+            }
+            proc.setRowMidi (s, m);
+        }
+        if (field == Field::midiNote) proc.auditionSlot (slot);
+        updateEnabled();
+        wave.repaint();
+        return;
+    }
     // Only the setting that changed is copied to every selected sound; their other settings stay their own.
     for (int s : slots)
     {
@@ -335,6 +450,22 @@ void SoundPanel::resized()
     sliderRow (gainLabel, gain);
     sliderRow (fadeInLabel, fadeIn);
     sliderRow (fadeOutLabel, fadeOut);
+    area.removeFromTop (10);
+    {
+        auto row = area.removeFromTop (20);
+        midiHeader.setBounds (row);
+    }
+    area.removeFromTop (4);
+    {
+        auto row = area.removeFromTop (26);
+        outputLabel.setBounds (row.removeFromLeft (64));
+        output.setBounds (row);
+        area.removeFromTop (6);
+    }
+    sliderRow (noteLabel, note);
+    sliderRow (channelLabel, channel);
+    sliderRow (lengthLabel, length);
+    layoutButton.setBounds (area.removeFromTop (26).withTrimmedLeft (64));
     area.removeFromTop (8);
     help.setBounds (area.removeFromTop (48));
 }

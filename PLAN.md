@@ -1,4 +1,4 @@
-# Sourcerer — Build Plan v1.1
+# Sourceweaver — Build Plan v1.1
 
 Written 2026-11-29 from the user's briefing (`2.txt`) and the follow-up answers.
 This is the master plan to hand to Claude Code. Later we'll bring in Strata FX, and the instrument and FX
@@ -28,7 +28,7 @@ A sample sequencer built on a **32 × 32 grid** (changed from 64 × 64 on 2026-1
 - Uses: glitchy percussion, slow ambient textures, wave sequences, additive/granular-style tone clouds.
 
 ### Name
-**Sourcerer** (sorcerer + source), chosen 2026-11-29. Do a quick check that no existing plugin uses the name
+**Sourceweaver** (sorcerer + source), chosen 2026-11-29. Do a quick check that no existing plugin uses the name
 before any public release.
 
 ---
@@ -113,7 +113,7 @@ Create a Source in 4 ways (with sample audition while browsing):
 1. **Add files** → fill the first free slots.
 2. **Add folder** → every .wav in the folder fills the free slots.
 3. **Random from folder tree** → scan the folder and its subfolders, then pick 32 at random (replaces the whole Source; a "Re-roll" menu item picks again from the same folder).
-4. **Slice one long file** → cut it into 32 equal slices, saved as .wav files (in `Documents/Sourcerer/Waves/<name> slices/`) and assigned to the 32 slots.
+4. **Slice one long file** → cut it into 32 equal slices, saved as .wav files (in `Documents/Sourceweaver/Waves/<name> slices/`) and assigned to the 32 slots.
 
 **"Slice longer samples to grid"** is a checkbox for options 1–3. Any sample longer than a chosen length (1 step /
 1 beat / 1 bar of the current grid) is cut into slices of that length, and the slices fill the following free slots
@@ -255,7 +255,7 @@ All generators are deterministic per seed, with a "Roll" button for a new one (s
 2. MIDI channels 1–16 address **rows**, with 2 banks reaching all 32.
 3. Pitch range ±24 semitones.
 4. Patterns are **shortenable** (1–32 columns per pattern).
-5. Name: **Sourcerer**.
+5. Name: **Sourceweaver**.
 6. Formats: VST3, AU, Standalone; Windows first, then Mac and Linux. No AAX.
 7. Grid is **32 × 32** (32 sounds × 32 steps), not 64 × 64.
 8. Tempo is a number box (drag / scroll / type), not a slider.
@@ -295,6 +295,6 @@ All generators are deterministic per seed, with a "Roll" button for a new one (s
     - MIDI settings are preferences kept for all projects; MIDI Learn links are saved with the project/DAW state.
     - Export WAV "ends cleanly" renders the pattern twice and keeps the second pass, so it loops seamlessly.
     - Export MIDI: note mode uses the row's note; channel mode uses the row's channel and the step's pitch.
-    - Drag & drop files are made in Documents/Sourcerer/Output.
+    - Drag & drop files are made in Documents/Sourceweaver/Output.
     - The Rec button exists in the standalone app only.
     - Default window: 1220×800.

@@ -14,12 +14,13 @@ juce::String CellEditor::describeTiming (int index, int quantizeIndex)
     return s;
 }
 
-CellEditor::CellEditor (SourcererProcessor& p, int r, int c)
+CellEditor::CellEditor (SourceweaverProcessor& p, int r, int c)
     : proc (p), row (r), col (c), original (p.getEngine().getPattern().get (r, c))
 {
     proc.getHistory().begin();
 
-    const auto name = proc.isSlotEmpty (row) ? juce::String ("(empty slot)") : proc.getSlotName (row);
+    const auto name = ! proc.isSlotEmpty (row) ? proc.getSlotName (row)
+                    : proc.rowSendsMidi (row) ? "MIDI " + proc.rowMidiText (row) : juce::String ("(empty slot)");
     title.setText ("Row " + juce::String (row + 1) + "  " + name + "   |   Step " + juce::String (col + 1),
                    juce::dontSendNotification);
     title.setColour (juce::Label::textColourId, look::text);
@@ -101,7 +102,7 @@ void CellEditor::push()
 
 void CellEditor::play (const src::CellValue& v)
 {
-    if (! proc.isSlotEmpty (row))
+    if (! proc.isSlotEmpty (row) || proc.rowSendsMidi (row))
         proc.getEngine().audition (row, v.volume, v.pan, v.pitch);
 }
 

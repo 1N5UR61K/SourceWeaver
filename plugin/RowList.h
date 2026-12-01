@@ -10,7 +10,7 @@
 class RowList : public juce::Component, public juce::SettableTooltipClient
 {
 public:
-    explicit RowList (SourcererProcessor&);
+    explicit RowList (SourceweaverProcessor&);
 
     /** Keeps the rows lined up with the grid. */
     void setLayout (float originY, float cellSize);
@@ -34,7 +34,7 @@ public:
     void mouseExit (const juce::MouseEvent&) override;
 
 private:
-    SourcererProcessor& proc;
+    SourceweaverProcessor& proc;
     float top = 0.0f, cell = 10.0f;
     int hoverRow = -1;
     int selectedRow = 0;

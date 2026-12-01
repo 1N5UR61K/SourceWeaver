@@ -1,6 +1,6 @@
 # Headless test of the plugin classes (Source functions, undo/redo, window drawing).
-juce_add_console_app(SourcererPluginTest PRODUCT_NAME "SourcererPluginTest")
-target_sources(SourcererPluginTest PRIVATE
+juce_add_console_app(SourceweaverPluginTest PRODUCT_NAME "SourceweaverPluginTest")
+target_sources(SourceweaverPluginTest PRIVATE
   main.cpp
   ../../plugin/PluginProcessor.cpp
   ../../plugin/PluginEditor.cpp
@@ -8,9 +8,9 @@ target_sources(SourcererPluginTest PRIVATE
   ../../plugin/RowList.cpp
   ../../plugin/CellEditor.cpp
   ../../plugin/SoundPanel.cpp ../../plugin/ToolPanels.cpp ../../plugin/PatternStrip.cpp ../../plugin/PluginMidiExport.cpp)
-target_include_directories(SourcererPluginTest PRIVATE ../../plugin)
-target_compile_definitions(SourcererPluginTest PRIVATE
+target_include_directories(SourceweaverPluginTest PRIVATE ../../plugin)
+target_compile_definitions(SourceweaverPluginTest PRIVATE
   JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1 JUCE_MODAL_LOOPS_PERMITTED=1
-  JucePlugin_Name="Sourcerer")
-target_link_libraries(SourcererPluginTest PRIVATE
+  JucePlugin_Name="Sourceweaver")
+target_link_libraries(SourceweaverPluginTest PRIVATE
   source_core juce::juce_audio_utils juce::juce_recommended_config_flags)

@@ -9,7 +9,7 @@
 class PatternStrip : public juce::Component, public juce::SettableTooltipClient, private juce::Timer
 {
 public:
-    explicit PatternStrip (SourcererProcessor&);
+    explicit PatternStrip (SourceweaverProcessor&);
 
     /** Called after anything changed a pattern (so the window can refresh). */
     std::function<void()> onChanged;
@@ -29,7 +29,7 @@ private:
     juce::Rectangle<float> boxFor (int index) const;
     int indexAt (juce::Point<float>) const;
 
-    SourcererProcessor& proc;
+    SourceweaverProcessor& proc;
     bool hasClip = false;
     juce::ValueTree clip;
 };

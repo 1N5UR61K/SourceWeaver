@@ -7,7 +7,7 @@
 class CellEditor : public juce::Component
 {
 public:
-    CellEditor (SourcererProcessor&, int row, int col);
+    CellEditor (SourceweaverProcessor&, int row, int col);
     ~CellEditor() override;   // records one undo step for everything changed in the pop-up
 
     /** "1/64   repeat x4" etc., relative to the current grid. -1 = grid. */
@@ -21,7 +21,7 @@ private:
     void push();
     void play (const src::CellValue&);
 
-    SourcererProcessor& proc;
+    SourceweaverProcessor& proc;
     int row, col;
     src::CellValue original;
 

@@ -1,9 +1,10 @@
 #include "RowList.h"
 #include "Look.h"
 
-RowList::RowList (SourcererProcessor& p) : proc (p)
+RowList::RowList (SourceweaverProcessor& p) : proc (p)
 {
-    setTooltip ("The Source: one sample per row.\nClick a name to hear it and show its settings on the right.\n"
+    setTooltip ("The Source: one sample per row. A row without a sample sends a MIDI note instead (shown in green).\n"
+                "Click a name to hear it and show its settings on the right.\n"
                 "Ctrl-click adds or removes rows, Shift-click selects a range: the settings on the right\n"
                 "then change all the selected sounds at once.\n"
                 "Double-click or right-click to load or clear a sample. You can also drop audio files here.");
@@ -79,7 +80,8 @@ void RowList::paint (juce::Graphics& g)
         }
         auto nameArea = area.withTrimmedLeft (24.0f);
         const auto role = proc.getDrumRole (row);
-        if (! empty && role != src::DrumRole::none)
+        const bool midiRow = proc.rowSendsMidi (row);
+        if ((! empty || midiRow) && role != src::DrumRole::none)
         {
             // A small tag with the drum role the Drum generator will use (set by hand = brighter).
             static const char* tags[] = { "K", "S", "Cl", "CH", "OH", "Cy", "Rim", "Cb", "Sh", "LT", "MT", "HT", "Pc" };
@@ -87,8 +89,16 @@ void RowList::paint (juce::Graphics& g)
             g.drawText (tags[(int) role], nameArea.removeFromRight (24.0f), juce::Justification::centredRight, false);
             nameArea.removeFromRight (2.0f);
         }
+        if (empty && midiRow)
+        {
+            // MIDI sequencer row: shows the note and channel it sends.
+            g.setColour (look::midi);
+            g.drawText (proc.rowMidiText (row), nameArea, juce::Justification::centredLeft, true);
+            continue;
+        }
         g.setColour (empty ? look::textDim.withAlpha (0.5f) : look::text);
-        g.drawText (empty ? juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x94")) : proc.getSlotName (row),
+        g.drawText (empty ? juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x94")) : proc.getSlotName (row)
+                              + (midiRow ? juce::String (juce::CharPointer_UTF8 (" + \xe2\x99\xaa")) : juce::String()),
                     nameArea, juce::Justification::centredLeft, true);
     }
 }
@@ -103,7 +113,8 @@ void RowList::mouseDown (const juce::MouseEvent& e)
         juce::PopupMenu m;
         m.addSectionHeader ("Row " + juce::String (row + 1));
         m.addItem (1, "Load sample...");
-        m.addItem (2, "Listen", ! proc.isSlotEmpty (row));
+        m.addItem (2, proc.isSlotEmpty (row) && proc.rowSendsMidi (row) ? "Play its MIDI note" : "Listen",
+                   ! proc.isSlotEmpty (row) || proc.rowSendsMidi (row));
         m.addItem (3, "Clear this slot", ! proc.isSlotEmpty (row));
 
         // Drum role (for Generate > Drum pattern). Applies to all selected rows if this one is selected.
@@ -129,7 +140,7 @@ void RowList::mouseDown (const juce::MouseEvent& e)
                              if (result == 3) proc.clearSlot (row);
                              if (result >= 100 && result < 102 + src::kNumDrumRoles)
                              {
-                                 const int role = result == 100 ? SourcererProcessor::kAutoRole : result == 101 ? -1 : result - 102;
+                                 const int role = result == 100 ? SourceweaverProcessor::kAutoRole : result == 101 ? -1 : result - 102;
                                  for (int r : rows) proc.setDrumRoleOverride (r, role);
                                  repaint();
                              }
@@ -171,20 +182,20 @@ void RowList::mouseDown (const juce::MouseEvent& e)
     setSelectedRow (row);
     if (onSelect) onSelect (row);
 
-    if (proc.isSlotEmpty (row))
+    if (proc.isSlotEmpty (row) && ! proc.rowSendsMidi (row))
     {
         if (onLoadRequest) onLoadRequest (row);
     }
     else
     {
-        proc.auditionSlot (row);
+        proc.auditionSlot (row);   // a sample, or a MIDI row's note
     }
 }
 
 void RowList::mouseDoubleClick (const juce::MouseEvent& e)
 {
     const int row = rowAt (e.position.y);
-    if (row >= 0 && ! proc.isSlotEmpty (row) && onLoadRequest)
+    if (row >= 0 && onLoadRequest)
         onLoadRequest (row);
 }
 

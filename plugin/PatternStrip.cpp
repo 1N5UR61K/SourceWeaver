@@ -6,7 +6,7 @@ namespace
 constexpr float kLabelWidth = 62.0f;
 }
 
-PatternStrip::PatternStrip (SourcererProcessor& p) : proc (p)
+PatternStrip::PatternStrip (SourceweaverProcessor& p) : proc (p)
 {
     setTooltip ("The 16 patterns. Click one to show and edit it. While playing, it starts when the current\n"
                 "pattern reaches its end (the button blinks until then).\n"

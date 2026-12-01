@@ -26,7 +26,7 @@ void styleTitle (juce::Label& l, const juce::String& text)
 } // namespace
 
 //==============================================================================
-MutatePanel::MutatePanel (SourcererProcessor& p, const src::Selection& sel, State& s, std::function<void()> closed)
+MutatePanel::MutatePanel (SourceweaverProcessor& p, const src::Selection& sel, State& s, std::function<void()> closed)
     : proc (p), selection (sel.orAll()), state (s), onClosed (std::move (closed))
 {
     proc.getHistory().begin();
@@ -177,7 +177,7 @@ void MutatePanel::resized()
 void MutatePanel::paint (juce::Graphics& g) { g.fillAll (look::panel); }
 
 //==============================================================================
-CurvePanel::CurvePanel (SourcererProcessor& p, const src::Area& a, src::CurveSettings& s, const src::CellValue& tmpl,
+CurvePanel::CurvePanel (SourceweaverProcessor& p, const src::Area& a, src::CurveSettings& s, const src::CellValue& tmpl,
                         std::function<void()> closed)
     : proc (p), area (a), settings (s), cellTemplate (tmpl), onClosed (std::move (closed))
 {
@@ -332,7 +332,7 @@ juce::String GeneratorPanel::titleFor (src::GenKind k)
     return {};
 }
 
-GeneratorPanel::GeneratorPanel (SourcererProcessor& p, src::GenKind k, src::GenSettings& s, const Targets& t,
+GeneratorPanel::GeneratorPanel (SourceweaverProcessor& p, src::GenKind k, src::GenSettings& s, const Targets& t,
                                 const src::CellValue& tmpl, std::function<void()> closed)
     : proc (p), kind (k), settings (s), targets (t), cellTemplate (tmpl), onClosed (std::move (closed))
 {

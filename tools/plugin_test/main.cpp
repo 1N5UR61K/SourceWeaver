@@ -1,5 +1,5 @@
-// Headless test of the Sourcerer plugin classes.
-// Usage: SourcererPluginTest <folder with long.wav and tree/> <output folder>
+// Headless test of the Sourceweaver plugin classes.
+// Usage: SourceweaverPluginTest <folder with long.wav and tree/> <output folder>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
@@ -12,7 +12,7 @@ void check (bool ok, const juce::String& what)
     std::printf ("  [%s] %s\n", ok ? " ok " : "FAIL", what.toRawUTF8());
     if (! ok) ++failures;
 }
-int countLoaded (SourcererProcessor& p)
+int countLoaded (SourceweaverProcessor& p)
 {
     int n = 0;
     for (int s = 0; s < src::kNumSlots; ++s) n += p.isSlotEmpty (s) ? 0 : 1;
@@ -22,12 +22,12 @@ int countLoaded (SourcererProcessor& p)
 
 int main (int argc, char** argv)
 {
-    if (argc < 3) { std::printf ("usage: SourcererPluginTest <input folder> <output folder>\n"); return 2; }
+    if (argc < 3) { std::printf ("usage: SourceweaverPluginTest <input folder> <output folder>\n"); return 2; }
     juce::ScopedJuceInitialiser_GUI gui;
     const juce::File in { juce::String (argv[1]) }, out { juce::String (argv[2]) };
     out.createDirectory();
 
-    SourcererProcessor proc;
+    SourceweaverProcessor proc;
     proc.prepareToPlay (48000.0, 256);
     juce::StringArray errors;
 
@@ -143,7 +143,7 @@ int main (int argc, char** argv)
         pat.clear();
         h.clearHistory();
         std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
-        auto& grid = dynamic_cast<SourcererEditor&> (*ed).getGrid();
+        auto& grid = dynamic_cast<SourceweaverEditor&> (*ed).getGrid();
         const auto activeCount = [&pat]
         {
             int n = 0;
@@ -268,7 +268,7 @@ int main (int argc, char** argv)
         ed->setSize (1220, 800);
         src::Selection shown;
         shown.addArea ({ 0, 8, 5, 8 });
-        dynamic_cast<SourcererEditor&> (*ed).getGrid().setSelection (shown);
+        dynamic_cast<SourceweaverEditor&> (*ed).getGrid().setSelection (shown);
         auto img = ed->createComponentSnapshot (ed->getLocalBounds());
         juce::PNGImageFormat png;
         auto pngFile = out.getChildFile ("window.png");
@@ -331,7 +331,7 @@ int main (int argc, char** argv)
         {
             juce::MemoryBlock state;
             proc.getStateInformation (state);
-            SourcererProcessor other;
+            SourceweaverProcessor other;
             other.prepareToPlay (48000.0, 256);
             other.setStateInformation (state.getData(), (int) state.getSize());
             check (other.getEngine().getPattern (3).get (5, 7).active && ! other.isSlotEmpty (0)
@@ -365,7 +365,7 @@ int main (int argc, char** argv)
         // Pattern file into another pattern (one undo step).
         const auto patFile = dir.getChildFile ("p4.srcpat");
         {
-            juce::ValueTree t ("SourcererPattern");
+            juce::ValueTree t ("SourceweaverPattern");
             t.appendChild (proc.patternToTree (3, patFile), nullptr);
             proc.saveToFile (t, patFile);
         }
@@ -378,7 +378,7 @@ int main (int argc, char** argv)
         // Source file.
         const auto srcFile = dir.getChildFile ("kit.src");
         {
-            juce::ValueTree t ("SourcererSource");
+            juce::ValueTree t ("SourceweaverSource");
             t.appendChild (proc.sourceToTree (srcFile), nullptr);
             proc.saveToFile (t, srcFile);
         }
@@ -391,7 +391,7 @@ int main (int argc, char** argv)
         proc.clearSource();
         proc.selectPattern (0);
         eng.setTempo (120.0f);
-        proc.setSliceToGrid (SourcererProcessor::SliceToGrid::beat);
+        proc.setSliceToGrid (SourceweaverProcessor::SliceToGrid::beat);
         juce::StringArray errs;
         const int n = proc.addFiles ({ in.getChildFile ("long.wav") }, errs);
         std::unique_ptr<juce::AudioFormatReader> rd (juce::WavAudioFormat().createReaderFor (in.getChildFile ("long.wav").createInputStream().release(), true));
@@ -402,7 +402,7 @@ int main (int argc, char** argv)
         check (n == expected && countLoaded (proc) == expected && first != nullptr && first->numFrames == beatFrames,
                "slice to grid: a " + juce::String (rd->lengthInSamples / rd->sampleRate, 1) + " s file becomes "
                    + juce::String (n) + " one-beat slices");
-        proc.setSliceToGrid (SourcererProcessor::SliceToGrid::off);
+        proc.setSliceToGrid (SourceweaverProcessor::SliceToGrid::off);
         proc.clearSource();
         proc.addFiles ({ in.getChildFile ("long.wav") }, errs);
         check (countLoaded (proc) == 1, "slice to grid off: the file loads whole");
@@ -435,7 +435,7 @@ int main (int argc, char** argv)
         // Saved with the project.
         const auto projFile = dir.getChildFile ("gen.srcproj");
         proc.saveToFile (proc.projectToTree (projFile), projFile);
-        proc.setDrumRoleOverride (4, SourcererProcessor::kAutoRole);
+        proc.setDrumRoleOverride (4, SourceweaverProcessor::kAutoRole);
         proc.loadFile (projFile);
         check (proc.getDrumRole (4) == src::DrumRole::none && proc.isDrumRoleSetByHand (4) && proc.getDrumRole (0) == src::DrumRole::kick,
                "drum roles: saved and loaded with the project");
@@ -601,22 +601,22 @@ int main (int argc, char** argv)
         check (h.canUndo(), "MIDI knobs: knob moves are one Undo step");
 
         // MIDI Learn: the next knob moved is linked; saved with the project.
-        proc.learn (SourcererProcessor::LearnTarget::volume);
+        proc.learn (SourceweaverProcessor::LearnTarget::volume);
         proc.handleControlChange (1, 21, 10);
         proc.handleControlChange (1, 21, 127);
-        const bool learned = std::abs (eng.getMasterVolume() - 1.0f) < 0.001f && proc.mappingText (SourcererProcessor::LearnTarget::volume) == "CC 21 ch 1";
-        proc.learn (SourcererProcessor::LearnTarget::pattern);
+        const bool learned = std::abs (eng.getMasterVolume() - 1.0f) < 0.001f && proc.mappingText (SourceweaverProcessor::LearnTarget::volume) == "CC 21 ch 1";
+        proc.learn (SourceweaverProcessor::LearnTarget::pattern);
         proc.handleControlChange (2, 22, 0);
         proc.handleControlChange (2, 22, 127);
         check (learned && eng.getSelectedPattern() == 15, "MIDI Learn: links a knob to Volume and another to Pattern");
         proc.selectPattern (0);
         const auto projFile = dir.getChildFile ("learn.srcproj");
         proc.saveToFile (proc.projectToTree (projFile), projFile);
-        proc.forgetMapping (SourcererProcessor::LearnTarget::volume);
+        proc.forgetMapping (SourceweaverProcessor::LearnTarget::volume);
         proc.loadFile (projFile);
-        check (proc.mappingText (SourcererProcessor::LearnTarget::volume) == "CC 21 ch 1", "MIDI Learn: links are saved with the project");
-        proc.forgetMapping (SourcererProcessor::LearnTarget::volume);
-        proc.forgetMapping (SourcererProcessor::LearnTarget::pattern);
+        check (proc.mappingText (SourceweaverProcessor::LearnTarget::volume) == "CC 21 ch 1", "MIDI Learn: links are saved with the project");
+        proc.forgetMapping (SourceweaverProcessor::LearnTarget::volume);
+        proc.forgetMapping (SourceweaverProcessor::LearnTarget::pattern);
 
         // Export WAV: one pattern, exact length, offline.
         proc.selectPattern (0);
@@ -625,7 +625,7 @@ int main (int argc, char** argv)
         eng.setTempo (120.0f);
         eng.setQuantizeIndex (src::getDefaultQuantizeIndex());
         eng.setPatternLength (16);   // 16 x 1/16 at 120 BPM = 2 seconds
-        SourcererProcessor::ExportOptions opt;
+        SourceweaverProcessor::ExportOptions opt;
         opt.sampleRate = 44100.0; opt.bits = 16;
         const auto wavFile = dir.getChildFile ("loop.wav");
         const auto t0 = juce::Time::getMillisecondCounterHiRes();
@@ -673,8 +673,8 @@ int main (int argc, char** argv)
         // Drag file.
         juce::String derr;
         const auto drag = proc.makeDragFile (0, false, derr);
-        check (derr.isEmpty() && drag.existsAsFile() && drag.isAChildOf (SourcererProcessor::getUserFolder ("Output")),
-               "drag & drop: makes a fresh file in Documents\\Sourcerer\\Output");
+        check (derr.isEmpty() && drag.existsAsFile() && drag.isAChildOf (SourceweaverProcessor::getUserFolder ("Output")),
+               "drag & drop: makes a fresh file in Documents\\Sourceweaver\\Output");
         drag.deleteFile();
 
         // Recording the output.
@@ -693,8 +693,8 @@ int main (int argc, char** argv)
         {
             std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
             ed->setSize (1220, 800);
-            auto& se = dynamic_cast<SourcererEditor&> (*ed);
-            proc.learn (SourcererProcessor::LearnTarget::tempo);
+            auto& se = dynamic_cast<SourceweaverEditor&> (*ed);
+            proc.learn (SourceweaverProcessor::LearnTarget::tempo);
             se.startLearnForTest();
             proc.handleControlChange (1, 30, 64);
             se.startLearnForTest();
@@ -704,10 +704,122 @@ int main (int argc, char** argv)
             f.deleteFile();
             juce::FileOutputStream os (f);
             png.writeImageToStream (img, os);
-            check (se.isLearning() && proc.mappingText (SourcererProcessor::LearnTarget::tempo).isNotEmpty(), "MIDI Learn mode: drawn to learn.png");
+            check (se.isLearning() && proc.mappingText (SourceweaverProcessor::LearnTarget::tempo).isNotEmpty(), "MIDI Learn mode: drawn to learn.png");
         }
-        proc.forgetMapping (SourcererProcessor::LearnTarget::tempo);
+        proc.forgetMapping (SourceweaverProcessor::LearnTarget::tempo);
         proc.setMidiSettings (savedMidi);
+        proc.newProject();
+    }
+
+    // 11. MIDI sequencer: rows without samples send MIDI notes.
+    {
+        auto& eng = proc.getEngine();
+        auto& pat = eng.getPattern();
+        proc.newProject();
+        eng.setPlaying (false);
+        auto run = [&] (juce::MidiBuffer& m, int n = 512)
+        {
+            juce::AudioBuffer<float> b (2, n);
+            proc.processBlock (b, m);
+            return b;
+        };
+        {
+            juce::MidiBuffer m;
+            for (int i = 0; i < 4; ++i) { m.clear(); run (m); }
+        }
+        check (proc.isMidiOnly() && proc.rowSendsMidi (0) && proc.getRowMidi (4).note == 40,
+               "MIDI sequencer: an empty project is a MIDI sequencer (row 5 = E1)");
+
+        pat.clear();
+        pat.set (0, 0, { true, 1.0f });
+        pat.set (1, 0, { true, 0.5f, 0.0f, 7.0f });
+        eng.setPlaying (true);
+        juce::MidiBuffer m;
+        run (m);
+        int ons = 0, n36 = -1, n44 = -1, vel = 0;
+        for (const auto meta : m)
+        {
+            const auto msg = meta.getMessage();
+            if (! msg.isNoteOn()) continue;
+            ++ons;
+            if (msg.getNoteNumber() == 36) { n36 = meta.samplePosition; vel = msg.getVelocity(); }
+            if (msg.getNoteNumber() == 44) n44 = meta.samplePosition;
+        }
+        check (ons == 2 && n36 == 0 && n44 == 0 && vel == 127,
+               "MIDI sequencer: steps come out of the plugin as notes (row 2 + 7 semitones = G#1)");
+        const auto audio = run (m);
+        check (audio.getMagnitude (0, 512) == 0.0f, "MIDI sequencer: no audio from MIDI rows");
+        eng.setPlaying (false);
+        m.clear();
+        run (m);
+        int offs = 0;
+        for (const auto meta : m) offs += meta.getMessage().isNoteOff() ? 1 : 0;
+        // Notes may already have ended; after Stop nothing is left hanging.
+        check (eng.getNumHeldMidiNotes() == 0, "MIDI sequencer: Stop leaves no hanging notes");
+
+        // A row with a sample still plays audio; set to Both it does both.
+        proc.loadIntoSlot (0, in.getChildFile ("long.wav"));
+        check (! proc.rowSendsMidi (0) && ! proc.isMidiOnly(), "MIDI sequencer: loading a sample turns the row back to audio");
+        auto rm = proc.getRowMidi (0);
+        rm.output = src::RowOutput::both;
+        proc.setRowMidi (0, rm);
+        check (proc.rowSendsMidi (0) && eng.rowPlaysSample (0), "MIDI sequencer: Sample + MIDI note");
+
+        // Note layouts and GM drum roles.
+        std::vector<int> rows;
+        for (int r = 8; r < 16; ++r) rows.push_back (r);
+        proc.applyNoteLayout (rows, SourceweaverProcessor::NoteLayout::minor, 48, 2, false);
+        check (proc.getRowMidi (8).note == 48 && proc.getRowMidi (9).note == 50 && proc.getRowMidi (10).note == 51
+                   && proc.getRowMidi (15).note == 60 && proc.getRowMidi (12).channel == 2,
+               "MIDI sequencer: minor scale layout from C2 on channel 2");
+        proc.applyNoteLayout (rows, SourceweaverProcessor::NoteLayout::chromatic, 48, 2, true);
+        check (proc.getRowMidi (8).note == 55 && proc.getRowMidi (15).note == 48, "MIDI sequencer: high notes on top");
+        proc.clearSlot (0);   // MIDI-only again (row 1 stays set to Sample + MIDI)
+        check (proc.getDrumRole (2) == src::DrumRole::snare && proc.getDrumRole (6) == src::DrumRole::closedHat
+                   && proc.getDrumRole (7) == src::DrumRole::lowTom,
+               "MIDI sequencer: drum roles from the General MIDI note (38 snare, 42 closed hat, 43 low tom)");
+
+        // Saved with the project; the .mid export uses the rows' notes.
+        const auto f = out.getChildFile ("midiseq.srcproj");
+        proc.saveToFile (proc.projectToTree (f), f);
+        proc.newProject();
+        const bool resetOk = proc.getRowMidi (8).note == 44 && proc.getRowMidi (0).output == src::RowOutput::automatic;
+        proc.loadFile (f);
+        check (resetOk && proc.getRowMidi (8).note == 55 && proc.getRowMidi (12).channel == 2
+                   && proc.getRowMidi (0).output == src::RowOutput::both,
+               "MIDI sequencer: row notes, channels and outputs are saved with the project");
+
+        pat.clear();
+        pat.set (8, 0, { true, 0.8f, 0.0f, 2.0f });
+        const auto mid = out.getChildFile ("midiseq.mid");
+        proc.exportMidi (eng.getSelectedPattern(), mid);
+        juce::MidiFile mf;
+        juce::FileInputStream mis (mid);
+        int note = -1, chan = -1;
+        if (mis.openedOk() && mf.readFrom (mis) && mf.getNumTracks() == 33)
+            for (const auto* e : *mf.getTrack (9))
+                if (e->message.isNoteOn()) { note = e->message.getNoteNumber(); chan = e->message.getChannel(); }
+        check (note == 57 && chan == 2, "MIDI sequencer: Export .mid uses each row's note and channel");
+
+        // The Sound panel's MIDI controls.
+        {
+            std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
+            ed->setSize (1220, 800);
+            SoundPanel sp (proc);
+            sp.setSize (280, 760);
+            sp.setSlot (20);
+            sp.setRowOutputForTest (2);
+            sp.setNoteForTest (61);
+            check (proc.getRowMidi (20).output == src::RowOutput::midi && proc.getRowMidi (20).note == 61,
+                   "MIDI sequencer: Sound panel sets Output and Note");
+            proc.newProject();
+            auto img = ed->createComponentSnapshot (ed->getLocalBounds());
+            juce::PNGImageFormat png;
+            auto pf = out.getChildFile ("midi_window.png");
+            pf.deleteFile();
+            juce::FileOutputStream os (pf);
+            png.writeImageToStream (img, os);
+        }
         proc.newProject();
     }
 

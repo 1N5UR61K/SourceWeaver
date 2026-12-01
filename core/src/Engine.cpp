@@ -138,6 +138,8 @@ Engine::Engine()
         patQuantize[(size_t) p].store (getDefaultQuantizeIndex());
         patLength[(size_t) p].store (kNumSteps);
     }
+    for (int r = 0; r < kNumRows; ++r)
+        rowMidi[(size_t) r].note.store (36 + r);   // like MIDI in "by note": C1 = row 1
     prepare (48000.0, 512);
 }
 
@@ -160,6 +162,9 @@ void Engine::prepare (double newSampleRate, int)
     limiterEnv = 0.0f;
     for (auto& v : voices) v = Voice {};
     for (auto& r : ratchets) r = Ratchet {};
+    for (auto& h : held) h = HeldNote {};
+    numMidiOut = 0;
+    heldMidiPublic.store (0);
     wasPlaying = false;
     wasFollowing = false;
     running.store (false);
@@ -469,7 +474,98 @@ void Engine::startVoice (int slot, int chokeGroup, const CellValue& cell, double
 
 void Engine::triggerCell (int row, const CellValue& c, double stretchFactor, long long gate) noexcept
 {
-    startVoice (row, row, c, stretchFactor, gate);
+    if (rowPlaysSample (row)) startVoice (row, row, c, stretchFactor, gate);
+    if (rowSendsMidi (row))   startMidiNote (row, c, gate);
+}
+
+//==============================================================================
+void Engine::setRowMidi (int row, const RowMidi& m)
+{
+    if (row < 0 || row >= kNumRows) return;
+    auto& a = rowMidi[(size_t) row];
+    a.output.store (clampT ((int) m.output, 0, 3));
+    a.channel.store (clampT (m.channel, 1, 16));
+    a.note.store (clampT (m.note, 0, 127));
+    a.length.store (clampT (m.length, 0.05f, 1.0f));
+}
+
+RowMidi Engine::getRowMidi (int row) const
+{
+    RowMidi m;
+    if (row < 0 || row >= kNumRows) return m;
+    const auto& a = rowMidi[(size_t) row];
+    m.output = (RowOutput) a.output.load (std::memory_order_relaxed);
+    m.channel = a.channel.load (std::memory_order_relaxed);
+    m.note = a.note.load (std::memory_order_relaxed);
+    m.length = a.length.load (std::memory_order_relaxed);
+    return m;
+}
+
+bool Engine::rowSendsMidi (int row) const
+{
+    if (row < 0 || row >= kNumRows) return false;
+    const auto o = (RowOutput) rowMidi[(size_t) row].output.load (std::memory_order_relaxed);
+    if (o == RowOutput::automatic) return slots[(size_t) row].load (std::memory_order_acquire) == nullptr;
+    return o == RowOutput::midi || o == RowOutput::both;
+}
+
+bool Engine::rowPlaysSample (int row) const
+{
+    if (row < 0 || row >= kNumRows) return false;
+    const auto o = (RowOutput) rowMidi[(size_t) row].output.load (std::memory_order_relaxed);
+    return o == RowOutput::automatic || o == RowOutput::sample || o == RowOutput::both;
+}
+
+void Engine::addMidi (uint8_t status, uint8_t d1, uint8_t d2) noexcept
+{
+    if (midiOutDone) { numMidiOut = 0; midiOutDone = false; }   // the last block's events were already taken
+    if (numMidiOut >= kMaxMidiOutEvents) return;
+    midiOut[(size_t) numMidiOut++] = { segmentOffset, status, d1, d2 };
+}
+
+void Engine::endMidiNote (HeldNote& h) noexcept
+{
+    if (! h.on) return;
+    addMidi ((uint8_t) (0x80 | h.channel), h.note, 0);
+    h.on = false;
+}
+
+void Engine::endAllMidiNotes() noexcept
+{
+    for (auto& h : held) endMidiNote (h);
+}
+
+void Engine::endDueMidiNotes() noexcept
+{
+    for (auto& h : held)
+        if (h.on && h.remaining <= 0) endMidiNote (h);
+}
+
+void Engine::startMidiNote (int row, const CellValue& c, long long gate) noexcept
+{
+    const RowMidi m = getRowMidi (row);
+    const auto channel = (uint8_t) (m.channel - 1);
+    const auto note = (uint8_t) clampT (m.note + (int) std::lround (c.pitch), 0, 127);
+    const auto vel = (uint8_t) clampT ((int) std::lround (c.volume * 127.0f), 1, 127);
+    const bool cut = slotSettings[(size_t) row].voiceMode.load (std::memory_order_relaxed) == (int) VoiceMode::cut;
+
+    HeldNote* freeSlot = nullptr;
+    HeldNote* shortest = nullptr;
+    for (auto& h : held)
+    {
+        // A new step ends its row's last note (Cut), and the same note on the same channel always restarts.
+        if (h.on && ((cut && h.row == row) || (h.channel == channel && h.note == note))) endMidiNote (h);
+        if (! h.on) { if (freeSlot == nullptr) freeSlot = &h; }
+        else if (shortest == nullptr || h.remaining < shortest->remaining) shortest = &h;
+    }
+    if (freeSlot == nullptr) { endMidiNote (*shortest); freeSlot = shortest; }
+
+    addMidi ((uint8_t) (0x90 | channel), note, vel);
+    freeSlot->on = true;
+    freeSlot->channel = channel;
+    freeSlot->note = note;
+    freeSlot->row = row;
+    freeSlot->remaining = std::max<long long> (1, (long long) std::llround ((double) gate * (double) m.length));
 }
 
 void Engine::fireColumn (int col, double sps) noexcept
@@ -714,6 +810,7 @@ void Engine::handleTransport (int numSamples) noexcept
             if (v.sample != nullptr && v.chokeGroup != kAuditionGroup)
                 releaseVoice (v, kStopSeconds);
         for (auto& r : ratchets) r.active = false;
+        endAllMidiNotes();
         column = -1;
         playheadColumn.store (-1, std::memory_order_relaxed);
     }
@@ -772,6 +869,14 @@ void Engine::process (float* L, float* R, int n) noexcept
     std::fill (L, L + n, 0.0f);
     std::fill (R, R + n, 0.0f);
 
+    if (midiOutDone) { numMidiOut = 0; midiOutDone = false; }
+    segmentOffset = 0;
+    if (midiPanic.exchange (false, std::memory_order_acq_rel))
+    {
+        endAllMidiNotes();
+        for (uint8_t ch = 0; ch < 16; ++ch) addMidi ((uint8_t) (0xB0 | ch), 123, 0);   // All Notes Off
+    }
+
     handleTransport (n);
 
     // Auditions requested by the GUI start at the top of the block.
@@ -781,8 +886,13 @@ void Engine::process (float* L, float* R, int n) noexcept
     {
         const AuditionRequest& a = fifo[(size_t) r];
         if (a.slot >= 0 && a.slot < kNumSlots)
-            startVoice (a.slot, kAuditionGroup, { true, a.volume, a.pan, a.pitch, 1.0f, -1 }, 1.0,
-                        (long long) (kAuditionGateSeconds * sampleRate));
+        {
+            const CellValue cell { true, a.volume, a.pan, a.pitch, 1.0f, -1 };
+            if (rowPlaysSample (a.slot))
+                startVoice (a.slot, kAuditionGroup, cell, 1.0, (long long) (kAuditionGateSeconds * sampleRate));
+            if (rowSendsMidi (a.slot))
+                startMidiNote (a.slot, cell, (long long) (0.3 * sampleRate));
+        }
         fifoRead.store ((r + 1) % kFifoSize, std::memory_order_release);
     }
 
@@ -802,6 +912,9 @@ void Engine::process (float* L, float* R, int n) noexcept
     int i = 0;
     while (i < n)
     {
+        segmentOffset = i;
+        endDueMidiNotes();   // before new notes, so a note that ends right on the next step is off first
+
         if (wasPlaying)
         {
             if (samplesToNextStep <= kEps)
@@ -845,6 +958,8 @@ void Engine::process (float* L, float* R, int n) noexcept
             for (const auto& r : ratchets)
                 if (r.active) seg = std::min (seg, std::max (1, (int) std::ceil (r.samplesUntil - kEps)));
         }
+        for (const auto& h : held)
+            if (h.on) seg = std::min (seg, (int) std::max<long long> (1, h.remaining));
 
         renderVoices (L + i, R + i, seg);
         if (wasPlaying)
@@ -853,7 +968,16 @@ void Engine::process (float* L, float* R, int n) noexcept
             for (auto& r : ratchets)
                 if (r.active) r.samplesUntil -= seg;
         }
+        for (auto& h : held)
+            if (h.on) h.remaining -= seg;
         i += seg;
+    }
+    segmentOffset = 0;   // MIDI from playNote() before the next process() lands at its start
+    midiOutDone = true;
+    {
+        int heldCount = 0;
+        for (const auto& h : held) heldCount += h.on ? 1 : 0;
+        heldMidiPublic.store (heldCount, std::memory_order_relaxed);
     }
 
     // Master volume (smoothed) -> soft safety limiter.
