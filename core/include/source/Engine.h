@@ -393,6 +393,7 @@ private:
     std::array<Ratchet, kNumRows> ratchets {};
     std::array<int, kNumRows> skipColumn = [] { std::array<int, kNumRows> a {}; a.fill (-1); return a; }();
     std::vector<std::unique_ptr<StretchSlot>> stretchers;   // sized in prepare()
+    int stretchLimit = kMaxStretchVoices;                    // how many may run at once (fewer at 88.2/96 kHz)
     uint64_t voiceCounter = 0;
     uint64_t randomSeed = 0x9E3779B97F4A7C15ull, rng = 0x9E3779B97F4A7C15ull;
     float antiClickInSamples = 1.0f;

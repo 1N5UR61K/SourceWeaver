@@ -5,12 +5,21 @@ FetchContent_Declare(JUCE
   GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(JUCE)
 
+# VST3 + Standalone everywhere; Audio Unit on Mac too. (No AAX.)
+set(SW_FORMATS VST3 Standalone)
+if (APPLE)
+  list(APPEND SW_FORMATS AU)
+endif()
+
 juce_add_plugin(Sourceweaver
   COMPANY_NAME "Strata Audio"
   BUNDLE_ID com.strata-audio.sourceweaver
   PLUGIN_MANUFACTURER_CODE Strt
   PLUGIN_CODE Swvr
-  FORMATS VST3 Standalone
+  FORMATS ${SW_FORMATS}
+  AU_MAIN_TYPE kAudioUnitType_MusicDevice
+  HARDENED_RUNTIME_ENABLED TRUE
+  MICROPHONE_PERMISSION_ENABLED FALSE
   PRODUCT_NAME "Sourceweaver"
   IS_SYNTH TRUE
   NEEDS_MIDI_INPUT TRUE

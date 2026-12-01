@@ -175,13 +175,16 @@ void Engine::prepare (double newSampleRate, int)
     lastSamplesPerStep = 0.0;
     rng = randomSeed;
 
+    stretchLimit = sampleRate > 50000.0 ? kMaxStretchVoices / 2 : kMaxStretchVoices;
     // Time-stretchers for Independent mode (all memory is reserved here, not on the audio thread).
     if (stretchers.empty())
         for (int i = 0; i < kMaxStretchVoices; ++i)
             stretchers.push_back (std::make_unique<StretchSlot> (1234 + i));
     for (auto& s : stretchers)
     {
-        s->stretcher.configure (2, (int) (sampleRate * 0.08), (int) (sampleRate * 0.02));
+        // Signalsmith's "cheaper" preset (100 ms blocks, 40 ms hops): about half the work of 80/20 ms,
+        // so 24 Independent voices stay comfortably real-time even at 96 kHz.
+        s->stretcher.configure (2, (int) (sampleRate * 0.10), (int) (sampleRate * 0.04));
         for (auto& ch : s->in) ch.assign ((size_t) kStretchMaxInput, 0.0f);
         s->outRead = kStretchChunk;
         s->inUse = false;
@@ -358,6 +361,10 @@ Engine::Voice* Engine::allocateVoice() noexcept
 
 int Engine::allocateStretcher() noexcept
 {
+    // Each time-stretcher costs twice as much at 88.2/96 kHz, so fewer run at once there (others use Tape).
+    int busy = 0;
+    for (const auto& s : stretchers) busy += s->inUse ? 1 : 0;
+    if (busy >= stretchLimit) return -1;
     for (size_t i = 0; i < stretchers.size(); ++i)
         if (! stretchers[i]->inUse) { stretchers[i]->inUse = true; return (int) i; }
     return -1;

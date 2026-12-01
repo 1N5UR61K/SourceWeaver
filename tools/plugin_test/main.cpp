@@ -816,6 +816,30 @@ int main (int argc, char** argv)
             check (proc.getRowMidi (20).output == src::RowOutput::midi && proc.getRowMidi (20).note == 61,
                    "MIDI sequencer: Sound panel sets Output and Note");
             proc.newProject();
+            // Drawing speed: the whole window with a full grid.
+            for (int r = 0; r < src::kNumRows; ++r)
+                for (int c = 0; c < src::kNumSteps; ++c)
+                    if ((r + c) % 2 == 0) eng.getPattern().set (r, c, { true, 0.7f, 0.2f, (float) (r - 16), 0.5f, c % 5 == 0 ? 3 : -1 });
+            const auto t0 = juce::Time::getMillisecondCounterHiRes();
+            auto paintOnce = [] (juce::Component& c)
+            {
+                juce::Image im (juce::Image::ARGB, c.getWidth(), c.getHeight(), true, juce::SoftwareImageType());
+                juce::Graphics gg (im);
+                c.paintEntireComponent (gg, true);
+            };
+            for (int i = 0; i < 20; ++i) paintOnce (*ed);
+            const double msPerFrame = (juce::Time::getMillisecondCounterHiRes() - t0) / 20.0;
+            if (std::getenv ("SW_PROFILE") != nullptr)
+                for (auto* child : ed->getChildren())
+                {
+                    if (! child->isVisible() || child->getWidth() < 200) continue;
+                    const auto t1 = juce::Time::getMillisecondCounterHiRes();
+                    for (int i = 0; i < 10; ++i) paintOnce (*child);
+                    std::printf ("    %-28s %6.1f ms  (%d x %d)\n", typeid (*child).name(), (juce::Time::getMillisecondCounterHiRes() - t1) / 10.0,
+                                 child->getWidth(), child->getHeight());
+                }
+            check (msPerFrame < 33.0, "drawing: the whole window with 512 steps takes " + juce::String (msPerFrame, 1) + " ms");
+            eng.getPattern().clear();
             auto img = ed->createComponentSnapshot (ed->getLocalBounds());
             juce::PNGImageFormat png;
             auto pf = out.getChildFile ("midi_window.png");

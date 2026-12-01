@@ -137,7 +137,17 @@ A 32 × 32 grid sample sequencer. Columns = time (32 steps = 2 bars at 1/16), ro
 - **Standalone**: choose the MIDI output (your synth / interface) under **Options → Audio/MIDI Settings**.
 - Clicking a MIDI row's name plays its note. Double-click (or right-click → Load sample) to put a sample there.
 
-Not in yet: Mac and Linux builds. See `PLAN.md`, section 13.
+Not in yet: Strata FX (Phase 8). See `PLAN.md`, section 13.
+
+## Mac and Linux (Phase 7)
+The Mac and Linux versions are built on GitHub's computers each time the project is pushed (see
+`.github/workflows/build.yml`). On the GitHub page of the project: **Actions** → the latest run → **Artifacts** at
+the bottom → download *Sourceweaver-macOS* or *Sourceweaver-Linux*.
+- **Mac** (Apple Silicon and Intel, macOS 11+): unzip. Copy `Sourceweaver.vst3` to `~/Library/Audio/Plug-Ins/VST3`
+  and `Sourceweaver.component` (Audio Unit, for Logic / GarageBand) to `~/Library/Audio/Plug-Ins/Components`.
+  These builds aren't signed by Apple yet, so the first time: right-click the app → **Open**, or in Terminal run
+  `xattr -cr ~/Library/Audio/Plug-Ins/VST3/Sourceweaver.vst3` (same for the .component and the app).
+- **Linux**: unzip, copy `Sourceweaver.vst3` to `~/.vst3`, or run the `Sourceweaver` app.
 
 ## For developers
 ```

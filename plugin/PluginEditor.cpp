@@ -1103,7 +1103,7 @@ void SourceweaverEditor::timerCallback()
         refreshPatternControls();
     if (proc.getEngine().getQuantizeIndex() != lastQuantizeForTiming)
         fillTimingChoices();   // "repeat x4" / "stretch x2" labels follow the grid step
-    const int v = proc.getEngine().getNumActiveVoices();
+    const int v = proc.getEngine().getNumActiveVoices() + 1000 * proc.getEngine().getNumHeldMidiNotes();
     if (v != lastVoiceCount)
     {
         lastVoiceCount = v;

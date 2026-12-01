@@ -3,6 +3,7 @@
 #include "source/PatternTools.h"
 #include "source/Timing.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>

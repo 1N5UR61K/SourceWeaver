@@ -8,6 +8,8 @@
 #include "source/Timing.h"
 #include "source/WavFile.h"
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -221,6 +223,45 @@ void testStress (double sr)
     check (peak (out) <= 1.0f, "stress: limiter keeps peak within 0 dBFS (" + std::to_string (peak (out)) + ")");
     check (rms (out) > 0.01f, "stress: not silent");
     save (out, "render_stress.wav", (int) sr);
+}
+
+void testPerformance (double sr)
+{
+    // How much faster than real time the engine runs in hard cases (a busy beat, and Independent mode on every row).
+    auto speed = [&] (bool independent, bool midiRows, int every = 3)
+    {
+        Engine e;
+        e.prepare (sr, 256);
+        e.setQuantizeIndex (findNoteLength ("1/16"));
+        e.setTempo (174.0f);
+        for (int s = 0; s < kNumSlots; ++s)
+        {
+            if (midiRows && s % 2 == 1) continue;
+            e.setSample (s, makeSample (sr, 0.4, 2, s % 3 == 0 ? genKick : (s % 3 == 1 ? genPad : genHat)));
+            SlotSettings set;
+            set.pitchMode = independent ? PitchMode::independent : PitchMode::tape;
+            set.voiceMode = VoiceMode::overlap;
+            e.setSlotSettings (s, set);
+        }
+        for (int r = 0; r < kNumRows; ++r)
+            for (int c = (r % 4); c < kNumSteps; c += every)
+                e.getPattern().set (r, c, on (0.8f, 0.0f, (float) ((r * 7 + c) % 13 - 6)));
+        e.setPlaying (true);
+        const long long frames = (long long) (sr * 10.0);
+        std::vector<float> L (256), R (256);
+        const auto t0 = std::chrono::steady_clock::now();
+        for (long long p = 0; p < frames; p += 256) e.process (L.data(), R.data(), 256);
+        const double secs = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count();
+        return 10.0 / std::max (1.0e-6, secs);
+    };
+    const double tape = speed (false, false), stretch = speed (true, false), mixed = speed (false, true);
+    std::printf ("  (Independent, a note every 16 steps per row: %.0fx)\n", speed (true, false, 16));
+    char buf[200];
+    std::snprintf (buf, sizeof buf, "performance: busy beat %.0fx real time, every row Independent %.0fx, half MIDI rows %.0fx",
+                   tape, stretch, mixed);
+    // Lenient limits (GitHub's machines are slower); a real-time plugin needs well above 1x.
+    const double k = std::min (1.0, 48000.0 / sr);   // higher rates do more work per second
+    check (tape > 8.0 * k && stretch > 1.5 && mixed > 8.0 * k, buf);
 }
 
 void testClicks (double sr)
@@ -986,6 +1027,9 @@ int main (int argc, char** argv)
 
     std::printf ("MIDI sequencer\n");
     testMidiOut (sr);
+
+    std::printf ("Performance\n");
+    testPerformance (sr);
 
     std::printf (failures == 0 ? "ALL CHECKS PASSED\n" : "%d CHECK(S) FAILED\n", failures);
     return failures == 0 ? 0 : 1;

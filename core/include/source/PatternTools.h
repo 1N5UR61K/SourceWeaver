@@ -6,7 +6,9 @@
 
 #include "Engine.h"
 
+#include <array>
 #include <bitset>
+#include <utility>
 #include <cstdint>
 #include <vector>
 

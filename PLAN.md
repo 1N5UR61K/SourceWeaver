@@ -246,7 +246,7 @@ All generators are deterministic per seed, with a "Roll" button for a new one (s
 | 5 ✅ | Generate menu: Drum generator (statistics learned from the book) + Euclidean, Fibonacci, random walk, density, automata, Markov, polymeter (§8b) | generate endless beats |
 | 6 ✅ | MIDI note/CC input, banks, MIDI Learn, Export WAV/MIDI, drag & drop, standalone recording, preferences | integrate with DAW and controllers |
 | 6b ✅ | Rename to Sourceweaver, **MIDI sequencer** (rows without samples send MIDI notes), new look | sequence external instruments |
-| 7 | Mac + Linux builds, polish, performance pass | use it everywhere |
+| 7 ✅ | Mac + Linux builds (on GitHub), polish, performance pass | use it everywhere |
 | 8 | Strata FX integration | full instrument + FX |
 
 ---
@@ -317,3 +317,11 @@ All generators are deterministic per seed, with a "Roll" button for a new one (s
     glyphs (a sigil, diamond slider thumbs), oscilloscope-style waveform with scanlines, and a spaced-capitals
     caption over every group of controls. The status bar spells out the step under the mouse and what the colours
     mean. Distressed ink-stamp textures are left out for now (they cost clarity at small sizes).
+19. Phase 7 details (Claude's choices, open to change):
+    - Mac and Linux are built by GitHub Actions (no Mac or Linux here). Mac: one universal file (Apple Silicon +
+      Intel), macOS 11+, VST3 + AU + app; not code-signed yet (needs a paid Apple developer account, later, before
+      any release). Linux: VST3 + app, built on Ubuntu 24.04.
+    - Performance: the engine runs ~20x faster than real time on a busy 32-row beat and ~45x with MIDI rows. The
+      time-stretcher (Independent mode) uses Signalsmith's "cheaper" setting, and at 88.2/96 kHz at most 12
+      notes use it at once (24 at 44.1/48 kHz); extra notes fall back to Tape. Drawing the whole window takes
+      ~19 ms in plain software (faster on screen, where JUCE 8 uses the graphics card), and only changed parts redraw.
