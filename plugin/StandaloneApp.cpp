@@ -14,10 +14,13 @@
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
-#include "Look.h"
 
 namespace
 {
+// Two of Sourceweaver's colours (Look.h is not included here: on macOS the system headers this file
+// needs redefine Point / Rectangle, which Look.h uses).
+const juce::Colour kBrass { 0xffd6ab52 }, kText { 0xffece5d3 };
+
 /** The full-screen button: four corner brackets (they point inwards while full screen). */
 class FullScreenButton : public juce::Button
 {
@@ -34,7 +37,7 @@ public:
         auto r = getLocalBounds().toFloat();
         if (over || down)
         {
-            g.setColour (look::brass.withAlpha (down ? 0.35f : 0.18f));
+            g.setColour (kBrass.withAlpha (down ? 0.35f : 0.18f));
             g.fillRect (r);
         }
         const float s = juce::jmin (r.getWidth(), r.getHeight()) * 0.42f, k = s * 0.38f;
@@ -50,7 +53,7 @@ public:
                 p.lineTo (ox, oy);
                 p.lineTo (ox - (float) qx * k * dir, oy);
             }
-        g.setColour (over ? look::brass : look::text.withAlpha (0.85f));
+        g.setColour (over ? kBrass : kText.withAlpha (0.85f));
         g.strokePath (p, juce::PathStrokeType (1.4f));
     }
 };
