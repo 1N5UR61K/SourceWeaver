@@ -416,7 +416,7 @@ void SoundPanel::push (Field field)
 
 void SoundPanel::paint (juce::Graphics& g)
 {
-    g.fillAll (look::panel);
+    g.fillAll (look::panel.withAlpha (0.86f));   // the wall shows faintly through
     g.setColour (look::lineBar);
     g.fillRect (0, 0, 1, getHeight());
     look::drawCaption (g, proc.isSlotEmpty (slot) ? "SAMPLE  -  NONE IN THIS ROW" : "SAMPLE PLAYBACK", sampleCaption);

@@ -205,6 +205,28 @@ public:
     juce::File makeDragFile (int pattern, bool midi, juce::String& error);
     juce::String suggestedExportName (int pattern) const;
 
+    //--- the grid's width (a secret: 32 columns, or 64 when there is room) ----------------
+    int  getGridColumns() const        { return gridColumns; }
+    void setGridColumns (int columns);   // 32 or 64; saved with the project
+
+    //--- audio input ----------------------------------------------------------------
+    /** Peak level of the audio input (0..1, decays), for the meters. */
+    float getInputLevel() const        { return inputLevel.load(); }
+
+    //--- recording into rows: an armed row records the input for one pass of the pattern,
+    //    then the take is cut into one slice per step and the row plays it back ----------
+    void setRowArmed (int row, bool armed);
+    bool isRowArmed (int row) const    { return juce::isPositiveAndBelow (row, src::kNumRows) && ((armedRows.load() >> row) & 1u) != 0; }
+    bool anyRowArmed() const           { return armedRows.load() != 0; }
+    enum class TakeState { idle = 0, waiting = 1, recording = 2, done = 3 };
+    TakeState getTakeState() const     { return (TakeState) takeState.load(); }
+    /** 0..1 while recording. */
+    float getTakeProgress() const;
+    /** Finishes a take the audio thread has completed (called by the timer; public for the tests). */
+    void collectTake();
+    /** Where takes are saved: Documents/Sourceweaver/Recordings. */
+    static juce::File getTakesFolder();
+
     //--- recording the output (standalone) -------------------------------------------
     juce::String startRecording (const juce::File&);
     void stopRecording();
@@ -227,6 +249,22 @@ private:
     std::atomic<int>  midiCcVolume { 16 }, midiCcPan { 17 }, midiCcPitch { 18 };
     bool preListen = false;
     int  rowListWidth = 0;   // 0 = automatic
+    int  gridColumns = src::kDefaultSteps;
+
+    // Audio input and takes (row recording). The buffers are sized on the message thread when a
+    // row is armed; the audio thread only writes into them while takeState says so.
+    std::vector<float> inputCopy[2];
+    std::atomic<float> inputLevel { 0.0f };
+    std::atomic<juce::uint32> armedRows { 0 };
+    std::atomic<int> takeState { 0 };
+    std::vector<float> takeBuf[2];
+    std::atomic<long long> takeFrames { 0 }, takeTarget { 0 };
+    std::atomic<int> takePattern { 0 }, takeSteps { 0 };
+    std::atomic<juce::uint32> takeRows { 0 };   // the rows the current take goes into (set when it starts)
+    int blockPassStart = -1;     // audio thread: where in this block the playing pattern started over
+    double takeRate = 48000.0;
+    void prepareTakeBuffers();
+    void recordInput (const juce::AudioBuffer<float>& in, int numSamples) noexcept;
 
     struct CCEvent { uint8_t channel, cc, value; };
     struct RecordedNote { int pattern, row, col; src::CellValue previous; };

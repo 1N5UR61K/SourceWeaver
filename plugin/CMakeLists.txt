@@ -19,7 +19,8 @@ juce_add_plugin(Sourceweaver
   FORMATS ${SW_FORMATS}
   AU_MAIN_TYPE kAudioUnitType_MusicDevice
   HARDENED_RUNTIME_ENABLED TRUE
-  MICROPHONE_PERMISSION_ENABLED FALSE
+  MICROPHONE_PERMISSION_ENABLED TRUE
+  MICROPHONE_PERMISSION_TEXT "Sourceweaver records your audio input into rows."
   PRODUCT_NAME "Sourceweaver"
   IS_SYNTH TRUE
   NEEDS_MIDI_INPUT TRUE
@@ -35,7 +36,8 @@ target_sources(Sourceweaver PRIVATE
   GridView.cpp
   RowList.cpp
   CellEditor.cpp
-  SoundPanel.cpp ToolPanels.cpp PatternStrip.cpp PluginMidiExport.cpp)
+  SoundPanel.cpp ToolPanels.cpp PatternStrip.cpp PluginMidiExport.cpp
+  StandaloneApp.cpp)
 
 target_compile_definitions(Sourceweaver PUBLIC
   JUCE_WEB_BROWSER=0
@@ -43,7 +45,9 @@ target_compile_definitions(Sourceweaver PUBLIC
   JUCE_VST3_CAN_REPLACE_VST2=0
   JUCE_DISPLAY_SPLASH_SCREEN=0
   # ASIO (Windows standalone): uses the ASIO SDK files that come with JUCE (Steinberg, GPLv3).
-  JUCE_ASIO=1)
+  JUCE_ASIO=1
+  # Our own standalone window (StandaloneApp.cpp): maximise + full-screen buttons, input always open.
+  JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1)
 
 target_link_libraries(Sourceweaver
   PRIVATE

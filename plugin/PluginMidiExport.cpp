@@ -276,7 +276,7 @@ void SourceweaverProcessor::applyLearnTarget (LearnTarget t, float v)
             break;
         case LearnTarget::tempo:   engine.setTempo (std::round ((40.0f + v * 200.0f) * 2.0f) / 2.0f); break;   // 40-240
         case LearnTarget::grid:    engine.setQuantizeIndex ((int) std::lround (v * (float) (src::getNumNoteLengths() - 1))); break;
-        case LearnTarget::steps:   engine.setPatternLength (1 + (int) std::lround (v * (float) (src::kNumSteps - 1))); break;
+        case LearnTarget::steps:   engine.setPatternLength (1 + (int) std::lround (v * (float) (gridColumns - 1))); break;
         case LearnTarget::volume:  engine.setMasterVolume (v); break;
         case LearnTarget::pattern: selectPattern (juce::jmin (src::kNumPatterns - 1, (int) (v * (float) src::kNumPatterns))); break;
         case LearnTarget::bank:    setMidiBank (v >= 0.5f ? 1 : 0); break;
@@ -317,6 +317,7 @@ void SourceweaverProcessor::loadMappings (const juce::ValueTree& t)
 void SourceweaverProcessor::timerCallback()
 {
     engine.collectGarbage();
+    collectTake();
     const auto now = juce::Time::getMillisecondCounter();
 
     {
@@ -507,10 +508,15 @@ juce::String SourceweaverProcessor::exportMidi (int pattern, const juce::File& f
                 if (t < len - 1.0e-6) hits = std::max (1, (int) std::floor (len / t + 1.0e-9));
                 len = t;
             }
-            const double gate = engine.rowSendsMidi (row) ? len * engine.getRowMidi (row).length : len - 1.0;
+            // The step's own length (dragged on the grid) makes the note longer or shorter.
+            const double unit = len;
+            const double cellLen = hits == 1 ? (double) c.length : 1.0;
+            len *= cellLen;
+            const double rowLen = (double) engine.getRowMidi (row).length;
+            const double gate = engine.rowSendsMidi (row) ? (cellLen > 1.0 ? len - (1.0 - rowLen) * unit : len * rowLen) : len - 1.0;
             for (int h = 0; h < hits; ++h)
             {
-                const double on = start + h * len;
+                const double on = start + h * unit;
                 track.addEvent (juce::MidiMessage::noteOn (channel, note, vel), on);
                 track.addEvent (juce::MidiMessage::noteOff (channel, note), on + std::max (1.0, gate));
             }

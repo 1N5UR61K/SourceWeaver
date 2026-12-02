@@ -51,7 +51,7 @@ int main()
         s.addArea (Area::between (5, 9, 2, 3));   // corners in any order
         const auto b = s.bounds();
         check (b.row == 2 && b.col == 3 && b.rows == 4 && b.cols == 7 && s.count() == 28, "selection: rectangle and bounds");
-        check (! Selection().any() && Selection().orAll().count() == kNumCells, "selection: empty means the whole grid");
+        check (! Selection().any() && Selection().orAll().count() == kNumRows * gridColumns(), "selection: empty means the whole grid");
     }
 
     // --- Copy / paste / repeat --------------------------------------------------------
@@ -79,7 +79,7 @@ int main()
         Selection result;
         const int copies = repeatRight (h, s2, 20, &result);
         int hits = 0;
-        for (int c = 0; c < kNumSteps; ++c) hits += active (h, 4, c) ? 1 : 0;
+        for (int c = 0; c < kDefaultSteps; ++c) hits += active (h, 4, c) ? 1 : 0;
         check (copies == 7 && hits == 8 && active (h, 4, 28) && result.count() == 32,
                "repeat x N: fills to the end of the grid (" + std::to_string (copies) + " copies)");
 
@@ -141,11 +141,11 @@ int main()
 
         // Shuffles keep every step (and keep rows intact for row shuffle).
         CellGrid sh {};
-        for (int c = 0; c < kNumSteps; ++c) sh[(size_t) cellIndex (c % 8, c)] = on();
+        for (int c = 0; c < kDefaultSteps; ++c) sh[(size_t) cellIndex (c % 8, c)] = on();
         auto a = sh; Selection as = Selection().orAll();
         applyFunction (a, as, Function::shuffleRows, 42);
         bool rowsKept = countActive (a) == countActive (sh);
-        for (int c = 0; c < kNumSteps; ++c)
+        for (int c = 0; c < kDefaultSteps; ++c)
         {
             int n = 0;
             for (int rr = 0; rr < kNumRows; ++rr) n += active (a, rr, c) ? 1 : 0;
@@ -159,7 +159,7 @@ int main()
         for (int rr = 0; rr < 8; ++rr)
         {
             int n = 0;
-            for (int c = 0; c < kNumSteps; ++c) n += active (b, rr, c) ? 1 : 0;
+            for (int c = 0; c < kDefaultSteps; ++c) n += active (b, rr, c) ? 1 : 0;
             colsKept = colsKept && n == 4;   // each row still has its 4 steps
         }
         check (colsKept && b != sh, "shuffle columns: same steps, columns in a new order");
@@ -202,7 +202,7 @@ int main()
         for (int r = 0; r < 4; ++r)
         {
             int before = 0, after = 0;
-            for (int c = 0; c < kNumSteps; ++c) { before += active (rnd, r, c) ? 1 : 0; after += active (sw, r, c) ? 1 : 0; }
+            for (int c = 0; c < kDefaultSteps; ++c) { before += active (rnd, r, c) ? 1 : 0; after += active (sw, r, c) ? 1 : 0; }
             rowCountsKept = rowCountsKept && before == after;
         }
         check (rhythmKept && rowCountsKept && valuesTravel && changedColumns > 0 && active (sw, 20, 20),
@@ -216,9 +216,9 @@ int main()
     // --- Mutate -------------------------------------------------------------------------
     {
         CellGrid base {};
-        for (int c = 0; c < kNumSteps; ++c) base[(size_t) cellIndex (0, c)] = on (0.5f, 0.0f);
+        for (int c = 0; c < kDefaultSteps; ++c) base[(size_t) cellIndex (0, c)] = on (0.5f, 0.0f);
         base[(size_t) cellIndex (1, 0)] = on (0.5f, 0.0f);
-        Selection row0; row0.addArea ({ 0, 0, 1, kNumSteps });
+        Selection row0; row0.addArea ({ 0, 0, 1, kDefaultSteps });
         const int q = getDefaultQuantizeIndex();
 
         MutateSettings m;
@@ -226,7 +226,7 @@ int main()
         CellGrid g;
         mutateCells (g, base, row0, m, q);
         bool inRange = true, changed = false, whole = true;
-        for (int c = 0; c < kNumSteps; ++c)
+        for (int c = 0; c < kDefaultSteps; ++c)
         {
             const auto& v = at (g, 0, c);
             inRange = inRange && v.volume >= 0.2f - 1e-4f && v.volume <= 0.8f + 1e-4f && std::abs (v.pitch) <= 7.0f;
@@ -246,14 +246,14 @@ int main()
         MutateSettings half = m; half.seed = 99; half.volume = 0.15f; half.pitch = 0.0f;
         mutateCells (g2, base, row0, half, q);
         bool halfway = true;
-        for (int c = 0; c < kNumSteps; ++c)
+        for (int c = 0; c < kDefaultSteps; ++c)
             halfway = halfway && std::abs ((at (g2, 0, c).volume - 0.5f) * 2.0f - (at (g, 0, c).volume - 0.5f)) < 1e-4f;
         check (halfway, "mutate: half the amount = half the change for every step");
 
         MutateSettings off; off.offset = true; off.volume = -0.2f; off.pitch = 12.0f; off.chance = -0.5f;
         mutateCells (g2, base, row0, off, q);
         bool same = true;
-        for (int c = 0; c < kNumSteps; ++c)
+        for (int c = 0; c < kDefaultSteps; ++c)
         {
             const auto& v = at (g2, 0, c);
             same = same && std::abs (v.volume - 0.3f) < 1e-4f && std::abs (v.pitch - 12.0f) < 1e-4f
@@ -264,7 +264,7 @@ int main()
         MutateSettings t; t.timing = 1.0f; t.seed = 3;
         mutateCells (g2, base, row0, t, q);
         bool allTimed = true;
-        for (int c = 0; c < kNumSteps; ++c) allTimed = allTimed && at (g2, 0, c).timing >= 0;
+        for (int c = 0; c < kDefaultSteps; ++c) allTimed = allTimed && at (g2, 0, c).timing >= 0;
         check (allTimed, "mutate timing 100%: every step gets a repeat or stretch");
     }
 
@@ -344,7 +344,7 @@ int main()
     // --- Generators (Phase 5) ------------------------------------------------------------
     {
         const CellValue tmpl = on();
-        auto rowHits = [] (const CellGrid& g, int r, int c0 = 0, int n = kNumSteps)
+        auto rowHits = [] (const CellGrid& g, int r, int c0 = 0, int n = kDefaultSteps)
         {
             int k = 0; for (int c = c0; c < c0 + n; ++c) k += active (g, r, c) ? 1 : 0; return k;
         };
@@ -472,7 +472,7 @@ int main()
                 generate (GenKind::scales, s, g, base, all32, tmpl, getDefaultQuantizeIndex());
                 int n = 0;
                 for (int r = 0; r < kNumRows; ++r)
-                    for (int c = 0; c < kNumSteps; ++c)
+                    for (int c = 0; c < kDefaultSteps; ++c)
                         if (active (g, r, c)) { ++n; onlyScale = onlyScale && Scales::contains (0, 0, 36 + r); }
                 wrote = wrote && n > 0;
             }

@@ -16,10 +16,15 @@ namespace src
 {
 constexpr int kNumCells = kNumRows * kNumSteps;
 
+/** How many columns the grid shows (32, or 64 when widened). Every tool works inside these columns:
+    "the whole grid", wrapping, pasting... Columns past it are kept but left alone. Message thread only. */
+int  gridColumns();
+void setGridColumns (int columns);
+
 inline bool operator== (const CellValue& a, const CellValue& b)
 {
     return a.active == b.active && a.volume == b.volume && a.pan == b.pan && a.pitch == b.pitch
-        && a.probability == b.probability && a.timing == b.timing;
+        && a.probability == b.probability && a.timing == b.timing && a.length == b.length && a.slice == b.slice;
 }
 inline bool operator!= (const CellValue& a, const CellValue& b) { return ! (a == b); }
 
@@ -38,7 +43,7 @@ struct Area
     int row = 0, col = 0, rows = 0, cols = 0;
     bool isEmpty() const { return rows <= 0 || cols <= 0; }
     bool contains (int r, int c) const { return r >= row && r < row + rows && c >= col && c < col + cols; }
-    static Area whole() { return { 0, 0, kNumRows, kNumSteps }; }
+    static Area whole() { return { 0, 0, kNumRows, gridColumns() }; }
     /** The rectangle between two corner cells (in any order), clipped to the grid. */
     static Area between (int r0, int c0, int r1, int c1);
 };
@@ -53,7 +58,7 @@ public:
     bool any() const             { return bits.any(); }
     int  count() const           { return (int) bits.count(); }
     void addArea (const Area&);
-    void selectAll()             { bits.set(); }
+    void selectAll()             { addArea (Area::whole()); }
     /** The smallest rectangle around the selected cells (empty if nothing is selected). */
     Area bounds() const;
     /** The selection, or every cell when nothing is selected. */
@@ -113,6 +118,7 @@ struct MutateSettings
     float pitch  = 0.0f;    // semitones (0..24 / -24..24)
     float chance = 0.0f;    // fraction (0..1 / -1..1)
     float timing = 0.0f;    // random mode only: chance (0..1) that a cell gets a random repeat/stretch
+    float length = 0.0f;    // random mode only: chance (0..1) that a cell gets a random length (1/4 to 4 cells)
     bool  wholeSemitones = true;
     uint32_t seed = 1;
 };
@@ -120,6 +126,9 @@ struct MutateSettings
 /** Writes `base` mutated into `grid` for the selected active cells (other cells copied from base).
     The same seed always gives the same result, so moving a slider scales the change smoothly. */
 void mutateCells (CellGrid& grid, const CellGrid& base, const Selection&, const MutateSettings&, int quantizeIndex);
+
+/** A random step length (in cells, quarter steps from 1/4 to 4, never exactly 1). */
+float randomLengthFor (uint32_t randomBits);
 
 /** A random repeat (shorter than the grid) or stretch (longer), up to 8x either way, or -1 if none. */
 int  randomTimingFor (int quantizeIndex, bool repeat, bool stretch, uint32_t randomBits);

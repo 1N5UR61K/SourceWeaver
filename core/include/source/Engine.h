@@ -16,7 +16,8 @@
 namespace src
 {
 constexpr int kNumRows   = 32;          // sounds (one Source slot each)
-constexpr int kNumSteps  = 32;          // 2 bars at the default 1/16 grid
+constexpr int kNumSteps  = 64;          // columns stored per pattern (the grid shows 32, or 64 when widened)
+constexpr int kDefaultSteps = 32;       // the usual grid: 2 bars at the default 1/16
 constexpr int kNumSlots  = kNumRows;
 constexpr int kNumPatterns = 16;
 constexpr int kMaxVoices = 128;
@@ -62,6 +63,7 @@ struct SlotSettings
     float     fadeOutMs = 0.0f;
     float     start = 0.0f, end = 1.0f;        // trim, as a fraction of the file
     float     gainDb = 0.0f;
+    int       slices = 0;                      // > 0: the sample is cut into this many equal slices, one per step
 };
 
 //==============================================================================
@@ -97,9 +99,12 @@ struct CellValue
     float pitch  = 0.0f;        // semitones, -24..+24
     float probability = 1.0f;   // 0..1, rolled every time the playhead reaches the cell
     int   timing = -1;          // -1 = same as the grid, else an index into the note-length table
+    float length = 1.0f;        // in cells, quarter steps from 0.25 to 15.75 (longer = stretched / longer note)
+    int   slice = -1;           // sliced rows (recorded into the row): which slice plays, -1 = its own column's
 };
+constexpr float kMinCellLength = 0.25f, kMaxCellLength = 15.75f;
 
-/** 32 rows x 32 steps. Each cell is one lock-free 64-bit atomic. */
+/** 32 rows x 64 steps. Each cell is one lock-free 64-bit atomic. */
 class Pattern
 {
 public:
@@ -235,6 +240,14 @@ public:
     /** Ends every MIDI note at the start of the next block (any thread). */
     void    allMidiNotesOff()                  { midiPanic.store (true); }
     int     getNumHeldMidiNotes() const        { return heldMidiPublic.load(); }
+    //--- recording into rows (audio thread, right after process()) ----------------
+    /** Where (sample offset) the playing pattern started a new pass during the last process() call, or -1. */
+    int    getPassStartOffset() const noexcept    { return passStartOffset; }
+    /** The pattern being played, its length and its step size (audio thread). */
+    int    getPlayingIndex() const noexcept       { return playIdx; }
+    int    getPlayingLength() const noexcept      { return patLength[(size_t) playIdx].load (std::memory_order_relaxed); }
+    double getPlayingSamplesPerStep() const noexcept { return playingSamplesPerStep(); }
+
     //--- info -----------------------------------------------------------------
     int  getNumActiveVoices() const        { return activeVoices.load(); }
     double getSampleRate() const           { return sampleRate; }
@@ -304,6 +317,7 @@ private:
         std::atomic<bool>  loop { false };
         std::atomic<int>   pitchMode { 0 }, voiceMode { 0 }, overlapVoices { 4 };
         std::atomic<float> fadeInMs { 0.0f }, fadeOutMs { 0.0f }, start { 0.0f }, end { 1.0f }, gainDb { 0.0f };
+        std::atomic<int>   slices { 0 };
     };
 
     static int clampIndex (int i) { return i < 0 ? 0 : (i >= kNumPatterns ? kNumPatterns - 1 : i); }
@@ -311,8 +325,9 @@ private:
     void resyncToHost (double sps) noexcept;
     double playingSamplesPerStep() const noexcept;
     void fireColumn (int column, double samplesPerStep) noexcept;
-    void triggerCell (int row, const CellValue& c, double stretchFactor, long long gate) noexcept;
-    void startVoice (int slot, int chokeGroup, const CellValue& v, double stretchFactor, long long gate) noexcept;
+    void triggerCell (int row, const CellValue& c, double stretchFactor, long long gate, bool gateOneShots = false) noexcept;
+    void startVoice (int slot, int chokeGroup, const CellValue& v, double stretchFactor, long long gate,
+                     bool gateOneShots = false) noexcept;
     void makeRoomInGroup (int group, int maxVoices) noexcept;
     void releaseVoice (Voice& v, float seconds) noexcept;
     void releaseVoiceSteps (Voice& v, float step) noexcept;
@@ -387,6 +402,7 @@ private:
     double expectedPpq = 0.0;           // where the DAW should be at the next block if nothing jumped
     double effectiveTempo = kDefaultTempo;
     int    column = -1;
+    int    passStartOffset = -1;
     double samplesToNextStep = 0.0;
     double lastSamplesPerStep = 0.0;
     std::array<Voice, kMaxVoices> voices {};

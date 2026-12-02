@@ -103,7 +103,7 @@ struct GenSettings
 struct GenTarget
 {
     std::vector<int> rows;
-    int col = 0, cols = kNumSteps;
+    int col = 0, cols = kDefaultSteps;
     /** The MIDI note of each row (kNumRows entries) for the Scales generator. Empty = 36 + row. */
     std::vector<int> rowNotes;
 };

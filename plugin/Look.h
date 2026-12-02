@@ -63,6 +63,8 @@ inline juce::String describeCell (const src::CellValue& c)
                    + "    PITCH " + (c.pitch >= 0 ? "+" : "") + juce::String (c.pitch, 2) + " st";
     s << "    CHANCE " << juce::roundToInt (c.probability * 100.0f) << "%";
     s << "    TIMING " << (c.timing >= 0 ? juce::String (src::getNoteLength (c.timing).name) : juce::String ("grid"));
+    if (std::abs (c.length - 1.0f) > 1.0e-4f) s << "    LENGTH " << juce::String (c.length, 2) << " cells";
+    if (c.slice >= 0) s << "    SLICE " << (c.slice + 1);
     return s;
 }
 
@@ -115,6 +117,133 @@ inline void drawCaption (juce::Graphics& g, const juce::String& caption, juce::R
         g.fillRect (r.getX() + w, r.getCentreY(), r.getWidth() - w, 1);
         g.fillRect (r.getRight() - 1, r.getCentreY() - 2, 1, 5);   // a small terminal tick, like a stamp mark
     }
+}
+
+/** The wall behind the whole window: matte concrete grain, soft stains, ink drips running down,
+    spray dust and a few graffiti glyphs and tags, all kept faint. Same every time (fixed seed). */
+inline juce::Image backdrop (int w, int h)
+{
+    juce::Image img (juce::Image::RGB, w, h, true);
+    juce::Random rng (23);
+    {
+        juce::Graphics g (img);
+        g.fillAll (background);
+        for (int i = 0; i < 40; ++i)   // large soft stains
+        {
+            const float rw = 80.0f + rng.nextFloat() * 300.0f, rh = rw * (0.4f + rng.nextFloat() * 0.8f);
+            g.setColour ((rng.nextBool() ? juce::Colours::white : juce::Colours::black).withAlpha (0.012f + rng.nextFloat() * 0.022f));
+            g.fillEllipse (rng.nextFloat() * (float) w - rw * 0.5f, rng.nextFloat() * (float) h - rh * 0.5f, rw, rh);
+        }
+        for (int i = 0; i < w * h / 650; ++i)   // pores and pale flecks
+        {
+            const float s = 0.6f + rng.nextFloat() * 1.6f;
+            const bool pit = rng.nextFloat() < 0.7f;
+            g.setColour (pit ? juce::Colours::black.withAlpha (0.3f) : text.withAlpha (0.05f));
+            g.fillEllipse (rng.nextFloat() * (float) w, rng.nextFloat() * (float) h, s, s * (0.6f + rng.nextFloat() * 0.8f));
+        }
+    }
+    {
+        // Ink drawn at full strength on its own layer, then laid over the concrete faintly.
+        juce::Image inkLayer (juce::Image::ARGB, w, h, true);
+        {
+            juce::Graphics g (inkLayer);
+            const juce::Colour inks[] = { brass, phosphor, ink, text, brass.darker (0.3f) };
+            auto pick = [&] { return inks[rng.nextInt (5)]; };
+            const int area = w * h;
+            for (int i = 0; i < 10 + area / 90000; ++i)   // blots with paint running down
+            {
+                const float x = rng.nextFloat() * (float) w, y = rng.nextFloat() * (float) h * 0.92f;
+                const float br = 2.5f + rng.nextFloat() * 8.0f;
+                g.setColour (pick().withAlpha (0.6f));
+                g.fillEllipse (x - br, y - br * 0.6f, br * 2.0f, br * 1.3f);
+                for (int k = 0, runs = 1 + rng.nextInt (3); k < runs; ++k)
+                {
+                    const float dx = (rng.nextFloat() - 0.5f) * br * 1.4f, len = 14.0f + rng.nextFloat() * 110.0f;
+                    const float wd = 0.8f + rng.nextFloat() * 1.8f;
+                    juce::Path run;
+                    run.startNewSubPath (x + dx, y);
+                    run.quadraticTo (x + dx + (rng.nextFloat() - 0.5f) * 3.0f, y + len * 0.5f, x + dx, y + len);
+                    g.strokePath (run, juce::PathStrokeType (wd, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                    g.fillEllipse (x + dx - wd * 1.1f, y + len - wd * 0.6f, wd * 2.2f, wd * 2.8f);
+                }
+            }
+            for (int i = 0; i < 4 + area / 300000; ++i)   // spray dust
+            {
+                const float cx = rng.nextFloat() * (float) w, cy = rng.nextFloat() * (float) h, rad = 14.0f + rng.nextFloat() * 44.0f;
+                const auto col = pick();
+                for (int d = 0; d < 240; ++d)
+                {
+                    const float a = rng.nextFloat() * juce::MathConstants<float>::twoPi;
+                    const float dist = rad * std::sqrt (-2.0f * std::log (juce::jmax (1.0e-4f, rng.nextFloat()))) * 0.45f;
+                    const float s = 0.6f + rng.nextFloat() * 1.3f;
+                    g.setColour (col.withAlpha (0.25f + rng.nextFloat() * 0.4f));
+                    g.fillEllipse (cx + std::cos (a) * dist, cy + std::sin (a) * dist, s, s);
+                }
+            }
+            for (int i = 0; i < 6 + area / 150000; ++i)   // glyphs tagged at odd angles
+            {
+                const juce::Point<float> c (rng.nextFloat() * (float) w, rng.nextFloat() * (float) h);
+                const float r = 10.0f + rng.nextFloat() * 26.0f;
+                juce::Graphics::ScopedSaveState st (g);
+                g.addTransform (juce::AffineTransform::rotation ((rng.nextFloat() - 0.5f) * 1.2f, c.x, c.y));
+                const auto col = pick();
+                juce::Path p;
+                switch (rng.nextInt (4))
+                {
+                    case 0:   // the Sourceweaver mark
+                        drawSigil (g, juce::Rectangle<float> (r * 2.0f, r * 2.0f).withCentre (c), col, 1.4f);
+                        continue;
+                    case 1:   // circle and inverted triangle
+                        p.addEllipse (c.x - r, c.y - r, r * 2.0f, r * 2.0f);
+                        p.addTriangle (c.x - r * 0.8f, c.y - r * 0.4f, c.x + r * 0.8f, c.y - r * 0.4f, c.x, c.y + r * 0.9f);
+                        break;
+                    case 2:   // woven lattice: three crossing lines in a square
+                        p.addRectangle (c.x - r * 0.7f, c.y - r * 0.7f, r * 1.4f, r * 1.4f);
+                        for (int k = -1; k <= 1; ++k) { p.startNewSubPath (c.x - r * 0.7f, c.y + k * r * 0.35f); p.lineTo (c.x + r * 0.7f, c.y - k * r * 0.35f); }
+                        break;
+                    default:  // eye: an almond with a dot
+                        p.startNewSubPath (c.x - r, c.y);
+                        p.quadraticTo (c.x, c.y - r * 0.8f, c.x + r, c.y);
+                        p.quadraticTo (c.x, c.y + r * 0.8f, c.x - r, c.y);
+                        p.addEllipse (c.x - r * 0.18f, c.y - r * 0.18f, r * 0.36f, r * 0.36f);
+                        break;
+                }
+                glowStroke (g, p, col, 1.3f);
+            }
+            for (int i = 0; i < 3 + area / 400000; ++i)   // scribbled tags
+            {
+                float x = rng.nextFloat() * (float) w, y = rng.nextFloat() * (float) h;
+                juce::Path tag;
+                tag.startNewSubPath (x, y);
+                for (int k = 0, n = 5 + rng.nextInt (6); k < n; ++k)
+                {
+                    const float nx = x + 6.0f + rng.nextFloat() * 18.0f, ny = y + (rng.nextFloat() - 0.5f) * 26.0f;
+                    tag.quadraticTo (x + (rng.nextFloat() - 0.3f) * 20.0f, y + (rng.nextFloat() - 0.5f) * 34.0f, nx, ny);
+                    x = nx; y = ny;
+                }
+                g.setColour (pick().withAlpha (0.8f));
+                g.strokePath (tag, juce::PathStrokeType (1.3f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            }
+        }
+        juce::Graphics g (img);
+        g.setOpacity (0.15f);
+        g.drawImageAt (inkLayer, 0, 0);
+    }
+    {
+        // Fine grain over everything.
+        juce::Image::BitmapData px (img, juce::Image::BitmapData::readWrite);
+        for (int y = 0; y < h; ++y)
+        {
+            auto* line = px.getLinePointer (y);
+            for (int x = 0; x < w; ++x)
+            {
+                auto* p = line + x * px.pixelStride;
+                const int n = rng.nextInt (11) - 5;
+                for (int k = 0; k < 3; ++k) p[k] = (juce::uint8) juce::jlimit (0, 255, (int) p[k] + n);
+            }
+        }
+    }
+    return img;
 }
 
 /** Faint CRT scanlines over an area. */

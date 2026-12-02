@@ -4,7 +4,8 @@
 
 namespace
 {
-constexpr int kPatternBar = 32;
+constexpr int kPatternBar = 50;   // the logo row (with the pattern buttons)
+constexpr int kMinVoid = 150;     // narrower than this, the space next to the grid stays plain
 constexpr int kTopBar = 54, kToolBar = 50, kStatusBar = 28, kRowListWidth = 240, kMargin = 10, kSoundPanelWidth = 290;
 constexpr int kCaption = 14;   // the small spaced-capitals caption above each group of controls
 
@@ -100,6 +101,23 @@ void NumberBox::paint (juce::Graphics& g)
     g.fillPath (p);
 }
 
+void VoidPad::paint (juce::Graphics& g)
+{
+    if (! drawPlus) return;
+    // A faint plus, big and centred, that wakes up a little under the mouse.
+    const bool over = isMouseOver();
+    const auto c = getLocalBounds().toFloat().getCentre();
+    const float s = juce::jlimit (22.0f, 70.0f, (float) juce::jmin (getWidth(), getHeight()) * 0.16f);
+    juce::Path p;
+    p.startNewSubPath (c.x - s, c.y); p.lineTo (c.x + s, c.y);
+    p.startNewSubPath (c.x, c.y - s); p.lineTo (c.x, c.y + s);
+    look::glowStroke (g, p, look::brass.withAlpha (over ? 0.55f : 0.16f), over ? 1.4f : 1.1f);
+    g.setColour (look::brass.withAlpha (over ? 0.5f : 0.14f));
+    for (auto pt : { juce::Point<float> (c.x - s, c.y), juce::Point<float> (c.x + s, c.y),
+                     juce::Point<float> (c.x, c.y - s), juce::Point<float> (c.x, c.y + s) })
+        g.fillEllipse (juce::Rectangle<float> (3.0f, 3.0f).withCentre (pt));
+}
+
 //==============================================================================
 SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
     : AudioProcessorEditor (p), proc (p), patternStrip (p), rowList (p), grid (p), soundPanel (p)
@@ -158,7 +176,7 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
     addAndMakeVisible (lengthLabel);
     lengthBox.setValue (engine.getPatternLength(), juce::dontSendNotification);
     lengthBox.setDefaultValue (src::kNumSteps);
-    lengthBox.setTooltip ("Length of this pattern: 1 to 32 steps (e.g. 12 or 24 for 3/4).\n"
+    lengthBox.setTooltip ("Length of this pattern, in steps (e.g. 12 or 24 for 3/4).\n"
                           "Steps after the end are kept (shaded) but don't play.\n"
                           "Drag up/down or scroll, double-click to type, Alt-click for 32.");
     lengthBox.onValueChange = [this]
@@ -396,6 +414,12 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
     };
     addAndMakeVisible (grid);
 
+    voidPad.onClick = [this] { showSecretMenu (&voidPad); };
+    addChildComponent (voidPad);
+    brandPad.setTooltip (juce::String ("Sourceweaver v") + JucePlugin_VersionString + juce::String::fromUTF8 ("  \xc2\xb7  the Trickster"));
+    brandPad.onClick = [this] { showSecretMenu (&brandPad); };
+    addAndMakeVisible (brandPad);
+
     proc.addChangeListener (this);
     updatePlayButton();
     updateUndoButtons();
@@ -403,6 +427,7 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
     startTimerHz (15);
 
     setWantsKeyboardFocus (true);
+    keepKeyboardHere (*this);
     setResizable (true, true);
     setResizeLimits (1160, 640, 2600, 1800);
     setSize (1220, 800);
@@ -427,16 +452,19 @@ SourceweaverEditor::~SourceweaverEditor()
 //==============================================================================
 void SourceweaverEditor::paint (juce::Graphics& g)
 {
-    g.fillAll (look::background);
+    // The wall: concrete grain, ink drips and faint tags (made once, bigger than the window).
+    if (backdrop.isNull() || backdrop.getWidth() < getWidth() || backdrop.getHeight() < getHeight())
+        backdrop = look::backdrop (juce::jmax (1600, getWidth() + 200), juce::jmax (1000, getHeight() + 200));
+    g.drawImageAt (backdrop, 0, 0);
 
-    // Top bars: matte panels separated by thin rules.
-    g.setColour (look::panel);
+    // Top bars: matte panels separated by thin rules (the wall shows faintly through).
+    g.setColour (look::panel.withAlpha (0.84f));
     g.fillRect (0, 0, getWidth(), kTopBar + kToolBar);
     g.setColour (look::lineBeat);
     g.fillRect (0, kTopBar - 1, getWidth(), 1);
     g.setColour (look::lineBar);
     g.fillRect (0, kTopBar + kToolBar - 1, getWidth(), 1);
-    look::drawScanlines (g, { 0, 0, getWidth(), kTopBar + kToolBar });
+    look::drawScanlines (g, { 0, 0, getWidth(), kTopBar + kToolBar }, 0.06f);
 
     for (const auto& [name, r] : captions)
         look::drawCaption (g, name, { r.getX(), r.getY() - kCaption, r.getWidth(), kCaption - 2 });
@@ -444,9 +472,9 @@ void SourceweaverEditor::paint (juce::Graphics& g)
     // The sigil and the name, above the row list.
     {
         const auto b = brandArea.toFloat();
-        look::drawSigil (g, b.withWidth (b.getHeight()).reduced (1.0f), look::brass, 1.1f);
-        auto t = b.withTrimmedLeft (b.getHeight() + 6.0f);
-        g.setFont (look::captionFont (11.0f));
+        look::drawSigil (g, b.withWidth (b.getHeight()).expanded (2.0f), look::brass, 1.6f);
+        auto t = b.withTrimmedLeft (b.getHeight() + 8.0f);
+        g.setFont (look::captionFont (16.0f).withKerningFactor (0.22f));
         g.setColour (look::text);
         g.drawText ("SOURCE", t.removeFromTop (t.getHeight() * 0.5f), juce::Justification::bottomLeft, false);
         g.setColour (look::brass);
@@ -455,7 +483,7 @@ void SourceweaverEditor::paint (juce::Graphics& g)
 
     // Status bar: what is under the mouse, in words, and what the colours mean.
     auto status = getLocalBounds().removeFromBottom (kStatusBar);
-    g.setColour (look::panel);
+    g.setColour (look::panel.withAlpha (0.9f));
     g.fillRect (status);
     g.setColour (look::lineBar);
     g.fillRect (status.removeFromTop (1));
@@ -591,15 +619,25 @@ void SourceweaverEditor::resized()
         rowsWidth = juce::jlimit (kRowListWidth, juce::jmax (kRowListWidth, w - 320), rowsWidth);
     }
     {
-        auto pb = area.removeFromTop (kPatternBar).reduced (kMargin, 3);
+        auto pb = area.removeFromTop (kPatternBar).reduced (kMargin, 4);
         auto left = pb.removeFromLeft (rowsWidth - 62);
-        brandArea = left.removeFromLeft (96).withTrimmedTop (1);
-        preListenButton.setBounds (left.reduced (4, 2).withWidth (juce::jmin (left.getWidth() - 8, 84)));
-        patternStrip.setBounds (pb);
+        brandArea = left.removeFromLeft (156).reduced (0, 1);
+        brandPad.setBounds (brandArea);
+        preListenButton.setBounds (left.reduced (4, 0).withSizeKeepingCentre (juce::jmin (left.getWidth() - 8, 84), 24));
+        patternStrip.setBounds (pb.withSizeKeepingCentre (pb.getWidth(), 26));
     }
     area.reduce (kMargin, kMargin);
     auto rows = area.removeFromLeft (rowsWidth);
-    grid.setBounds (area.removeFromLeft (juce::jmin (area.getWidth(), area.getHeight())));
+    {
+        // The grid: square cells. With 64 columns it takes all the width it can (cells get narrower if needed).
+        const int cols = proc.getGridColumns();
+        const int gridW = juce::jmin (area.getWidth(), GridView::widthFor (area.getHeight(), cols) + 1);
+        grid.setBounds (area.removeFromLeft (juce::jmax (cols == src::kNumSteps ? area.getWidth() : 0, gridW)));
+        // What is left over (a wide or maximised window): the void.
+        area.removeFromLeft (kMargin);
+        voidPad.setVisible (cols == src::kDefaultSteps && area.getWidth() >= kMinVoid);
+        voidPad.setBounds (area);
+    }
 
     // Line the sample names up with the grid's rows.
     const auto gridCell0 = grid.getCellBounds (0, 0);
@@ -608,9 +646,59 @@ void SourceweaverEditor::resized()
     if (learnOverlay != nullptr) learnOverlay->setBounds (getLocalBounds());
 }
 
+void SourceweaverEditor::keepKeyboardHere (juce::Component& c)
+{
+    // Clicking a button or a box must not take the keys away from the window, or Space would
+    // press that button again instead of starting / stopping playback.
+    for (auto* child : c.getChildren())
+    {
+        if (dynamic_cast<juce::Button*> (child) != nullptr || dynamic_cast<juce::ComboBox*> (child) != nullptr
+            || dynamic_cast<juce::Slider*> (child) != nullptr)
+        {
+            child->setWantsKeyboardFocus (false);
+            child->setMouseClickGrabsKeyboardFocus (false);
+        }
+        keepKeyboardHere (*child);
+    }
+}
+
+void SourceweaverEditor::visibilityChanged()
+{
+    if (isShowing())
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<SourceweaverEditor> (this)]
+                                         { if (safe != nullptr && safe->isShowing()) safe->grabKeyboardFocus(); });
+}
+
+void SourceweaverEditor::mouseDown (const juce::MouseEvent&)
+{
+    grabKeyboardFocus();
+}
+
+void SourceweaverEditor::showSecretMenu (juce::Component* target)
+{
+    const int cols = proc.getGridColumns();
+    juce::PopupMenu m;
+    m.addSectionHeader (juce::String::fromUTF8 ("\xe2\x80\xa6the weave goes deeper"));
+    m.addItem (1, cols == src::kNumSteps ? juce::String::fromUTF8 ("Back to 32 \xc3\x97 32")
+                                         : juce::String::fromUTF8 ("Make grid 64 \xc3\x97 32  (up to 64 steps per pattern)"));
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target),
+                     [safe = juce::Component::SafePointer<SourceweaverEditor> (this), cols] (int r)
+                     {
+                         if (safe == nullptr || r == 0) return;
+                         if (r == 1)
+                         {
+                             safe->proc.setGridColumns (cols == src::kNumSteps ? src::kDefaultSteps : src::kNumSteps);
+                             safe->grid.clearSelection();
+                             safe->resized();
+                             safe->repaint();
+                         }
+                     });
+}
+
 bool SourceweaverEditor::keyPressed (const juce::KeyPress& key)
 {
     const auto mods = key.getModifiers();
+    src::setGridColumns (proc.getGridColumns());
     if (learnOverlay != nullptr && key == juce::KeyPress::escapeKey) { setLearnMode (false); return true; }
     if (key == juce::KeyPress::spaceKey) { togglePlay(); return true; }
     if (mods.isCommandDown() && key.getKeyCode() == 'Z')
@@ -635,9 +723,18 @@ bool SourceweaverEditor::keyPressed (const juce::KeyPress& key)
             default: break;
         }
     }
-    if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
+    if (key == juce::KeyPress::deleteKey)
     {
-        if (grid.getSelection().any()) grid.deleteSelection(); else grid.deleteAtCursor();
+        // Delete: the step under the keyboard cursor (or, with no cursor showing, the selected steps).
+        if (! grid.deleteAtCursor()) grid.deleteSelection();
+        updateUndoButtons();
+        return true;
+    }
+    if (key == juce::KeyPress::backspaceKey)
+    {
+        // Backspace: the selected steps, or with nothing selected the whole grid (Undo brings it back).
+        if (grid.getSelection().any()) grid.deleteSelection(); else grid.clearAll();
+        updateUndoButtons();
         return true;
     }
     if (key == juce::KeyPress::escapeKey) { grid.clearSelection(); return true; }
@@ -1137,6 +1234,11 @@ void SourceweaverEditor::timerCallback()
 {
     updatePlayButton();
     updateUndoButtons();
+    if (isMouseOverOrDragging (true) || hasKeyboardFocus (true))
+        src::setGridColumns (proc.getGridColumns());   // this window's grid width is the one the tools use
+    if (isShowing() && juce::Component::getCurrentlyFocusedComponent() == nullptr && juce::Process::isForegroundProcess())
+        grabKeyboardFocus();
+    if (proc.anyRowArmed() || proc.getTakeState() != SourceweaverProcessor::TakeState::idle) rowList.repaint();
     if (proc.isRecording())
     {
         const int secs = proc.getRecordingSeconds();
@@ -1177,11 +1279,21 @@ void SourceweaverEditor::refreshPatternControls()
 {
     auto& e = proc.getEngine();
     const bool host = e.isUsingHostTempo();
+    if (proc.getGridColumns() != shownGridColumns)
+    {
+        shownGridColumns = proc.getGridColumns();
+        src::setGridColumns (shownGridColumns);
+        lengthBox.setRange (1, shownGridColumns);
+        lengthBox.setValue (e.getPatternLength(), juce::dontSendNotification);
+        resized();
+        repaint();
+    }
     if (e.getSelectedPattern() != shownPattern)
     {
         // A different pattern: its grid step and length, and a fresh selection.
         shownPattern = e.getSelectedPattern();
         quantize.setSelectedId (e.getQuantizeIndex() + 1, juce::dontSendNotification);
+        lengthBox.setRange (1, proc.getGridColumns());
         lengthBox.setValue (e.getPatternLength(), juce::dontSendNotification);
         grid.clearSelection();
         updateUndoButtons();

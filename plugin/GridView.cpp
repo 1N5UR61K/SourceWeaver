@@ -9,7 +9,7 @@ namespace
 {
 constexpr int kGuideArea = 8;   // the guide splits the 32 x 32 grid into 4 x 4 areas of 8 x 8
 
-bool inGrid (int r, int c) { return r >= 0 && r < kNumRows && c >= 0 && c < kNumSteps; }
+bool inGrid (int r, int c) { return r >= 0 && r < kNumRows && c >= 0 && c < src::gridColumns(); }
 src::CellValue& cellOf (src::CellGrid& g, int r, int c) { return g[(size_t) src::cellIndex (r, c)]; }
 } // namespace
 
@@ -22,25 +22,49 @@ GridView::GridView (SourceweaverProcessor& p)
     startTimerHz (30);
 }
 
+int GridView::getColumns() const { return proc.getGridColumns(); }
+
 void GridView::resized()
 {
-    const float side = (float) juce::jmin (getWidth(), getHeight());
-    cellSize = std::floor (side / (float) kNumSteps);
-    const float used = cellSize * (float) kNumSteps;
-    origin = { std::floor (((float) getWidth() - used) * 0.5f), std::floor (((float) getHeight() - used) * 0.5f) };
+    // Square cells when there is room; with 64 columns in a narrow window they get narrower.
+    const int cols = getColumns();
+    cellH = std::floor ((float) getHeight() / (float) kNumRows);
+    cellW = juce::jmin (cellH, std::floor ((float) getWidth() / (float) cols));
+    const float usedW = cellW * (float) cols, usedH = cellH * (float) kNumRows;
+    origin = { 0.0f, std::floor (((float) getHeight() - usedH) * 0.5f) };   // left edge next to the row names
 }
 
 juce::Rectangle<int> GridView::getCellBounds (int row, int col) const
 {
-    return { (int) (origin.x + (float) col * cellSize), (int) (origin.y + (float) row * cellSize),
-             (int) cellSize, (int) cellSize };
+    return { (int) (origin.x + (float) col * cellW), (int) (origin.y + (float) row * cellH),
+             (int) cellW, (int) cellH };
 }
 
 bool GridView::cellAt (juce::Point<float> p, int& row, int& col) const
 {
-    col = (int) std::floor ((p.x - origin.x) / cellSize);
-    row = (int) std::floor ((p.y - origin.y) / cellSize);
-    return row >= 0 && row < kNumRows && col >= 0 && col < kNumSteps;
+    col = (int) std::floor ((p.x - origin.x) / cellW);
+    row = (int) std::floor ((p.y - origin.y) / cellH);
+    return row >= 0 && row < kNumRows && col >= 0 && col < getColumns();
+}
+
+bool GridView::lengthEdgeAt (juce::Point<float> p, int& row, int& col) const
+{
+    if (tool != Tool::draw && tool != Tool::select) return false;
+    row = (int) std::floor ((p.y - origin.y) / cellH);
+    if (row < 0 || row >= kNumRows) return false;
+    const float grab = juce::jmax (4.0f, cellW * 0.22f);
+    auto& pattern = proc.getEngine().getPattern();
+    const int under = (int) std::floor ((p.x - origin.x) / cellW);
+    // The nearest step to the left whose end is right here (a long step can end several cells away).
+    for (int c = juce::jmin (under, getColumns() - 1); c >= juce::jmax (0, under - 16); --c)
+    {
+        const auto v = pattern.get (row, c);
+        if (! v.active) continue;
+        const float end = origin.x + ((float) c + v.length) * cellW - 1.0f;
+        if (std::abs (p.x - end) <= grab && p.x > origin.x + (float) c * cellW + cellW * 0.25f) { col = c; return true; }
+        return false;   // another step is in the way
+    }
+    return false;
 }
 
 void GridView::updateCursor()
@@ -60,71 +84,101 @@ void GridView::paint (juce::Graphics& g)
 {
     g.fillAll (look::background);
 
-    const float gap = cellSize >= 6.0f ? 1.0f : 0.0f;
-    const float inner = cellSize - gap;
+    const float gap = cellW >= 6.0f ? 1.0f : 0.0f;
+    const float innerW = cellW - gap, innerH = cellH - gap;
+    const float inner = juce::jmin (innerW, innerH);
+    const int cols = getColumns();
+    const float usedW = cellW * (float) cols, usedH = cellH * (float) kNumRows;
     auto& engine = proc.getEngine();
     // The playhead only shows on the pattern you're looking at when that's the one playing.
     const int playCol = engine.getPlayingPattern() == engine.getSelectedPattern() ? engine.getPlayheadColumn() : -1;
     const double stepBeats = src::getNoteLength (engine.getQuantizeIndex()).beats;
     const int length = engine.getPatternLength();
 
+    // Empty cells first, so long steps can be drawn over the cells they reach into.
+    for (int row = 0; row < kNumRows; ++row)
+        for (int col = 0; col < cols; ++col)
+        {
+            const bool alt = guide && (((row / kGuideArea) + (col / kGuideArea)) % 2 == 1);
+            g.setColour (alt ? look::cellOffAlt : look::cellOff);
+            g.fillRect (origin.x + (float) col * cellW, origin.y + (float) row * cellH, innerW, innerH);
+        }
+
     for (int row = 0; row < kNumRows; ++row)
     {
         const bool midiRow = proc.rowSendsMidi (row) && proc.isSlotEmpty (row);
-        for (int col = 0; col < kNumSteps; ++col)
+        for (int col = 0; col < cols; ++col)
         {
-            const float x = origin.x + (float) col * cellSize;
-            const float y = origin.y + (float) row * cellSize;
+            const float x = origin.x + (float) col * cellW;
+            const float y = origin.y + (float) row * cellH;
             const auto c = pat().get (row, col);
 
-            if (! c.active)
+            if (c.active)
             {
-                const bool alt = guide && (((row / kGuideArea) + (col / kGuideArea)) % 2 == 1);
-                g.setColour (alt ? look::cellOffAlt : look::cellOff);
-                g.fillRect (x, y, inner, inner);
-            }
-            else
-            {
-                g.setColour (look::cellColour (c, midiRow));
-                g.fillRect (x, y, inner, inner);
+                const auto colour = look::cellColour (c, midiRow);
+                if (c.length > 1.0f)
+                {
+                    // A longer step: a tail running into the next cells, ending in a small bracket.
+                    const float tailW = juce::jmin ((c.length - 1.0f) * cellW, usedW - (x - origin.x) - cellW);
+                    if (tailW > 0.0f)
+                    {
+                        g.setColour (colour.withAlpha (0.55f));
+                        g.fillRect (x + innerW, y + innerH * 0.22f, tailW, innerH * 0.56f);
+                        g.setColour (colour);
+                        g.fillRect (x + innerW + tailW - 2.0f, y + innerH * 0.12f, 2.0f, innerH * 0.76f);
+                    }
+                }
+                if (c.length < 1.0f)
+                {
+                    // A shorter step: only that much of the cell is lit.
+                    g.setColour (colour);
+                    g.fillRect (x, y, juce::jmax (2.0f, innerW * c.length), innerH);
+                    g.setColour (colour.withAlpha (0.18f));
+                    g.fillRect (x + innerW * c.length, y, innerW * (1.0f - c.length), innerH);
+                }
+                else
+                {
+                    g.setColour (colour);
+                    g.fillRect (x, y, innerW, innerH);
+                }
                 if (midiRow && inner >= 8.0f)
                 {
                     // MIDI steps: a thin inner frame, like a lit segment on a display.
                     g.setColour (look::background.withAlpha (0.45f));
-                    g.drawRect (x + 2.0f, y + 2.0f, inner - 4.0f, inner - 4.0f, 1.0f);
+                    g.drawRect (x + 2.0f, y + 2.0f, innerW - 4.0f, innerH - 4.0f, 1.0f);
                 }
 
                 // Pan tick: where the sound sits left-to-right.
-                const float tickW = juce::jmax (1.0f, inner * 0.14f);
-                const float tx = x + (c.pan + 1.0f) * 0.5f * (inner - tickW);
+                const float tickW = juce::jmax (1.0f, innerW * 0.14f);
+                const float tx = x + (c.pan + 1.0f) * 0.5f * (innerW - tickW);
                 g.setColour (look::background.withAlpha (0.7f));
-                g.fillRect (tx, y + inner * 0.2f, tickW, inner * 0.6f);
+                g.fillRect (tx, y + innerH * 0.2f, tickW, innerH * 0.6f);
 
                 // Chance below 100 %: a corner dot that gets fainter as the chance drops.
                 if (c.probability < 0.995f)
                 {
                     const float d = juce::jmax (3.0f, inner * 0.24f);
                     g.setColour (look::background.withAlpha (0.5f + 0.5f * (1.0f - c.probability)));
-                    g.fillEllipse (x + inner - d - 1.0f, y + 1.0f, d, d);
+                    g.fillEllipse (x + innerW - d - 1.0f, y + 1.0f, d, d);
                 }
 
                 // Own timing: dashes along the bottom for repeats, a solid bar for stretch.
                 if (c.timing >= 0)
                 {
                     const double ratio = src::getNoteLength (c.timing).beats / stepBeats;
-                    const float h = juce::jmax (2.0f, inner * 0.13f);
+                    const float h = juce::jmax (2.0f, innerH * 0.13f);
                     g.setColour (look::background.withAlpha (0.8f));
                     if (ratio < 0.999)
                     {
                         const int hits = juce::jlimit (2, 8, (int) std::floor (1.0 / ratio + 1.0e-9));
-                        const float w = inner / (float) (hits * 2 - 1);
+                        const float w = innerW / (float) (hits * 2 - 1);
                         for (int k = 0; k < hits; ++k)
-                            g.fillRect (x + (float) (k * 2) * w, y + inner - h, w, h);
+                            g.fillRect (x + (float) (k * 2) * w, y + innerH - h, w, h);
                     }
                     else if (ratio > 1.001)
                     {
-                        g.fillRect (x, y + inner - h, inner, h);
-                        g.fillRect (x + inner - h, y + inner - h * 2.5f, h, h * 2.5f);
+                        g.fillRect (x, y + innerH - h, innerW, h);
+                        g.fillRect (x + innerW - h, y + innerH - h * 2.5f, h, h * 2.5f);
                     }
                 }
             }
@@ -133,7 +187,7 @@ void GridView::paint (juce::Graphics& g)
             if (f > 0.02f)
             {
                 g.setColour ((midiRow ? look::phosphor : look::text).withAlpha (f * 0.8f));
-                g.fillRect (x, y, inner, inner);
+                g.fillRect (x, y, innerW, innerH);
             }
         }
     }
@@ -141,36 +195,38 @@ void GridView::paint (juce::Graphics& g)
     // Grid guide: beat lines every 4 steps, stronger lines around the 4 x 4 areas.
     if (guide && gap > 0.0f)
     {
-        const float used = cellSize * (float) kNumSteps;
-        for (int i = 4; i < kNumSteps; i += 4)
+        for (int i = 4; i < cols; i += 4)
         {
             const bool area = i % kGuideArea == 0;
-            g.setColour (area ? look::lineBar : look::lineBeat);
-            const float pos = (float) i * cellSize - 1.0f;
-            g.fillRect (origin.x + pos, origin.y, 1.0f, used);
-            if (area) g.fillRect (origin.x, origin.y + pos, used, 1.0f);
+            g.setColour (i % 32 == 0 ? look::brass.withAlpha (0.55f) : area ? look::lineBar : look::lineBeat);
+            g.fillRect (origin.x + (float) i * cellW - 1.0f, origin.y, 1.0f, usedH);
+        }
+        for (int i = kGuideArea; i < kNumRows; i += kGuideArea)
+        {
+            g.setColour (look::lineBar);
+            g.fillRect (origin.x, origin.y + (float) i * cellH - 1.0f, usedW, 1.0f);
         }
     }
 
     // Steps after the pattern's end are kept but don't play: shade them.
-    if (length < kNumSteps)
+    if (length < cols)
     {
-        const float x0 = origin.x + (float) length * cellSize - 1.0f;
+        const float x0 = origin.x + (float) length * cellW - 1.0f;
         g.setColour (look::background.withAlpha (0.62f));
-        g.fillRect (x0, origin.y, cellSize * (float) (kNumSteps - length) + 1.0f, cellSize * (float) kNumRows);
+        g.fillRect (x0, origin.y, cellW * (float) (cols - length) + 1.0f, usedH);
         g.setColour (look::accent.withAlpha (0.7f));
-        g.fillRect (x0, origin.y, 2.0f, cellSize * (float) kNumRows);
+        g.fillRect (x0, origin.y, 2.0f, usedH);
     }
 
     if (playCol >= 0)
     {
         // Playhead: a phosphor scan column with bright edges, like an oscilloscope trace.
-        const float px = origin.x + (float) playCol * cellSize;
+        const float px = origin.x + (float) playCol * cellW;
         g.setColour (look::playhead);
-        g.fillRect (px, origin.y, inner, cellSize * (float) kNumRows);
+        g.fillRect (px, origin.y, innerW, usedH);
         g.setColour (look::phosphor.withAlpha (0.55f));
-        g.fillRect (px - 1.0f, origin.y - 3.0f, 1.0f, cellSize * (float) kNumRows + 6.0f);
-        g.fillRect (px + inner, origin.y - 3.0f, 1.0f, cellSize * (float) kNumRows + 6.0f);
+        g.fillRect (px - 1.0f, origin.y - 3.0f, 1.0f, usedH + 6.0f);
+        g.fillRect (px + innerW, origin.y - 3.0f, 1.0f, usedH + 6.0f);
     }
 
     paintSelection (g);
@@ -178,12 +234,11 @@ void GridView::paint (juce::Graphics& g)
     // Keyboard cursor: a faint band along its row and column, and a bright frame on the cell.
     if (cursorShown && inGrid (cursorRow, cursorCol))
     {
-        const float used = cellSize * (float) kNumSteps;
         g.setColour (look::brass.withAlpha (0.07f));
-        g.fillRect (origin.x, origin.y + (float) cursorRow * cellSize, used, cellSize - gap);
-        g.fillRect (origin.x + (float) cursorCol * cellSize, origin.y, cellSize - gap, used);
-        const juce::Rectangle<float> cr (origin.x + (float) cursorCol * cellSize - 1.5f, origin.y + (float) cursorRow * cellSize - 1.5f,
-                                         cellSize + 2.0f, cellSize + 2.0f);
+        g.fillRect (origin.x, origin.y + (float) cursorRow * cellH, usedW, innerH);
+        g.fillRect (origin.x + (float) cursorCol * cellW, origin.y, innerW, usedH);
+        const juce::Rectangle<float> cr (origin.x + (float) cursorCol * cellW - 1.5f, origin.y + (float) cursorRow * cellH - 1.5f,
+                                         cellW + 2.0f, cellH + 2.0f);
         g.setColour (look::background);
         g.drawRect (cr.expanded (1.0f), 1.0f);
         g.setColour (look::brass);
@@ -191,18 +246,18 @@ void GridView::paint (juce::Graphics& g)
     }
 
     // Hover outline (shows the eraser size in eraser mode, the row/column for Move + Ctrl).
-    if (hoverRow >= 0 && hoverCol >= 0 && gesture == Gesture::none)
+    if (hoverRow >= 0 && hoverCol >= 0 && gesture == Gesture::none && ! overLengthEdge)
     {
         juce::Rectangle<float> r;
         const auto mods = juce::ModifierKeys::getCurrentModifiers();
         if (tool == Tool::move && mods.isCtrlDown())
-            r = mods.isShiftDown() ? juce::Rectangle<float> (origin.x + (float) hoverCol * cellSize, origin.y, cellSize, cellSize * (float) kNumRows)
-                                   : juce::Rectangle<float> (origin.x, origin.y + (float) hoverRow * cellSize, cellSize * (float) kNumSteps, cellSize);
+            r = mods.isShiftDown() ? juce::Rectangle<float> (origin.x + (float) hoverCol * cellW, origin.y, cellW, usedH)
+                                   : juce::Rectangle<float> (origin.x, origin.y + (float) hoverRow * cellH, usedW, cellH);
         else
         {
             const int size = tool == Tool::erase ? eraserSize : 1;
             const int r0 = hoverRow - (size - 1) / 2, c0 = hoverCol - (size - 1) / 2;
-            r = { origin.x + (float) c0 * cellSize, origin.y + (float) r0 * cellSize, (float) size * cellSize, (float) size * cellSize };
+            r = { origin.x + (float) c0 * cellW, origin.y + (float) r0 * cellH, (float) size * cellW, (float) size * cellH };
         }
         g.setColour (look::text.withAlpha (0.75f));
         g.drawRect (r.translated (-1.0f, -1.0f).withSizeKeepingCentre (r.getWidth() + 1.0f, r.getHeight() + 1.0f), 1.0f);
@@ -216,21 +271,21 @@ void GridView::paintSelection (juce::Graphics& g)
     // A light tint over the selected cells and an outline around the selected shape.
     g.setColour (look::brass.withAlpha (0.14f));
     for (int r = 0; r < kNumRows; ++r)
-        for (int c = 0; c < kNumSteps; ++c)
+        for (int c = 0; c < getColumns(); ++c)
             if (selection.get (r, c))
-                g.fillRect (origin.x + (float) c * cellSize, origin.y + (float) r * cellSize, cellSize - 1.0f, cellSize - 1.0f);
+                g.fillRect (origin.x + (float) c * cellW, origin.y + (float) r * cellH, cellW - 1.0f, cellH - 1.0f);
 
     g.setColour (look::accent);
     const float t = 1.5f;
     for (int r = 0; r < kNumRows; ++r)
-        for (int c = 0; c < kNumSteps; ++c)
+        for (int c = 0; c < getColumns(); ++c)
         {
             if (! selection.get (r, c)) continue;
-            const float x = origin.x + (float) c * cellSize - 1.0f, y = origin.y + (float) r * cellSize - 1.0f;
-            if (! selection.get (r - 1, c)) g.fillRect (x, y, cellSize + 1.0f, t);
-            if (! selection.get (r + 1, c)) g.fillRect (x, y + cellSize - t + 1.0f, cellSize + 1.0f, t);
-            if (! selection.get (r, c - 1)) g.fillRect (x, y, t, cellSize + 1.0f);
-            if (! selection.get (r, c + 1)) g.fillRect (x + cellSize - t + 1.0f, y, t, cellSize + 1.0f);
+            const float x = origin.x + (float) c * cellW - 1.0f, y = origin.y + (float) r * cellH - 1.0f;
+            if (! selection.get (r - 1, c)) g.fillRect (x, y, cellW + 1.0f, t);
+            if (! selection.get (r + 1, c)) g.fillRect (x, y + cellH - t + 1.0f, cellW + 1.0f, t);
+            if (! selection.get (r, c - 1)) g.fillRect (x, y, t, cellH + 1.0f);
+            if (! selection.get (r, c + 1)) g.fillRect (x + cellW - t + 1.0f, y, t, cellH + 1.0f);
         }
 }
 
@@ -409,7 +464,7 @@ void GridView::duplicate()
 {
     if (! selection.any()) return;
     const auto b = selection.bounds();
-    if (b.col + b.cols >= kNumSteps) return;   // already at the end of the grid
+    if (b.col + b.cols >= getColumns()) return;   // already at the end of the grid
     const auto clip = src::copyCells (src::readGrid (pat()), selection);
     src::Selection pasted;
     edit ([&] (src::CellGrid& g) { src::pasteClip (g, clip, b.row, b.col + b.cols, &pasted); });
@@ -429,7 +484,7 @@ void GridView::repeat (int times)
 void GridView::setCursor (int row, int col)
 {
     cursorRow = juce::jlimit (0, kNumRows - 1, row);
-    cursorCol = juce::jlimit (0, kNumSteps - 1, col);
+    cursorCol = juce::jlimit (0, getColumns() - 1, col);
     repaint();
 }
 
@@ -447,7 +502,7 @@ void GridView::moveCursor (int dRow, int dCol, bool extendSelection)
     if (cursorShown)
     {
         cursorRow = juce::jlimit (0, kNumRows - 1, cursorRow + dRow);
-        cursorCol = juce::jlimit (0, kNumSteps - 1, cursorCol + dCol);
+        cursorCol = juce::jlimit (0, getColumns() - 1, cursorCol + dCol);
     }
     cursorShown = true;
 
@@ -478,11 +533,23 @@ void GridView::toggleAtCursor()
     if (onEdited) onEdited();
 }
 
-void GridView::deleteAtCursor()
+bool GridView::deleteAtCursor()
 {
-    if (! cursorShown || ! pat().get (cursorRow, cursorCol).active) return;
+    if (! cursorShown) return false;
+    if (! pat().get (cursorRow, cursorCol).active) return true;
     const int r = cursorRow, c = cursorCol;
     edit ([r, c] (src::CellGrid& g) { cellOf (g, r, c) = {}; });
+    return true;
+}
+
+void GridView::clearAll()
+{
+    edit ([] (src::CellGrid& g)
+    {
+        // Only the columns on show (with 32 columns, anything kept past them stays).
+        for (int r = 0; r < kNumRows; ++r)
+            for (int c = 0; c < src::gridColumns(); ++c) cellOf (g, r, c) = {};
+    });
 }
 
 void GridView::nudge (int dRow, int dCol)
@@ -509,6 +576,17 @@ void GridView::mouseDown (const juce::MouseEvent& e)
 {
     int row, col;
     gesture = Gesture::none;
+
+    // Grabbing the right end of a step changes its length (all selected steps together if it is selected).
+    if (! e.mods.isPopupMenu() && ! e.mods.isCtrlDown() && ! e.mods.isCommandDown() && lengthEdgeAt (e.position, row, col))
+    {
+        proc.getHistory().begin();
+        gesture = Gesture::resizeLength;
+        editRow = row; editCol = col;
+        editAnchor = e.position;
+        baseGrid = src::readGrid (pat());
+        return;
+    }
     if (! cellAt (e.position, row, col)) return;
     cursorRow = row;   // the keyboard cursor continues from the last cell clicked
     cursorCol = col;
@@ -624,7 +702,7 @@ void GridView::mouseDrag (const juce::MouseEvent& e)
     int row, col;
     cellAt (e.position, row, col);   // drags outside the grid stick to its edge
     row = juce::jlimit (0, kNumRows - 1, row);
-    col = juce::jlimit (0, kNumSteps - 1, col);
+    col = juce::jlimit (0, getColumns() - 1, col);
     const float fine = e.mods.isShiftDown() ? 0.2f : 1.0f;
 
     switch (gesture)
@@ -667,7 +745,7 @@ void GridView::mouseDrag (const juce::MouseEvent& e)
             const float dy = (e.position.y - editAnchor.y) * fine;
             auto g = baseGrid;
             for (int r = 0; r < kNumRows; ++r)
-                for (int c = 0; c < kNumSteps; ++c)
+                for (int c = 0; c < getColumns(); ++c)
                 {
                     auto& v = cellOf (g, r, c);
                     if (! selection.get (r, c) || ! v.active) continue;
@@ -681,6 +759,31 @@ void GridView::mouseDrag (const juce::MouseEvent& e)
                 }
             src::writeGrid (pat(), g);
             if (onHover) onHover (anchorRow, anchorCol);
+            break;
+        }
+
+        case Gesture::resizeLength:
+        {
+            // Quarter-cell steps; the whole move is recomputed from where the drag started.
+            const float delta = std::round ((e.position.x - editAnchor.x) / cellW * 4.0f) / 4.0f;
+            auto g = baseGrid;
+            const bool together = selection.get (editRow, editCol);
+            auto stretch = [&] (int r, int c)
+            {
+                auto& v = cellOf (g, r, c);
+                if (! v.active) return;
+                v.length = juce::jlimit (src::kMinCellLength, src::kMaxCellLength, std::round ((v.length + delta) * 4.0f) / 4.0f);
+            };
+            if (together)
+            {
+                for (int r = 0; r < kNumRows; ++r)
+                    for (int c = 0; c < getColumns(); ++c)
+                        if (selection.get (r, c)) stretch (r, c);
+            }
+            else
+                stretch (editRow, editCol);
+            src::writeGrid (pat(), g);
+            if (onHover) onHover (editRow, editCol);
             break;
         }
 
@@ -699,8 +802,8 @@ void GridView::mouseDrag (const juce::MouseEvent& e)
         case Gesture::moveRow:
         case Gesture::moveColumn:
         {
-            const int dCol = (int) std::lround ((e.position.x - editAnchor.x) / cellSize);
-            const int dRow = (int) std::lround ((e.position.y - editAnchor.y) / cellSize);
+            const int dCol = (int) std::lround ((e.position.x - editAnchor.x) / cellW);
+            const int dRow = (int) std::lround ((e.position.y - editAnchor.y) / cellH);
             auto g = baseGrid;
             if (gesture == Gesture::moveRow)         src::moveRow (g, anchorRow, dCol);
             else if (gesture == Gesture::moveColumn) src::moveColumn (g, anchorCol, dRow);
@@ -744,6 +847,15 @@ void GridView::mouseUp (const juce::MouseEvent&)
 void GridView::mouseMove (const juce::MouseEvent& e)
 {
     int row, col;
+    int er, ec;
+    const bool edge = lengthEdgeAt (e.position, er, ec);
+    if (edge != overLengthEdge)
+    {
+        overLengthEdge = edge;
+        if (edge) setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
+        else updateCursor();
+        repaint();
+    }
     if (! cellAt (e.position, row, col)) row = col = -1;
     if (row != hoverRow || col != hoverCol || tool == Tool::move)
     {

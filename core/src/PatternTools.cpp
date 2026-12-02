@@ -14,7 +14,8 @@ float clamp01 (float v) { return std::min (1.0f, std::max (0.0f, v)); }
 float clampPan (float v) { return std::min (1.0f, std::max (-1.0f, v)); }
 float clampPitch (float v) { return std::min (kMaxPitch, std::max (kMinPitch, v)); }
 int   wrap (int v, int n) { v %= n; return v < 0 ? v + n : v; }
-bool  inGrid (int r, int c) { return r >= 0 && r < kNumRows && c >= 0 && c < kNumSteps; }
+int   gCols = kDefaultSteps;
+bool  inGrid (int r, int c) { return r >= 0 && r < kNumRows && c >= 0 && c < gCols; }
 
 /** Moves every selected cell to mapPos(row, col). Cells moved outside the grid are dropped,
     cells that land on unselected cells replace them. The selection follows. */
@@ -55,6 +56,10 @@ std::vector<int> shuffledOrder (int n, uint32_t seed, uint32_t salt)
 } // namespace
 
 //==============================================================================
+int  gridColumns()               { return gCols; }
+void setGridColumns (int columns) { gCols = std::clamp (columns, 1, kNumSteps); }
+
+//==============================================================================
 uint32_t hashBits (uint32_t seed, uint32_t a, uint32_t b)
 {
     // A small integer hash (splitmix / murmur finaliser style).
@@ -93,7 +98,7 @@ void writeGrid (Pattern& p, const CellGrid& g)
 Area Area::between (int r0, int c0, int r1, int c1)
 {
     const int top = std::max (0, std::min (r0, r1)), bottom = std::min (kNumRows - 1, std::max (r0, r1));
-    const int left = std::max (0, std::min (c0, c1)), right = std::min (kNumSteps - 1, std::max (c0, c1));
+    const int left = std::max (0, std::min (c0, c1)), right = std::min (gCols - 1, std::max (c0, c1));
     return { top, left, bottom - top + 1, right - left + 1 };
 }
 
@@ -178,7 +183,7 @@ int repeatRight (CellGrid& g, const Selection& sel, int times, Selection* result
     for (int k = 1; k <= times; ++k)
     {
         const int col = b.col + k * b.cols;
-        if (col >= kNumSteps) break;
+        if (col >= gCols) break;
         Selection pasted;
         pasteClip (g, clip, b.row, col, &pasted);
         if (result != nullptr)
@@ -193,20 +198,20 @@ int repeatRight (CellGrid& g, const Selection& sel, int times, Selection* result
 //==============================================================================
 void moveCells (CellGrid& g, Selection& sel, int dRow, int dCol)
 {
-    remap (g, sel, [dRow, dCol] (int& r, int& c) { r = wrap (r + dRow, kNumRows); c = wrap (c + dCol, kNumSteps); });
+    remap (g, sel, [dRow, dCol] (int& r, int& c) { r = wrap (r + dRow, kNumRows); c = wrap (c + dCol, gCols); });
 }
 
 void moveRow (CellGrid& g, int row, int dCol)
 {
     if (row < 0 || row >= kNumRows) return;
     const CellGrid before = g;
-    for (int c = 0; c < kNumSteps; ++c)
-        g[(size_t) cellIndex (row, wrap (c + dCol, kNumSteps))] = before[(size_t) cellIndex (row, c)];
+    for (int c = 0; c < gCols; ++c)
+        g[(size_t) cellIndex (row, wrap (c + dCol, gCols))] = before[(size_t) cellIndex (row, c)];
 }
 
 void moveColumn (CellGrid& g, int col, int dRow)
 {
-    if (col < 0 || col >= kNumSteps) return;
+    if (col < 0 || col >= gCols) return;
     const CellGrid before = g;
     for (int r = 0; r < kNumRows; ++r)
         g[(size_t) cellIndex (wrap (r + dRow, kNumRows), col)] = before[(size_t) cellIndex (r, col)];
@@ -291,6 +296,12 @@ void applyFunction (CellGrid& g, Selection& sel, Function f, uint32_t seed, floa
 }
 
 //==============================================================================
+float randomLengthFor (uint32_t randomBits)
+{
+    static const float lengths[] = { 0.25f, 0.5f, 0.75f, 1.25f, 1.5f, 2.0f, 3.0f, 4.0f };
+    return lengths[randomBits % 8u];
+}
+
 int randomTimingFor (int quantizeIndex, bool repeat, bool stretch, uint32_t randomBits)
 {
     const double stepBeats = getNoteLength (quantizeIndex).beats;
@@ -332,6 +343,8 @@ void mutateCells (CellGrid& g, const CellGrid& base, const Selection& sel, const
             cell.pitch = clampPitch (cell.pitch + dp);
             // Random chance only lowers it: some steps become less likely to play.
             cell.probability = clamp01 (cell.probability - hashUnit (m.seed, i, 4) * m.chance);
+            if (m.length > 0.0f && hashUnit (m.seed, i, 7) < m.length)
+                cell.length = randomLengthFor (hashBits (m.seed, i, 8));
             if (m.timing > 0.0f && hashUnit (m.seed, i, 5) < m.timing)
                 cell.timing = randomTimingFor (quantizeIndex, true, true, hashBits (m.seed, i, 6));
         }

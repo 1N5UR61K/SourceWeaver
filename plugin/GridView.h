@@ -6,7 +6,8 @@
 #include <array>
 #include <functional>
 
-/** The 32 x 32 step grid: drawing, lines, erasing, selecting, moving and per-cell editing. */
+/** The step grid (32 x 32, or 32 rows x 64 columns when widened): drawing, lines, erasing, selecting,
+    moving, step lengths (drag a step's right edge) and per-cell editing. */
 class GridView : public juce::Component, private juce::Timer
 {
 public:
@@ -68,8 +69,10 @@ public:
     bool isCursorShown() const { return cursorShown; }
     /** Enter: adds a step at the cursor, or removes the one there (one undo step). */
     void toggleAtCursor();
-    /** Delete with nothing selected: removes the step at the cursor. */
-    void deleteAtCursor();
+    /** Delete: removes the step at the cursor (returns false if the cursor isn't showing). */
+    bool deleteAtCursor();
+    /** Backspace with nothing selected: removes every step (one undo step). */
+    void clearAll();
     /** The cursor moved to (row, column). */
     std::function<void (int, int)> onCursorMoved;
 
@@ -77,7 +80,11 @@ public:
     std::function<void (int, int, juce::Rectangle<int>)> onCellDialog;
 
     juce::Rectangle<int> getCellBounds (int row, int col) const;
-    float getCellSize() const { return cellSize; }
+    float getCellSize() const { return cellH; }     // row height
+    float getCellWidth() const { return cellW; }
+    int   getColumns() const;
+    /** The width the grid needs for its columns at a given height (square cells). */
+    static int widthFor (int height, int columns) { return (int) std::floor ((float) height / (float) src::kNumRows) * columns; }
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -89,7 +96,7 @@ public:
 
 private:
     enum class Gesture { none, paint, erase, editAxes, setTiming, resetTiming, setChance, resetChance,
-                         line, selectRect, editSelection, moveAll, moveRow, moveColumn };
+                         line, selectRect, editSelection, moveAll, moveRow, moveColumn, resizeLength };
 
     void timerCallback() override;
     bool cellAt (juce::Point<float> p, int& row, int& col) const;
@@ -103,6 +110,8 @@ private:
     void edit (const std::function<void (src::CellGrid&)>& change);   // one undo step
     void selectionChanged();
     void paintSelection (juce::Graphics&);
+    /** The active step whose right end (its length) is under the point, or false. */
+    bool lengthEdgeAt (juce::Point<float> p, int& row, int& col) const;
 
     SourceweaverProcessor& proc;
     src::Pattern& pat() { return proc.getEngine().getPattern(); }
@@ -115,7 +124,7 @@ private:
     int timingChoice = -1;
     float chanceValue = 0.5f;
 
-    float cellSize = 10.0f;
+    float cellW = 10.0f, cellH = 10.0f;
     juce::Point<float> origin;
 
     Gesture gesture = Gesture::none;
@@ -124,6 +133,7 @@ private:
     int editRow = -1, editCol = -1;
     src::CellValue editStart;
     bool editPitchMode = false;
+    bool overLengthEdge = false;
     juce::Point<float> editAnchor;
 
     // Saved at the start of a drag, so the preview can be recomputed from it on every move.

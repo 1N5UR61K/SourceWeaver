@@ -18,6 +18,7 @@ public:
     void   setValue (double v, juce::NotificationType = juce::sendNotification);
     double getValue() const { return value; }
     void   setDefaultValue (double v) { defaultValue = v; }
+    void   setRange (double lo, double hi) { minV = lo; maxV = hi; setValue (value, juce::dontSendNotification); }
 
     std::function<void()> onValueChange;
 
@@ -67,6 +68,19 @@ private:
 
 class SourceweaverEditor;
 
+/** The empty space next to the grid when the window is wide: a faint plus that hides a few secrets. */
+class VoidPad : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    explicit VoidPad (bool plus = true) : drawPlus (plus) { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
+    std::function<void()> onClick;
+    bool drawPlus;
+    void paint (juce::Graphics&) override;
+    void mouseEnter (const juce::MouseEvent&) override { repaint(); }
+    void mouseExit (const juce::MouseEvent&) override  { repaint(); }
+    void mouseUp (const juce::MouseEvent& e) override  { if (e.mouseWasClicked() && onClick) onClick(); }
+};
+
 /** MIDI Learn mode: covers the window, outlines the controls a knob can move, and links them. */
 class LearnOverlay : public juce::Component
 {
@@ -97,6 +111,8 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
+    void visibilityChanged() override;
+    void mouseDown (const juce::MouseEvent&) override;
 
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void filesDropped (const juce::StringArray& files, int x, int y) override;
@@ -203,6 +219,12 @@ private:
     void openMutate();
     void openCurve();
     void updateSelectButtons();
+    void keepKeyboardHere (juce::Component&);   // buttons etc. never take the keys (Space = play)
+    void showSecretMenu (juce::Component* target);
+    juce::Image backdrop;                      // the textured wall behind everything
+    juce::Rectangle<int> sigilArea;
+    VoidPad voidPad, brandPad { false };
+    int shownGridColumns = -1;
 
     RowList rowList;
     GridView grid;

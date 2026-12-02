@@ -8,13 +8,19 @@ RowList::RowList (SourceweaverProcessor& p) : proc (p)
                  "Ctrl-click adds or removes rows, Shift-click selects a range: the settings on the right\n"
                  "then change all the selected sounds at once.\n"
                  "Double-click or right-click to load or clear a sample. You can also drop audio files here.\n"
-                 "Drag the right edge to make the names wider.";
+                 "Drag the right edge to make the names wider.\n"
+                 "The small circle before each number arms the row to record your audio input into it.";
     setTooltip (generalTip);
 }
 
 juce::String RowList::getTooltip()
 {
     if (overEdge) return "Drag to make the names wider or narrower.";
+    if (overArm)
+        return "Record into this row: arm it, then press Play. It records your audio input for one pass of the pattern\n"
+               "(from its first step to its last), then cuts the take into one slice per step and plays it back.\n"
+               "Arm several rows to record the same take into each. Click again to disarm.\n"
+               "Set the input in Options > Audio/MIDI Settings (standalone) or your DAW.";
     if (hoverRow >= 0 && ! proc.isSlotEmpty (hoverRow))
         return juce::String (hoverRow + 1) + ": " + proc.getSlotName (hoverRow) + "\n\n" + generalTip;
     return generalTip;
@@ -57,7 +63,7 @@ int RowList::rowAt (float y) const
 
 void RowList::paint (juce::Graphics& g)
 {
-    g.fillAll (look::background);
+    // No fill: the textured wall behind the window shows through the list.
     const float fontH = juce::jlimit (7.0f, 13.5f, cell - 1.0f);
     g.setFont (juce::FontOptions (fontH));
     if (top > 14.0f)
@@ -98,16 +104,44 @@ void RowList::paint (juce::Graphics& g)
 
         const bool empty = proc.isSlotEmpty (row);
         const bool missingFile = proc.isSlotMissing (row);
+        // Record arm: a small grey circle; red when armed (blinking while it waits for the pattern to start),
+        // filling up as the take records.
+        {
+            const float d = juce::jlimit (5.0f, 10.0f, cell * 0.42f);
+            const auto dot = juce::Rectangle<float> (d, d).withCentre ({ (float) kArmWidth * 0.5f + 1.0f, area.getCentreY() });
+            const bool armed = proc.isRowArmed (row);
+            const auto state = proc.getTakeState();
+            if (! armed)
+            {
+                g.setColour ((row == armHover ? look::textDim : look::lineBar.brighter (0.15f)));
+                g.drawEllipse (dot, 1.0f);
+            }
+            else if (state == SourceweaverProcessor::TakeState::recording)
+            {
+                g.setColour (look::ink.withAlpha (0.35f));
+                g.fillEllipse (dot);
+                juce::Path arc;
+                arc.addPieSegment (dot, 0.0f, juce::MathConstants<float>::twoPi * proc.getTakeProgress(), 0.0f);
+                g.setColour (look::ink);
+                g.fillPath (arc);
+            }
+            else
+            {
+                const bool blink = (juce::Time::getMillisecondCounter() / 400) % 2 == 0;
+                g.setColour (look::ink.withAlpha (blink ? 0.9f : 0.45f));
+                g.fillEllipse (dot);
+            }
+        }
         const auto num = juce::String (row + 1).paddedLeft ('0', 2);
         g.setColour (look::textDim);
-        g.drawText (num, area.withWidth (20.0f).translated (5.0f, 0.0f), juce::Justification::centredLeft, false);
+        g.drawText (num, area.withWidth (20.0f).translated ((float) kArmWidth + 2.0f, 0.0f), juce::Justification::centredLeft, false);
         if (missingFile)
         {
             g.setColour (juce::Colour (0xffe0705a));
-            g.drawText (proc.getSlotName (row) + " (missing)", area.withTrimmedLeft (24.0f), juce::Justification::centredLeft, true);
+            g.drawText (proc.getSlotName (row) + " (missing)", area.withTrimmedLeft ((float) kArmWidth + 22.0f), juce::Justification::centredLeft, true);
             continue;
         }
-        auto nameArea = area.withTrimmedLeft (28.0f);
+        auto nameArea = area.withTrimmedLeft ((float) kArmWidth + 26.0f);
         const auto role = proc.getDrumRole (row);
         const bool midiRow = proc.rowSendsMidi (row);
         if ((! empty || midiRow) && role != src::DrumRole::none)
@@ -150,6 +184,13 @@ void RowList::mouseDown (const juce::MouseEvent& e)
     }
     const int row = rowAt (e.position.y);
     if (row < 0) return;
+
+    if (e.position.x < (float) kArmWidth && ! e.mods.isPopupMenu())
+    {
+        proc.setRowArmed (row, ! proc.isRowArmed (row));
+        repaint();
+        return;
+    }
 
     if (e.mods.isPopupMenu())
     {
@@ -252,6 +293,14 @@ void RowList::mouseMove (const juce::MouseEvent& e)
         repaint();
     }
     const int row = edge ? -1 : rowAt (e.position.y);
+    const bool arm = ! edge && row >= 0 && e.position.x < (float) kArmWidth;
+    if (arm != overArm || (arm && row != armHover))
+    {
+        overArm = arm;
+        armHover = arm ? row : -1;
+        setMouseCursor (arm ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+        repaint();
+    }
     if (row != hoverRow)
     {
         hoverRow = row;
@@ -280,6 +329,8 @@ void RowList::mouseExit (const juce::MouseEvent&)
 {
     if (draggingEdge) return;
     overEdge = false;
+    overArm = false;
+    armHover = -1;
     setMouseCursor (juce::MouseCursor::NormalCursor);
     hoverRow = -1;
     if (onHover) onHover (-1);

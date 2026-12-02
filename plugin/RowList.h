@@ -41,12 +41,14 @@ public:
     /** Plays the row's sample (or MIDI note) if Pre-listen is on. */
     void preListen (int row);
     static constexpr int kEdge = 6;   // the draggable right edge
+    static constexpr int kArmWidth = 16;   // the record-arm circle before each row number
 
 private:
     SourceweaverProcessor& proc;
     float top = 0.0f, cell = 10.0f;
     int hoverRow = -1;
-    bool overEdge = false, draggingEdge = false;
+    bool overEdge = false, draggingEdge = false, overArm = false;
+    int armHover = -1;
     int dragStartWidth = 0;
     juce::String generalTip;
     int selectedRow = 0;

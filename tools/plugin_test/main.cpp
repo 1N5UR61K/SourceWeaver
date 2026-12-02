@@ -80,7 +80,7 @@ int main (int argc, char** argv)
     h.undo();
 
     // 5. Audio through the processor with real loaded files.
-    for (int c = 0; c < src::kNumSteps; c += 2) pat.set (c % 3, c, { true, 0.8f, 0.0f, 0.0f });
+    for (int c = 0; c < src::kDefaultSteps; c += 2) pat.set (c % 3, c, { true, 0.8f, 0.0f, 0.0f });
     proc.getEngine().setPlaying (true);
     juce::AudioBuffer<float> buf (2, 256);
     juce::MidiBuffer midi;
@@ -151,7 +151,7 @@ int main (int argc, char** argv)
         {
             int n = 0;
             for (int r = 0; r < src::kNumRows; ++r)
-                for (int c = 0; c < src::kNumSteps; ++c) n += pat.get (r, c).active ? 1 : 0;
+                for (int c = 0; c < src::kDefaultSteps; ++c) n += pat.get (r, c).active ? 1 : 0;
             return n;
         };
 
@@ -206,13 +206,13 @@ int main (int argc, char** argv)
 
         // Mutate box: live changes from the steps as they were, one undo step for the whole visit.
         {
-            src::Selection row2; row2.addArea ({ 2, 0, 1, src::kNumSteps });
+            src::Selection row2; row2.addArea ({ 2, 0, 1, src::kDefaultSteps });
             MutatePanel::State state;
             {
                 MutatePanel mp (proc, row2, state, nullptr);
                 mp.getVolumeSlider().setValue (60.0, juce::sendNotificationSync);
                 bool changed = false, row3same = std::abs (pat.get (3, 1).volume - 0.4f) < 0.001f;
-                for (int c = 0; c < src::kNumSteps; ++c)
+                for (int c = 0; c < src::kDefaultSteps; ++c)
                     if (pat.get (2, c).active && std::abs (pat.get (2, c).volume - 0.8f) > 0.02f) changed = true;
                 check (changed && row3same, "mutate box: changes the selected steps live, others untouched");
                 const auto rolled = pat.capture();
@@ -232,7 +232,7 @@ int main (int argc, char** argv)
             {
                 CurvePanel cp (proc, src::Area::whole(), cs, tmpl, nullptr);
                 bool onePerColumn = true;
-                for (int c = 0; c < src::kNumSteps; ++c)
+                for (int c = 0; c < src::kDefaultSteps; ++c)
                 {
                     int n = 0;
                     for (int r = 0; r < src::kNumRows; ++r) n += pat.get (r, c).active ? 1 : 0;
@@ -253,7 +253,7 @@ int main (int argc, char** argv)
     // 7. Draw the window into a picture (with chance / timing marks and the Sound panel).
     {
         pat.clear();
-        for (int c = 0; c < src::kNumSteps; ++c)
+        for (int c = 0; c < src::kDefaultSteps; ++c)
         {
             src::CellValue v { true, 0.5f + 0.5f * (float) (c % 4 == 0), 0.0f, (float) ((c % 5) - 2) * 4.0f };
             if (c % 4 == 0) pat.set (0, c, v);
@@ -818,7 +818,7 @@ int main (int argc, char** argv)
             proc.newProject();
             // Drawing speed: the whole window with a full grid.
             for (int r = 0; r < src::kNumRows; ++r)
-                for (int c = 0; c < src::kNumSteps; ++c)
+                for (int c = 0; c < src::kDefaultSteps; ++c)
                     if ((r + c) % 2 == 0) eng.getPattern().set (r, c, { true, 0.7f, 0.2f, (float) (r - 16), 0.5f, c % 5 == 0 ? 3 : -1 });
             const auto t0 = juce::Time::getMillisecondCounterHiRes();
             auto paintOnce = [] (juce::Component& c)
@@ -890,6 +890,121 @@ int main (int argc, char** argv)
         se.resized();
         check (wide == 400 && se.getRowList().getWidth() >= 240, "row names: the list can be made wider");
         proc.setPreListen (wasPre);
+        proc.newProject();
+    }
+
+    // 13. v0.0 "the Trickster": Delete / Backspace, the 64-column grid, step lengths, recording into rows.
+    {
+        proc.newProject();
+        auto& eng = proc.getEngine();
+        auto& pat = eng.getPattern();
+        std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
+        ed->setSize (1220, 800);
+        auto& se = dynamic_cast<SourceweaverEditor&> (*ed);
+        auto& grid = se.getGrid();
+        using KP = juce::KeyPress;
+        pat.set (0, 0, { true, 0.8f });
+        pat.set (4, 9, { true, 0.8f });
+        se.keyPressed (KP (KP::downKey));   // shows the cursor on row 1, step 1
+        se.keyPressed (KP (KP::deleteKey));
+        check (! pat.get (0, 0).active && pat.get (4, 9).active, "keys: Delete removes only the step at the cursor");
+        se.keyPressed (KP (KP::backspaceKey));
+        check (! pat.get (4, 9).active, "keys: Backspace with nothing selected clears the grid");
+        proc.getHistory().undo();
+        check (pat.get (4, 9).active, "keys: ...and Undo brings it back");
+
+        // The secret 64-column grid.
+        check (proc.getGridColumns() == 32 && grid.getColumns() == 32, "grid: 32 columns to begin with");
+        se.setSize (1900, 1050);
+        auto snap = [&] (const char* name)
+        {
+            auto img = ed->createComponentSnapshot (ed->getLocalBounds());
+            juce::PNGImageFormat png;
+            auto pf = out.getChildFile (name);
+            pf.deleteFile();
+            juce::FileOutputStream os (pf);
+            png.writeImageToStream (img, os);
+        };
+        snap ("window_wide.png");
+        proc.setGridColumns (64);
+        se.resized();
+        eng.setPatternLength (64);
+        src::Selection all;
+        all.selectAll();
+        check (grid.getColumns() == 64 && all.count() == 32 * 64 && eng.getPatternLength() == 64
+                   && grid.getWidth() > 1000,
+               "grid: widened to 64 columns, patterns up to 64 steps");
+        pat.set (3, 50, { true, 0.6f });
+        snap ("window_64.png");
+        const auto f = out.getChildFile ("wide.srcproj");
+        proc.saveToFile (proc.projectToTree (f), f);
+        proc.newProject();
+        const bool reset = proc.getGridColumns() == 32;
+        proc.loadFile (f);
+        check (reset && proc.getGridColumns() == 64 && eng.getPattern().get (3, 50).active && eng.getPatternLength() == 64,
+               "grid: the width and the steps past 32 are saved with the project");
+        proc.setGridColumns (32);
+        check (eng.getPatternLength() == 32 && eng.getPattern().get (3, 50).active, "grid: back to 32 (the steps past it are kept)");
+
+        // Step lengths: saved, and randomised by Mutate.
+        proc.newProject();
+        src::CellValue lv { true, 0.8f };
+        lv.length = 2.75f;
+        pat.set (1, 2, lv);
+        proc.saveToFile (proc.projectToTree (f), f);
+        proc.newProject();
+        proc.loadFile (f);
+        check (std::abs (eng.getPattern().get (1, 2).length - 2.75f) < 1.0e-4f, "lengths: a step's length is saved with the project");
+        for (int c = 0; c < 32; ++c) pat.set (6, c, { true, 0.8f });
+        {
+            MutatePanel::State ms;
+            MutatePanel mp (proc, src::Selection(), ms, nullptr);
+            mp.getLengthSlider().setValue (100.0, juce::sendNotificationSync);
+            int changed = 0;
+            for (int c = 0; c < 32; ++c) changed += std::abs (pat.get (6, c).length - 1.0f) > 1.0e-4f ? 1 : 0;
+            mp.getLengthSlider().setValue (25.0, juce::sendNotificationSync);
+            int some = 0;
+            for (int c = 0; c < 32; ++c) some += std::abs (pat.get (6, c).length - 1.0f) > 1.0e-4f ? 1 : 0;
+            check (changed == 32 && some > 2 && some < 20, "lengths: Mutate gives all steps (100%) or some (25%: "
+                                                               + juce::String (some) + ") a random length (100%: " + juce::String (changed) + ")");
+        }
+
+        // Recording into a row: arm, play, one pass of the input becomes a sliced row.
+        proc.newProject();
+        proc.prepareToPlay (48000.0, 512);
+        eng.setTempo (120.0f);
+        eng.setPatternLength (8);
+        proc.setRowArmed (5, true);
+        check (proc.isRowArmed (5) && proc.getTakeState() == SourceweaverProcessor::TakeState::waiting, "takes: an armed row waits for Play");
+        eng.setPlaying (true);
+        juce::AudioBuffer<float> io (2, 512);
+        juce::MidiBuffer noMidi;
+        double phase = 0.0;
+        for (int b = 0; b < 200 && proc.getTakeState() != SourceweaverProcessor::TakeState::done; ++b)
+        {
+            for (int i = 0; i < 512; ++i)
+            {
+                const float s = 0.5f * (float) std::sin (phase);
+                phase += 2.0 * juce::MathConstants<double>::pi * 220.0 / 48000.0;
+                io.setSample (0, i, s);
+                io.setSample (1, i, s);
+            }
+            proc.processBlock (io, noMidi);
+        }
+        const bool finished = proc.getTakeState() == SourceweaverProcessor::TakeState::done;
+        eng.setPlaying (false);
+        proc.collectTake();
+        const auto* smp = eng.getSample (5);
+        const auto s5 = eng.getSlotSettings (5);
+        bool cells = true;
+        for (int c = 0; c < 8; ++c) cells = cells && pat.get (5, c).active && pat.get (5, c).slice == c;
+        check (finished && smp != nullptr && std::abs ((double) smp->numFrames - 8 * 6000.0) < 2.0 && s5.slices == 8 && cells
+                   && proc.getSlotFile (5).existsAsFile() && ! proc.isRowArmed (5),
+               "takes: one pass (8 steps = 48000 samples) is recorded, cut into 8 slices and laid on the row");
+        float peak = 0.0f;
+        if (smp != nullptr) for (long long i = 0; i < smp->numFrames; ++i) peak = juce::jmax (peak, std::abs (smp->channel[0][(size_t) i]));
+        check (peak > 0.4f, "takes: the take holds the input");
+        proc.getSlotFile (5).deleteFile();
         proc.newProject();
     }
 

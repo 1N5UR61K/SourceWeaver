@@ -11,9 +11,14 @@ namespace src
 namespace
 {
 constexpr uint64_t kActiveBit = 1ull << 63;
-constexpr double   kQ = 65534.0;               // 16-bit fields, so 0 lands on an exact code
-constexpr int      kProbShift = 48;            // 7 bits: probability 0..100 %
-constexpr int      kTimingShift = 55;          // 5 bits: 0 = grid, 1..31 = note-length index + 1
+// Bits: volume 0-11, pan 12-23, pitch 24-37, chance 38-44, timing 45-49, length 50-55, slice 56-62, on 63.
+constexpr double   kQ = 4094.0;                // 12-bit volume / pan (even, so pan 0 lands on an exact code)
+constexpr double   kQPitch = 16320.0;          // 14-bit pitch: 340 codes per semitone, whole and half semitones exact
+constexpr int      kPanShift = 12, kPitchShift = 24;
+constexpr int      kProbShift = 38;            // 7 bits: probability 0..100 %
+constexpr int      kTimingShift = 45;          // 5 bits: 0 = grid, 1..31 = note-length index + 1
+constexpr int      kLengthShift = 50;          // 6 bits: 0 = one cell, else the length in quarter cells (1..63)
+constexpr int      kSliceShift = 56;           // 7 bits: 0 = own column, else slice index + 1
 
 constexpr float kAntiClickInSeconds  = 0.0005f;  // minimum fade on every voice start
 constexpr float kAntiClickOutSeconds = 0.002f;   // minimum fade when a sample runs out
@@ -30,8 +35,8 @@ constexpr double kEps = 1.0e-6;
 constexpr int kStretchChunk = 128;               // stretch voices render in fixed chunks
 constexpr int kStretchMaxInput = 32768;          // input frames per stretcher call (pre-roll included)
 
-uint64_t quantise (double x01) { return (uint64_t) std::lround (std::clamp (x01, 0.0, 1.0) * kQ); }
-double   unquantise (uint64_t q) { return (double) q / kQ; }
+uint64_t quantise (double x01, double q = kQ) { return (uint64_t) std::lround (std::clamp (x01, 0.0, 1.0) * q); }
+double   unquantise (uint64_t v, double q = kQ) { return (double) v / q; }
 
 template <typename T> T clampT (T v, T lo, T hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
@@ -80,22 +85,28 @@ uint64_t Pattern::pack (const CellValue& v)
 {
     const uint64_t vol    = quantise (v.volume);
     const uint64_t pan    = quantise ((v.pan + 1.0) * 0.5);
-    const uint64_t pitch  = quantise ((v.pitch - kMinPitch) / (kMaxPitch - kMinPitch));
+    const uint64_t pitch  = quantise ((v.pitch - kMinPitch) / (kMaxPitch - kMinPitch), kQPitch);
     const uint64_t prob   = (uint64_t) std::lround (std::clamp (v.probability, 0.0f, 1.0f) * 100.0f);
     const int      tIndex = (v.timing >= 0 && v.timing < getNumNoteLengths() && v.timing < 31) ? v.timing + 1 : 0;
-    return (v.active ? kActiveBit : 0) | vol | (pan << 16) | (pitch << 32)
-         | (prob << kProbShift) | ((uint64_t) tIndex << kTimingShift);
+    const int      quarters = (int) std::lround (std::clamp (v.length, kMinCellLength, kMaxCellLength) * 4.0f);
+    const uint64_t lCode = quarters == 4 ? 0 : (uint64_t) quarters;
+    return (v.active ? kActiveBit : 0) | vol | (pan << kPanShift) | (pitch << kPitchShift)
+         | (prob << kProbShift) | ((uint64_t) tIndex << kTimingShift) | (lCode << kLengthShift)
+         | ((uint64_t) (v.slice >= 0 && v.slice < kNumSteps ? v.slice + 1 : 0) << kSliceShift);
 }
 
 CellValue Pattern::unpack (uint64_t b)
 {
     CellValue v;
     v.active = (b & kActiveBit) != 0;
-    v.volume = (float) unquantise (b & 0xffff);
-    v.pan    = (float) (unquantise ((b >> 16) & 0xffff) * 2.0 - 1.0);
-    v.pitch  = (float) (kMinPitch + unquantise ((b >> 32) & 0xffff) * (kMaxPitch - kMinPitch));
+    v.volume = (float) unquantise (b & 0xfff);
+    v.pan    = (float) (unquantise ((b >> kPanShift) & 0xfff) * 2.0 - 1.0);
+    v.pitch  = (float) (kMinPitch + unquantise ((b >> kPitchShift) & 0x3fff, kQPitch) * (kMaxPitch - kMinPitch));
     v.probability = (float) std::min<uint64_t> (100, (b >> kProbShift) & 0x7f) / 100.0f;
     v.timing = (int) ((b >> kTimingShift) & 0x1f) - 1;
+    const auto lCode = (b >> kLengthShift) & 0x3f;
+    v.length = lCode == 0 ? 1.0f : (float) lCode * 0.25f;
+    v.slice = (int) ((b >> kSliceShift) & 0x7f) - 1;
     return v;
 }
 
@@ -136,7 +147,7 @@ Engine::Engine()
     {
         patTempo[(size_t) p].store (kDefaultTempo);
         patQuantize[(size_t) p].store (getDefaultQuantizeIndex());
-        patLength[(size_t) p].store (kNumSteps);
+        patLength[(size_t) p].store (kDefaultSteps);
     }
     for (int r = 0; r < kNumRows; ++r)
         rowMidi[(size_t) r].note.store (36 + r);   // like MIDI in "by note": C1 = row 1
@@ -242,6 +253,7 @@ void Engine::setSlotSettings (int slot, const SlotSettings& s)
     a.start.store (start);
     a.end.store (clampT (s.end, start + 0.001f, 1.0f));
     a.gainDb.store (clampT (s.gainDb, kMinGainDb, kMaxGainDb));
+    a.slices.store (clampT (s.slices, 0, kNumSteps));
 }
 
 SlotSettings Engine::getSlotSettings (int slot) const
@@ -258,6 +270,7 @@ SlotSettings Engine::getSlotSettings (int slot) const
     s.start = a.start.load();
     s.end = a.end.load();
     s.gainDb = a.gainDb.load();
+    s.slices = a.slices.load();
     return s;
 }
 
@@ -403,7 +416,8 @@ void Engine::makeRoomInGroup (int group, int keep) noexcept
 }
 
 //==============================================================================
-void Engine::startVoice (int slot, int chokeGroup, const CellValue& cell, double stretchFactor, long long gate) noexcept
+void Engine::startVoice (int slot, int chokeGroup, const CellValue& cell, double stretchFactor, long long gate,
+                         bool gateOneShots) noexcept
 {
     const SampleData* s = slots[(size_t) slot].load (std::memory_order_acquire);
     if (s == nullptr || s->numFrames < 2) return;
@@ -420,6 +434,14 @@ void Engine::startVoice (int slot, int chokeGroup, const CellValue& cell, double
     const double frames = (double) s->numFrames;
     double rs = std::floor (set.start * frames);
     double re = std::floor (set.end * frames);
+    if (set.slices > 0 && chokeGroup != kAuditionGroup)
+    {
+        // A sliced row (recorded into itself): each step plays its own slice of the take.
+        const int k = std::max (0, cell.slice) % set.slices;
+        const double sliceLen = (re - rs) / (double) set.slices;
+        rs = std::floor (rs + sliceLen * k);
+        re = std::floor (rs + sliceLen);
+    }
     if (re - rs < 4.0) re = std::min (frames, rs + 4.0);
     if (re - rs < 4.0) rs = std::max (0.0, re - 4.0);
 
@@ -448,7 +470,8 @@ void Engine::startVoice (int slot, int chokeGroup, const CellValue& cell, double
     v->releaseOnGateStep = 1.0f / std::max (kMinGateRelease * sr, set.fadeOutMs * 0.001f * sr);
     v->releasing = false;
     v->releaseStep = 0.0f;
-    v->gateRemaining = set.loop ? std::max<long long> (1, gate) : -1;
+    // Loops always end with their step; a one-shot only when its step was made shorter than a cell.
+    v->gateRemaining = (set.loop || gateOneShots) ? std::max<long long> (1, gate) : -1;
     v->stretch = -1;
     v->pos = rs;
     v->inc = srcRatio * pitchFactor / stretchFactor;
@@ -479,9 +502,9 @@ void Engine::startVoice (int slot, int chokeGroup, const CellValue& cell, double
     }
 }
 
-void Engine::triggerCell (int row, const CellValue& c, double stretchFactor, long long gate) noexcept
+void Engine::triggerCell (int row, const CellValue& c, double stretchFactor, long long gate, bool gateOneShots) noexcept
 {
-    if (rowPlaysSample (row)) startVoice (row, row, c, stretchFactor, gate);
+    if (rowPlaysSample (row)) startVoice (row, row, c, stretchFactor, gate, gateOneShots);
     if (rowSendsMidi (row))   startMidiNote (row, c, gate);
 }
 
@@ -572,7 +595,10 @@ void Engine::startMidiNote (int row, const CellValue& c, long long gate) noexcep
     freeSlot->channel = channel;
     freeSlot->note = note;
     freeSlot->row = row;
-    freeSlot->remaining = std::max<long long> (1, (long long) std::llround ((double) gate * (double) m.length));
+    // The row's note length is the share of the last cell the note holds: a 2-cell step at 75 % lasts 1.75 cells.
+    const double len = clampT ((double) c.length, (double) kMinCellLength, (double) kMaxCellLength);
+    const double share = len > 1.0 ? (len - (1.0 - (double) m.length)) / len : (double) m.length;
+    freeSlot->remaining = std::max<long long> (1, (long long) std::llround ((double) gate * share));
 }
 
 void Engine::fireColumn (int col, double sps) noexcept
@@ -585,8 +611,9 @@ void Engine::fireColumn (int col, double sps) noexcept
     {
         ratchets[(size_t) row].active = false;   // a new step always takes over its row
 
-        const CellValue c = pattern.get (row, col);
+        CellValue c = pattern.get (row, col);
         if (! c.active) continue;
+        if (c.slice < 0) c.slice = col;   // sliced rows: a step plays the slice of its own column
         if (skipColumn[(size_t) row] == col)
         {
             // Just recorded from MIDI a moment early (and already heard live): don't play it twice.
@@ -595,9 +622,15 @@ void Engine::fireColumn (int col, double sps) noexcept
         }
         if (c.probability < 1.0f && nextRandom01() >= c.probability) continue;
 
+        // The step's own length (dragged on the grid): longer = the sound is stretched to fill it,
+        // shorter = it is cut off (no stretch). MIDI notes simply last that long.
+        const double cellLen = clampT ((double) c.length, (double) kMinCellLength, (double) kMaxCellLength);
+        const bool shortened = cellLen < 1.0 - 1.0e-6;
+        const double lenStretch = shortened ? 1.0 : cellLen;
+
         if (c.timing < 0)
         {
-            triggerCell (row, c, 1.0, (long long) std::ceil (sps));
+            triggerCell (row, c, lenStretch, (long long) std::ceil (sps * cellLen), shortened);
             continue;
         }
 
@@ -607,7 +640,9 @@ void Engine::fireColumn (int col, double sps) noexcept
         {
             // Shorter than the grid: repeat inside the step (ratchet / beat repeat).
             const int hits = std::max (1, (int) std::floor (1.0 / ratio + 1.0e-9));
-            triggerCell (row, c, 1.0, (long long) std::ceil (len));
+            CellValue one = c;
+            one.length = 1.0f;   // repeats keep their own size
+            triggerCell (row, one, 1.0, (long long) std::ceil (len));
             if (hits > 1)
             {
                 auto& r = ratchets[(size_t) row];
@@ -615,18 +650,18 @@ void Engine::fireColumn (int col, double sps) noexcept
                 r.samplesUntil = len;
                 r.interval = len;
                 r.remaining = hits - 1;
-                r.cell = c;
+                r.cell = one;
                 r.gate = (long long) std::ceil (len);
             }
         }
         else if (ratio > 1.0 + 1.0e-9)
         {
             // Longer than the grid: stretch the sound to match (tape slows down, independent keeps pitch).
-            triggerCell (row, c, ratio, (long long) std::ceil (len));
+            triggerCell (row, c, ratio * lenStretch, (long long) std::ceil (len * cellLen), shortened);
         }
         else
         {
-            triggerCell (row, c, 1.0, (long long) std::ceil (sps));
+            triggerCell (row, c, lenStretch, (long long) std::ceil (sps * cellLen), shortened);
         }
     }
 }
@@ -884,6 +919,7 @@ void Engine::process (float* L, float* R, int n) noexcept
         for (uint8_t ch = 0; ch < 16; ++ch) addMidi ((uint8_t) (0xB0 | ch), 123, 0);   // All Notes Off
     }
 
+    passStartOffset = -1;
     handleTransport (n);
 
     // Auditions requested by the GUI start at the top of the block.
@@ -943,6 +979,7 @@ void Engine::process (float* L, float* R, int n) noexcept
                     }
                 }
                 column = next;
+                if (next == 0 && passStartOffset < 0) passStartOffset = i;
                 fireColumn (column, sps);
                 samplesToNextStep += sps;
             }

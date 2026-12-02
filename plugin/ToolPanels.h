@@ -26,6 +26,7 @@ public:
     // For the headless test.
     void pressMutate() { if (mutateButton.onClick) mutateButton.onClick(); }
     juce::Slider& getVolumeSlider() { return volume; }
+    juce::Slider& getLengthSlider() { return length; }
 
 private:
     void apply();
@@ -42,8 +43,8 @@ private:
 
     juce::Label title, hint;
     juce::TextButton randomButton { "Random" }, offsetButton { "Offset" };
-    juce::Slider volume, pan, pitch, chance, timing;
-    juce::Label volumeLabel, panLabel, pitchLabel, chanceLabel, timingLabel;
+    juce::Slider volume, pan, pitch, chance, timing, length;
+    juce::Label volumeLabel, panLabel, pitchLabel, chanceLabel, timingLabel, lengthLabel;
     juce::ToggleButton semitones { "Whole semitones" };
     juce::TextButton mutateButton { "Mutate" }, keepButton { "Keep" }, resetButton { "Reset" };
 };
@@ -95,7 +96,7 @@ public:
         src::Area selection;
         std::vector<int> selectedRows;   // rows picked in the row list
         std::vector<int> soundRows;      // rows that have a sound
-        int length = src::kNumSteps;     // pattern length (columns used for rows / all sounds)
+        int length = src::kDefaultSteps; // pattern length (columns used for rows / all sounds)
     };
 
     GeneratorPanel (SourceweaverProcessor&, src::GenKind, src::GenSettings&, const Targets&, const src::CellValue& tmpl,

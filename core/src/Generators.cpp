@@ -733,8 +733,8 @@ std::string generate (GenKind kind, const GenSettings& s, CellGrid& grid, const 
 {
     grid = base;
     GenTarget t = target;
-    t.col = std::clamp (t.col, 0, kNumSteps - 1);
-    t.cols = std::clamp (t.cols, 0, kNumSteps - t.col);
+    t.col = std::clamp (t.col, 0, gridColumns() - 1);
+    t.cols = std::clamp (t.cols, 0, gridColumns() - t.col);
     t.rows.erase (std::remove_if (t.rows.begin(), t.rows.end(), [] (int r) { return r < 0 || r >= kNumRows; }), t.rows.end());
     if (t.rows.empty() || t.cols <= 0) return "Nothing to write into.";
 

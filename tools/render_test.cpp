@@ -130,12 +130,12 @@ void testTiming (double sr, float bpm, const char* quant)
     e.setTempo (bpm);
     e.setQuantizeIndex (findNoteLength (quant));
     e.setSample (0, makeSample (sr, 0.002, 1, genMarker));   // shorter than any step tested
-    for (int c = 0; c < kNumSteps; ++c) e.getPattern().set (0, c, on());
+    for (int c = 0; c < kDefaultSteps; ++c) e.getPattern().set (0, c, on());
     e.setPlaying (true);
 
     const double sps = e.getSamplesPerStep();
     // Stop just before the pattern loops back to step 1.
-    const Stereo out = render (e, (long long) std::ceil (sps * kNumSteps - 1e-6), 333);
+    const Stereo out = render (e, (long long) std::ceil (sps * kDefaultSteps - 1e-6), 333);
 
     int found = 0, worst = 0;
     bool silent = true;
@@ -152,8 +152,8 @@ void testTiming (double sr, float bpm, const char* quant)
     }
     char buf[160];
     std::snprintf (buf, sizeof buf, "timing %.0f BPM %s @%.0f Hz: %d/%d onsets, worst error %d samples",
-                   (double) bpm, quant, sr, found, kNumSteps, worst);
-    check (found == kNumSteps && worst == 0, buf);
+                   (double) bpm, quant, sr, found, kDefaultSteps, worst);
+    check (found == kDefaultSteps && worst == 0, buf);
 }
 
 void buildBeat (Engine& e, double sr)
@@ -163,7 +163,7 @@ void buildBeat (Engine& e, double sr)
     e.setSample (2, makeSample (44100.0, 0.08, 2, genHat));   // different sample rate on purpose
     e.setSample (3, makeSample (sr, 3.0, 2, genPad));
     auto& p = e.getPattern();
-    for (int c = 0; c < kNumSteps; ++c)
+    for (int c = 0; c < kDefaultSteps; ++c)
     {
         if (c % 4 == 0) p.set (0, c, on (0.95f));
         if (c % 8 == 4) p.set (1, c, on (0.8f, 0.1f));
@@ -184,7 +184,7 @@ void testBeatAndBlockSizes (double sr)
         e.setTempo (123.4f);
         buildBeat (e, sr);
         e.setPlaying (true);
-        const Stereo out = render (e, (long long) (e.getSamplesPerStep() * kNumSteps * 2), b);
+        const Stereo out = render (e, (long long) (e.getSamplesPerStep() * kDefaultSteps * 2), b);
         if (ref.L.empty())
         {
             ref = out;
@@ -214,7 +214,7 @@ void testStress (double sr)
     for (int s = 0; s < kNumSlots; ++s)
         e.setSample (s, makeSample (sr, 0.25 + 0.01 * s, s % 2 + 1, s % 3 == 0 ? genKick : (s % 3 == 1 ? genPad : genHat)));
     for (int r = 0; r < kNumRows; ++r)
-        for (int c = 0; c < kNumSteps; ++c)
+        for (int c = 0; c < kDefaultSteps; ++c)
             e.getPattern().set (r, c, on (1.0f, (r % 2 ? 1.0f : -1.0f), (c % 2) ? kMaxPitch : kMinPitch));
     e.setMasterVolume (1.0f);
     e.setPlaying (true);
@@ -244,7 +244,7 @@ void testPerformance (double sr)
             e.setSlotSettings (s, set);
         }
         for (int r = 0; r < kNumRows; ++r)
-            for (int c = (r % 4); c < kNumSteps; c += every)
+            for (int c = (r % 4); c < kDefaultSteps; c += every)
                 e.getPattern().set (r, c, on (0.8f, 0.0f, (float) ((r * 7 + c) % 13 - 6)));
         e.setPlaying (true);
         const long long frames = (long long) (sr * 10.0);
@@ -271,7 +271,7 @@ void testClicks (double sr)
     e.prepare (sr, 128);
     e.setTempo (140.0f);
     e.setSample (0, makeSample (sr, 2.0, 1, genSine));
-    for (int c = 0; c < kNumSteps; ++c) e.getPattern().set (0, c, on (1.0f, 0.0f, (c % 3) * 0.37f));
+    for (int c = 0; c < kDefaultSteps; ++c) e.getPattern().set (0, c, on (1.0f, 0.0f, (c % 3) * 0.37f));
     e.setPlaying (true);
     Stereo a = render (e, (long long) (e.getSamplesPerStep() * 9.5), 128);
     e.setPlaying (false);
@@ -356,7 +356,7 @@ void testAuditionAndVoices (double sr)
     Engine f;
     f.prepare (sr, 512);
     f.setSample (0, makeSample (sr, 3.0, 1, genPad));
-    for (int c = 0; c < kNumSteps; ++c) f.getPattern().set (0, c, on());
+    for (int c = 0; c < kDefaultSteps; ++c) f.getPattern().set (0, c, on());
     f.setPlaying (true);
     render (f, (long long) (f.getSamplesPerStep() * 8.5), 512);
     check (f.getNumActiveVoices() <= 2, "cut mode: a row never piles up voices ("
@@ -367,13 +367,13 @@ void testPatternState()
     // Undo/redo relies on capture/restore giving back exactly the same pattern.
     Pattern p;
     p.set (3, 7, on (0.3f, -0.4f, 5.5f));
-    p.set (kNumRows - 1, kNumSteps - 1, on (1.0f, 1.0f, kMinPitch));
+    p.set (kNumRows - 1, kDefaultSteps - 1, on (1.0f, 1.0f, kMinPitch));
     const auto before = p.capture();
     p.clear();
     check (p.capture() != before, "undo state: clearing changes the pattern");
     p.restore (before);
     const auto c = p.get (3, 7);
-    check (p.capture() == before && c.active && std::fabs (c.pitch - 5.5f) < 0.001f && std::fabs (c.pan + 0.4f) < 0.0001f,
+    check (p.capture() == before && c.active && std::fabs (c.pitch - 5.5f) < 0.001f && std::fabs (c.pan + 0.4f) < 0.001f,
            "undo state: restore brings back every cell exactly");
     check (! p.get (kNumRows, 0).active && ! p.get (0, kNumSteps).active, "pattern: out-of-range cells are ignored");
 
@@ -433,9 +433,9 @@ void testProbability (double sr)
     e.setTempo (240.0f);
     e.setSample (0, makeSample (sr, 0.002, 1, genMarker));
     auto fill = [&] (float prob) {
-        for (int c = 0; c < kNumSteps; ++c) { auto v = on(); v.probability = prob; e.getPattern().set (0, c, v); }
+        for (int c = 0; c < kDefaultSteps; ++c) { auto v = on(); v.probability = prob; e.getPattern().set (0, c, v); }
     };
-    const long long len = (long long) std::ceil (e.getSamplesPerStep() * kNumSteps * 8 - 1e-6);   // 8 passes = 256 steps
+    const long long len = (long long) std::ceil (e.getSamplesPerStep() * kDefaultSteps * 8 - 1e-6);   // 8 passes = 256 steps
 
     fill (0.5f); e.setPlaying (true);
     const auto half = onsets (render (e, len, 512)).size();
@@ -567,7 +567,7 @@ void testVoiceModes (double sr)
         e.setSample (0, makeSample (sr, 3.0, 1, genPad));
         SlotSettings s; s.voiceMode = mode; s.overlapVoices = 4;
         e.setSlotSettings (0, s);
-        for (int c = 0; c < kNumSteps; ++c) e.getPattern().set (0, c, on());
+        for (int c = 0; c < kDefaultSteps; ++c) e.getPattern().set (0, c, on());
         e.setPlaying (true);
         render (e, (long long) (e.getSamplesPerStep() * 8.5), 512);
         const int v = e.getNumActiveVoices();
@@ -627,14 +627,14 @@ void testPhase2BlockSizes (double sr)
         SlotSettings lp; lp.loop = true; lp.end = 0.4f; lp.fadeOutMs = 20.0f;
         e.setSlotSettings (1, lp);
         auto& p = e.getPattern();
-        for (int c = 0; c < kNumSteps; ++c)
+        for (int c = 0; c < kDefaultSteps; ++c)
         {
             if (c % 2 == 0) { auto v = p.get (2, c); v.probability = 0.6f; p.set (2, c, v); }
             if (c % 8 == 6) { auto v = on (0.7f); v.timing = findNoteLength ("1/64"); p.set (0, c, v); }
             if (c % 16 == 8) { auto v = on (0.6f, 0.2f, 7.0f); v.timing = findNoteLength ("1/4"); p.set (3, c, v); }
         }
         e.setPlaying (true);
-        const Stereo out = render (e, (long long) (e.getSamplesPerStep() * kNumSteps * 2), b);
+        const Stereo out = render (e, (long long) (e.getSamplesPerStep() * kDefaultSteps * 2), b);
         if (ref.L.empty())
         {
             ref = out;
@@ -662,7 +662,7 @@ void testStretchPool (double sr)
     {
         e.setSample (s, makeSample (sr, 0.6, 2, genPad));
         e.setSlotSettings (s, ind);
-        for (int c = 0; c < kNumSteps; c += 2) e.getPattern().set (s, c, on (0.5f, 0.0f, (float) (s % 12)));
+        for (int c = 0; c < kDefaultSteps; c += 2) e.getPattern().set (s, c, on (0.5f, 0.0f, (float) (s % 12)));
     }
     e.setPlaying (true);
     const Stereo out = render (e, (long long) sr, 256);
@@ -770,7 +770,7 @@ void testHostSync (double sr)
         e.prepare (sr, 512);
         e.setTempo (120.0f);   // must be ignored: the DAW says 100
         e.setSample (0, makeSample (sr, 0.002, 1, genMarker));
-        for (int c = 0; c < kNumSteps; ++c) e.getPattern().set (0, c, on());
+        for (int c = 0; c < kDefaultSteps; ++c) e.getPattern().set (0, c, on());
     };
     const double sps = sr * 60.0 / bpm * 0.25;   // 1/16 at 100 BPM
 
@@ -989,6 +989,72 @@ void testMidiOut (double sr)
 }
 } // namespace
 
+//==============================================================================
+// v0.0: step lengths and sliced rows
+//==============================================================================
+void testStepLengths (double sr)
+{
+    // Shorter than its cell: the sound is cut off (with a short fade), at normal speed.
+    Engine e;
+    e.prepare (sr, 512);
+    e.setSample (0, makeSample (sr, 2.0, 1, genMarker));   // a flat block, 2 s long
+    const double sps = e.getSamplesPerStep();
+    auto half = on (1.0f);
+    half.length = 0.5f;
+    const auto s = renderOne (e, half, 3.0 * sps / sr, sr);
+    long long last = -1;
+    for (size_t i = 0; i < s.L.size(); ++i) if (std::abs (s.L[i]) > 0.01f) last = (long long) i;
+    check (last > (long long) (0.5 * sps) && last < (long long) (0.5 * sps + 0.01 * sr) && maxJump (s) < 0.05f,
+           "lengths: a half-cell step stops after half a cell, without a click");
+
+    // Longer than its cell: the sound is stretched to fill it (tape: slower).
+    Engine t;
+    t.prepare (sr, 512);
+    t.setSample (0, makeSample (sr, 0.05, 1, genMarker));
+    auto twice = on (1.0f);
+    twice.length = 2.0f;
+    const auto st = renderOne (t, twice, 0.3, sr);
+    long long endT = -1;
+    for (size_t i = 0; i < st.L.size(); ++i) if (std::abs (st.L[i]) > 0.01f) endT = (long long) i;
+    check (std::abs ((double) endT - 0.1 * sr) < 0.004 * sr, "lengths: a two-cell step plays its sound twice as long");
+
+    // MIDI: a two-cell step at the row's 75 % holds for 1.75 cells.
+    Engine m;
+    m.prepare (sr, 512);
+    auto c = on();
+    c.length = 2.0f;
+    m.getPattern().set (1, 0, c);
+    m.setPlaying (true);
+    const auto ev = renderMidi (m, (long long) (4.0 * sps), 512);
+    long long offAt = -1;
+    for (const auto& x : ev) if (x.status == 0x80 && x.d1 == 37 && offAt < 0) offAt = x.at;
+    check (std::llabs (offAt - (long long) std::llround (1.75 * sps)) <= 2, "lengths: a two-cell MIDI step lasts 1.75 cells");
+
+    // A sliced row: each step plays its own slice of the take.
+    Engine r;
+    r.prepare (sr, 512);
+    const double spsR = r.getSamplesPerStep();
+    auto take = std::make_unique<SampleData>();
+    take->numChannels = 1;
+    take->numFrames = (long long) (4 * spsR);
+    take->sampleRate = sr;
+    take->channel[0].resize ((size_t) take->numFrames);
+    for (long long i = 0; i < take->numFrames; ++i) take->channel[0][(size_t) i] = 0.1f + 0.2f * (float) (i / (long long) spsR);
+    r.setSample (0, std::move (take));
+    auto ss = r.getSlotSettings (0);
+    ss.slices = 4;
+    r.setSlotSettings (0, ss);
+    auto sl = on (1.0f);
+    sl.slice = 2;            // the third quarter of the take (level 0.5, heard at the 80 % master volume)
+    r.getPattern().set (0, 0, sl);
+    const auto out = render (r, (long long) (spsR * 0.5), 512);
+    r.setPlaying (true);
+    const auto out2 = render (r, (long long) (spsR * 0.5), 512);
+    const float level = std::abs (out2.L[(size_t) (spsR * 0.25)]);
+    check (out.L.size() > 0 && std::abs (level - 0.5f * 0.8f) < 0.05f, "slices: a step plays its own slice of a sliced row (level "
+                                                                  + std::to_string (level) + ")");
+}
+
 int main (int argc, char** argv)
 {
     const double sr = argc > 1 ? std::atof (argv[1]) : 48000.0;
@@ -1027,6 +1093,9 @@ int main (int argc, char** argv)
 
     std::printf ("MIDI sequencer\n");
     testMidiOut (sr);
+
+    std::printf ("Step lengths and slices\n");
+    testStepLengths (sr);
 
     std::printf ("Performance\n");
     testPerformance (sr);

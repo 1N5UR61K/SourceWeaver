@@ -59,6 +59,9 @@ MutatePanel::MutatePanel (SourceweaverProcessor& p, const src::Selection& sel, S
     setupSlider (*this, pitch, pitchLabel, "Pitch (z)", "How many semitones each step moves up/down.", changed);
     setupSlider (*this, chance, chanceLabel, "Chance", "Random: lowers the chance of some steps.\nOffset: raises or lowers every step's chance.", changed);
     setupSlider (*this, timing, timingLabel, "Timing", "How many steps get a random repeat or stretch.", changed);
+    setupSlider (*this, length, lengthLabel, "Length", "How many steps get a random length, from a quarter of a cell to 4 cells\n"
+                                                      "(MIDI: longer or shorter notes; samples: stretched longer, or cut shorter).\n"
+                                                      "25% = about a quarter of the steps, 100% = all of them.", changed);
 
     semitones.setTooltip ("Random pitch changes in whole semitones (in tune). Off = any amount (detuned).");
     semitones.setToggleState (state.random.wholeSemitones, juce::dontSendNotification);
@@ -78,7 +81,7 @@ MutatePanel::MutatePanel (SourceweaverProcessor& p, const src::Selection& sel, S
     resetButton.onClick = [this]
     {
         auto& m = current();
-        m.volume = m.pan = m.pitch = m.chance = m.timing = 0.0f;
+        m.volume = m.pan = m.pitch = m.chance = m.timing = m.length = 0.0f;
         loadSliders();
         apply();
     };
@@ -87,7 +90,7 @@ MutatePanel::MutatePanel (SourceweaverProcessor& p, const src::Selection& sel, S
     random.setSeedRandomly();
     if (state.random.seed == 1) state.random.seed = (uint32_t) random.nextInt();
     setMode (state.offsetMode);
-    setSize (380, 330);
+    setSize (380, 362);
 }
 
 MutatePanel::~MutatePanel()
@@ -103,7 +106,7 @@ void MutatePanel::setMode (bool offset)
     offsetButton.setToggleState (offset, juce::dontSendNotification);
 
     const double lo = offset ? -100.0 : 0.0;
-    for (auto* s : { &volume, &pan, &chance, &timing })
+    for (auto* s : { &volume, &pan, &chance, &timing, &length })
     {
         s->setRange (lo, 100.0, 1.0);
         s->setTextValueSuffix (" %");
@@ -114,6 +117,8 @@ void MutatePanel::setMode (bool offset)
     pitch.setDoubleClickReturnValue (true, 0.0);
     timing.setEnabled (! offset);
     timingLabel.setEnabled (! offset);
+    length.setEnabled (! offset);
+    lengthLabel.setEnabled (! offset);
     semitones.setEnabled (! offset);
     mutateButton.setEnabled (! offset);
     loadSliders();
@@ -128,6 +133,7 @@ void MutatePanel::loadSliders()
     pitch.setValue (m.pitch, juce::dontSendNotification);
     chance.setValue (m.chance * 100.0, juce::dontSendNotification);
     timing.setValue (state.offsetMode ? 0.0 : m.timing * 100.0, juce::dontSendNotification);
+    length.setValue (state.offsetMode ? 0.0 : m.length * 100.0, juce::dontSendNotification);
 }
 
 void MutatePanel::apply()
@@ -139,6 +145,7 @@ void MutatePanel::apply()
     m.pitch  = (float) pitch.getValue();
     m.chance = (float) chance.getValue() / 100.0f;
     m.timing = state.offsetMode ? 0.0f : (float) timing.getValue() / 100.0f;
+    m.length = state.offsetMode ? 0.0f : (float) length.getValue() / 100.0f;
     m.wholeSemitones = state.offsetMode || state.random.wholeSemitones;
 
     src::CellGrid g;
@@ -160,7 +167,7 @@ void MutatePanel::resized()
 
     using Pair = std::pair<juce::Label*, juce::Slider*>;
     for (auto pair : std::initializer_list<Pair> { { &volumeLabel, &volume }, { &panLabel, &pan }, { &pitchLabel, &pitch },
-                                                   { &chanceLabel, &chance }, { &timingLabel, &timing } })
+                                                   { &chanceLabel, &chance }, { &timingLabel, &timing }, { &lengthLabel, &length } })
     {
         auto line = area.removeFromTop (32);
         pair.first->setBounds (line.removeFromLeft (80));
@@ -186,7 +193,7 @@ CurvePanel::CurvePanel (SourceweaverProcessor& p, const src::Area& a, src::Curve
     base = src::readGrid (proc.getEngine().getPattern());
     random.setSeedRandomly();
 
-    const bool whole = area.rows == src::kNumRows && area.cols == src::kNumSteps;
+    const bool whole = area.rows == src::kNumRows && area.cols == src::gridColumns();
     styleTitle (title, whole ? "Curve over the whole grid" : "Curve inside the selection");
     addAndMakeVisible (title);
 
@@ -450,9 +457,9 @@ void GeneratorPanel::build()
         case src::GenKind::euclidean:
             hint.setText ("Spreads the hits as evenly as possible over the steps (e.g. 5 in 16) on each row.\n"
                           "Hits per row adds hits on every next row: instant polyrhythms.", juce::dontSendNotification);
-            addNum ("Steps", "Length of the rhythm. It keeps looping over the pattern.", s.eSteps, 1, src::kNumSteps);
-            addNum ("Hits", "How many hits in those steps.", s.eHits, 0, src::kNumSteps);
-            addNum ("Rotate", "Shift the rhythm to the right.", s.eRotate, 0, src::kNumSteps - 1);
+            addNum ("Steps", "Length of the rhythm. It keeps looping over the pattern.", s.eSteps, 1, src::gridColumns());
+            addNum ("Hits", "How many hits in those steps.", s.eHits, 0, src::gridColumns());
+            addNum ("Rotate", "Shift the rhythm to the right.", s.eRotate, 0, src::gridColumns() - 1);
             addNum ("Hits per row", "Hits added (or taken away) on each next row.", s.eSpread, -8, 8);
             addNum ("Accents", "That many of the hits (spread evenly) are louder, the others quieter. 0 = all the same.",
                     s.eAccents, 0, 16);
@@ -504,7 +511,7 @@ void GeneratorPanel::build()
         case src::GenKind::polymeter:
             hint.setText ("Each row loops its first few steps at its own length (5, 6, 7...),\n"
                           "so the rows drift against each other and meet again later.", juce::dontSendNotification);
-            addNum ("Length", "Loop length of the first row.", s.pLength, 1, src::kNumSteps, " steps");
+            addNum ("Length", "Loop length of the first row.", s.pLength, 1, src::gridColumns(), " steps");
             addNum ("Added per row", "Added to the length on each next row.", s.pSpread, -4, 8);
             break;
         case src::GenKind::scales:
@@ -572,7 +579,7 @@ src::GenTarget GeneratorPanel::currentTarget() const
 {
     src::GenTarget t;
     t.col = 0;
-    t.cols = juce::jlimit (1, src::kNumSteps, targets.length);
+    t.cols = juce::jlimit (1, src::gridColumns(), targets.length);
     switch (whereBox.getSelectedId())
     {
         case 1:
