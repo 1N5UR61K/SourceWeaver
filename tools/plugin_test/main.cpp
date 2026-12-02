@@ -1084,6 +1084,9 @@ int main (int argc, char** argv)
             check (sameLength && dry.getNumSamples() > 0 && diff (dry, wet) > 1.0e-3 && diff (wet, wetOnly) > 1.0e-4
                        && wet.getMagnitude (0, wet.getNumSamples()) > 0.01f && wetOnly.getMagnitude (0, wetOnly.getNumSamples()) > 0.01f,
                    "export: dry, wet and wet-only renders differ and have the same length");
+            juce::AudioBuffer<float> sum (wetOnly);
+            for (int ch = 0; ch < 2; ++ch) sum.addFrom (ch, 0, dry, ch, 0, dry.getNumSamples());
+            check (diff (sum, wet) < 1.0e-5, "export: the wet stem plus the dry file is exactly what you hear");
             juce::StringArray written;
             const auto target = out.getChildFile ("stem test.wav");
             const auto err = proc.exportWavWithFx (eng.getSelectedPattern(), o, 2, target, written);

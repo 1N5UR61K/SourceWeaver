@@ -247,7 +247,7 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
         return files;
     };
     fxModeButton.setTooltip ("Recursive in exports and drags:\nDRY = without the effects, WET = as you hear it,\n"
-                             "STEM = two files: the dry pattern and the effects alone (every module that is on, 100% wet).\n"
+                             "STEM = two files: the dry pattern, and everything the effects add (what you hear minus the dry).\n"
                              "Click to change.");
     fxModeButton.onClick = [this]
     {
@@ -1074,7 +1074,7 @@ void SourceweaverEditor::exportWavDialog()
     if (proc.isRecursiveOn())
     {
         w->addComboBox ("fx", { "Dry: without Recursive", "Wet: with Recursive, as you hear it",
-                                "Stem: two files, dry + Recursive alone (100% wet)" }, "Recursive");
+                                "Stem: two files, dry + the effects (what you hear minus the dry)" }, "Recursive");
         w->getComboBoxComponent ("fx")->setSelectedItemIndex (proc.getExportFxMode());
     }
     w->addButton ("Export...", 1, juce::KeyPress (juce::KeyPress::returnKey));

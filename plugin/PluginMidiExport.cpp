@@ -378,6 +378,22 @@ juce::String SourceweaverProcessor::suggestedExportName (int pattern) const
 juce::String SourceweaverProcessor::renderPattern (int pattern, const ExportOptions& opt, juce::AudioBuffer<float>& out)
 {
     pattern = juce::jlimit (0, src::kNumPatterns - 1, pattern);
+    if (opt.fx == ExportOptions::Fx::wetOnly && recursiveOn.load())
+    {
+        // The wet stem: everything you hear (each module at its own dry/wet) minus the dry pattern.
+        // Both renders use the same random seed and the effects' latency is removed, so they line up exactly.
+        auto o = opt;
+        o.fx = ExportOptions::Fx::wet;
+        auto err = renderPattern (pattern, o, out);
+        if (err.isNotEmpty()) return err;
+        juce::AudioBuffer<float> dry;
+        o.fx = ExportOptions::Fx::dry;
+        err = renderPattern (pattern, o, dry);
+        if (err.isNotEmpty()) return err;
+        const int n = juce::jmin (out.getNumSamples(), dry.getNumSamples());
+        for (int ch = 0; ch < 2; ++ch) out.addFrom (ch, 0, dry, ch, 0, n, -1.0f);
+        return {};
+    }
     auto off = std::make_unique<src::Engine>();
     constexpr int block = 512;
     off->prepare (opt.sampleRate, block);
@@ -402,8 +418,6 @@ juce::String SourceweaverProcessor::renderPattern (int pattern, const ExportOpti
     {
         fx = std::make_unique<mmfx::Chain>();
         applyRecursiveParams (apvts, *fx, getRecursiveOrder());
-        if (opt.fx == ExportOptions::Fx::wetOnly)
-            for (auto& s : fx->slot) s.mix = 1.0f;   // only what the modules make, none of the dry sound
         fx->prepare (opt.sampleRate, block);
         fxLatency = fx->latency();
         std::vector<float> z ((size_t) block, 0.0f), z2 ((size_t) block, 0.0f);

@@ -198,8 +198,8 @@ public:
         double sampleRate = 48000.0;
         int    bits = 24;            // 16, 24, or 32 (float)
         bool   ringOut = false;      // false = ends cleanly (tails wrap to the start, ready to loop)
-        /** Recursive's effects (only while Recursive is on): none, as heard, or only the effects
-            (every module that is on at 100 % wet). */
+        /** Recursive's effects (only while Recursive is on): none, as heard, or the wet stem
+            (what you hear minus the dry pattern). */
         enum class Fx { dry, wet, wetOnly } fx = Fx::dry;
     };
     /** Renders one pattern offline (faster than real time) into a buffer. */
