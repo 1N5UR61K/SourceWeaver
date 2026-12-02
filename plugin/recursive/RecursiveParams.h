@@ -1,0 +1,238 @@
+// Recursive's parameter IDs and page layouts (copied from the Recursive plugin's Params.h).
+#pragma once
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <map>
+
+namespace params {
+
+// One row in a module page: what control to draw for which parameter.
+enum class Ctl { Knob, Choice, Toggle };
+struct Item { const char* id; const char* label; Ctl ctl; };
+
+// The order matters: it is the layout order of each module page.
+inline const std::vector<Item>& pageItems(int moduleId) {
+  static const std::vector<Item> drive = {
+    { "drv_algo", "Type", Ctl::Choice },
+    { "drv_drive", "Drive", Ctl::Knob },
+    { "drv_char", "Character", Ctl::Knob },
+    { "drv_tone", "Tone", Ctl::Knob },
+    { "drv_out", "Output", Ctl::Knob },
+  };
+  static const std::vector<Item> filter = {
+    { "flt_model", "Model", Ctl::Choice },
+    { "flt_mode", "Mode", Ctl::Choice },
+    { "flt_cutoff", "Cutoff", Ctl::Knob },
+    { "flt_res", "Resonance", Ctl::Knob },
+    { "flt_drive", "Drive", Ctl::Knob },
+    { "flt_env", "Env Amount", Ctl::Knob },
+    { "flt_thresh", "Env Threshold", Ctl::Knob },
+    { "flt_release", "Env Release", Ctl::Knob },
+  };
+  static const std::vector<Item> warps = {
+    { "wrp_mode", "Mode", Ctl::Choice },
+    { "wrp_carrier", "Carrier / Wave", Ctl::Choice },
+    { "wrp_notes", "Notes", Ctl::Choice },
+    { "wrp_scale", "Scale", Ctl::Choice },
+    { "wrp_algo", "Algorithm", Ctl::Knob },
+    { "wrp_timbre", "Timbre", Ctl::Knob },
+    { "wrp_pitch", "Pitch / Root", Ctl::Knob },
+    { "wrp_level", "Input Level", Ctl::Knob },
+    { "wrp_sclevel", "Sidechain Lvl", Ctl::Knob },
+    { "wrp_atk", "Attack", Ctl::Knob },
+    { "wrp_rel", "Release", Ctl::Knob },
+    { "wrp_tthr", "Threshold", Ctl::Knob },
+    { "wrp_tsens", "Trig Sensitivity", Ctl::Knob },
+    { "wrp_thold", "Trig Hold", Ctl::Knob },
+    { "wrp_range", "Note Range", Ctl::Knob },
+    { "wrp_nvar", "Pattern", Ctl::Knob },
+    { "wrp_midi", "MIDI Pitch", Ctl::Toggle },
+  };
+  static const std::vector<Item> rings = {
+    { "rng_model", "Model", Ctl::Choice },
+    { "rng_poly", "Polyphony", Ctl::Choice },
+    { "rng_exciter", "Exciter", Ctl::Choice },
+    { "rng_trig", "Played By", Ctl::Choice },
+    { "rng_notes", "Notes", Ctl::Choice },
+    { "rng_scale", "Scale", Ctl::Choice },
+    { "rng_struct", "Structure", Ctl::Knob },
+    { "rng_bright", "Brightness", Ctl::Knob },
+    { "rng_damp", "Damping", Ctl::Knob },
+    { "rng_pos", "Position", Ctl::Knob },
+    { "rng_pitch", "Pitch / Root", Ctl::Knob },
+    { "rng_in", "Input Gain", Ctl::Knob },
+    { "rng_tthr", "Trig Threshold", Ctl::Knob },
+    { "rng_tsens", "Trig Sensitivity", Ctl::Knob },
+    { "rng_thold", "Trig Hold", Ctl::Knob },
+    { "rng_range", "Note Range", Ctl::Knob },
+    { "rng_nvar", "Pattern", Ctl::Knob },
+    { "rng_midi", "MIDI Pitch", Ctl::Toggle },
+  };
+  static const std::vector<Item> sediment = {
+    { "sed_style", "Style", Ctl::Choice },
+    { "sed_subdiv", "Subdivision", Ctl::Choice },
+    { "sed_sync", "Tempo", Ctl::Choice },
+    { "sed_phrase", "Max Phrase", Ctl::Knob },
+    { "sed_repeats", "Repeats", Ctl::Knob },
+    { "sed_stutter", "Stutter", Ctl::Knob },
+    { "sed_area", "Stutter Area", Ctl::Knob },
+    { "sed_straight", "Straight", Ctl::Knob },
+    { "sed_speed", "Roll Speed", Ctl::Knob },
+    { "sed_activity", "Activity", Ctl::Knob },
+    { "sed_gate", "Gate", Ctl::Knob },
+    { "sed_fade", "Fade", Ctl::Knob },
+    { "sed_ampvar", "Volume Rnd", Ctl::Knob },
+    { "sed_pan", "Pan Spread", Ctl::Knob },
+    { "sed_pitch", "Pitch", Ctl::Knob },
+    { "sed_crush", "Crush", Ctl::Knob },
+    { "sed_comb", "Comb", Ctl::Knob },
+    { "sed_bpm", "Free BPM", Ctl::Knob },
+  };
+  static const std::vector<Item> none;
+  switch (moduleId) {
+    case 0: return drive;
+    case 1: return filter;
+    case 2: return warps;
+    case 3: return rings;
+    case 4: return sediment;
+    default: return none;
+  }
+}
+
+// Hover help for each control (shown as a tooltip).
+inline const char* tooltip(const juce::String& id) {
+  static const std::map<juce::String, const char*> tips = {
+    { "in_gain", "Level going into the chain. Push it to hit the modules harder." },
+    { "out_gain", "Final output level after all modules." },
+    { "in_src", "What goes into the chain: your live input, a loaded sample (loops; follows the DAW's "
+                "play/stop), both together, or the sample as the sidechain (for Morphic's Sidechain carrier)." },
+    // Erosion
+    { "drv_algo", "Kind of distortion. Tube and Tape are warm and smooth; Hard Clip, Wavefold, Bitcrush and Decimate are digital and harsh." },
+    { "drv_drive", "How hard the signal is pushed into the distortion." },
+    { "drv_char", "Shapes the distortion: softness for Tube/Tape, fold depth for Wavefold, bit depth or sample-rate reduction for the digital types." },
+    { "drv_tone", "Darkens the distorted sound. Fully up = full brightness." },
+    { "drv_out", "Output level of Erosion, to balance the louder distorted signal." },
+    // Magma
+    { "flt_model", "Filter character: MS-20 screams, Polivoks is gritty, Ladder is creamy, Diode is rubbery (303-ish), Comb is pitched and metallic." },
+    { "flt_mode", "Which part of the sound passes: low-pass (darker), band-pass, high-pass (thinner) or notch." },
+    { "flt_cutoff", "Filter frequency. For Comb this sets the pitch." },
+    { "flt_res", "Emphasis at the cutoff. High settings whistle and self-oscillate." },
+    { "flt_drive", "Saturation inside the filter. Adds grit and changes how the resonance behaves." },
+    { "flt_env", "How much the input's loudness moves the cutoff. Right opens the filter, left closes it." },
+    { "flt_thresh", "The envelope only reacts to input louder than this level. Lower = reacts to quieter sounds." },
+    { "flt_release", "How quickly the cutoff falls back after the input gets quieter." },
+    // Morphic
+    { "wrp_carrier", "The oscillator wave (sine, triangle, saw), or the sidechain input as the cross-mod carrier. In Synth mode, Sidechain plays a sine." },
+    { "wrp_algo", "Cross-mod: how the two signals are combined, sweeping through: crossfade, fold, ring mod, digital XOR, compare, spectral, vocoder." },
+    { "wrp_timbre", "Cross-mod: fine character of the algorithm. Synth: wavefolding, from pure to buzzy." },
+    { "wrp_pitch", "Pitch of the internal oscillator. Follows MIDI notes when MIDI Pitch is on." },
+    { "wrp_level", "How hard your input drives the modulation." },
+    { "wrp_sclevel", "How hard the carrier (oscillator or sidechain) drives the modulation." },
+    { "wrp_midi", "Play the internal oscillator's pitch from MIDI notes." },
+    { "wrp_mode", "Cross-mod = combine your sound with the oscillator. Synth = the oscillator becomes a voice whose volume follows your input (a kick can play a sub, a hat a buzz). Cross-mod + Synth = both." },
+    { "wrp_atk", "Synth: how fast the voice rises when the input gets loud." },
+    { "wrp_rel", "Synth: how long the voice takes to fade after the input drops. Long = droney tails." },
+    { "wrp_notes", "Note for each hit. Fixed = Pitch knob or MIDI. Scale Up / Down / Up-Down step through the scale, Scale Random jumps around, Walk wanders to neighbouring notes, Euclidean climbs on an even rhythmic pattern and drops to the root in between, Fibonacci follows the number sequence, Cellular Automaton and Game of Life grow evolving patterns. The Pattern knob shapes the last five." },
+    { "wrp_scale", "Scale used by Scale Up / Scale Random, starting from the Pitch / Root note." },
+    { "wrp_range", "How many octaves the scale notes can spread over." },
+    { "wrp_nvar", "Shapes the algorithmic note modes. Walk: chance of leaps. Euclidean: how many of 16 steps climb. Fibonacci: starting offset. Cellular Automaton: which rule (8 rules). Game of Life: how crowded the new worlds are." },
+    { "wrp_tthr", "Synth: the voice is silent below this input level and opens fully 24 dB above it. Also the level a hit must reach to step the note." },
+    { "wrp_tsens", "How small a jump in loudness counts as a hit (to step the note). Up = more hits." },
+    { "wrp_thold", "Minimum time between hits. Raise it to stop fast rolls stepping too many notes." },
+    // Plangent
+    { "rng_model", "Type of resonating object: modal (bells, plates), sympathetic strings, plucked string, FM voice, tuned strings, or string plus reverb." },
+    { "rng_poly", "How many notes can ring at once." },
+    { "rng_exciter", "What makes it ring: your audio input, or an internal pluck triggered by MIDI (turns Plangent into a synth voice)." },
+    { "rng_struct", "Shape of the resonator: harmonic content, string spacing or chord, depending on the model." },
+    { "rng_bright", "How bright the ringing is." },
+    { "rng_damp", "How long the ringing lasts. Up = shorter." },
+    { "rng_pos", "Where the object is struck. Changes the tone, like plucking a string near the bridge or the middle." },
+    { "rng_pitch", "Base pitch of the resonator, and the root note of the scale. Follows MIDI notes when MIDI Pitch is on." },
+    { "rng_in", "How much input is fed into the resonator." },
+    { "rng_midi", "Tune the resonator from incoming MIDI notes." },
+    { "rng_trig", "What strikes the resonator: MIDI notes, hits detected in your audio, or both. With Exciter = Internal and Played By = Audio, your beat plays Plangent like a synth." },
+    { "rng_notes", "Note for each strike (a MIDI note, or a hit in your audio: hits move the notes even when Played By = MIDI). Fixed = Pitch knob or MIDI. Scale Up / Down / Up-Down step through the scale, Scale Random jumps around, Walk wanders to neighbouring notes, Euclidean climbs on an even rhythmic pattern and drops to the root in between, Fibonacci follows the number sequence, Cellular Automaton and Game of Life grow evolving patterns. The Pattern knob shapes the last five." },
+    { "rng_scale", "Scale used by Scale Up / Scale Random, starting from the Pitch / Root note." },
+    { "rng_range", "How many octaves the scale notes can spread over." },
+    { "rng_nvar", "Shapes the algorithmic note modes. Walk: chance of leaps. Euclidean: how many of 16 steps climb. Fibonacci: starting offset. Cellular Automaton: which rule (8 rules). Game of Life: how crowded the new worlds are." },
+    { "rng_tthr", "Audio hits quieter than this are ignored. Watch the HIT light while you set it." },
+    { "rng_tsens", "How small a jump in loudness counts as a hit. Up = more hits (ghost notes, hats); down = only strong hits." },
+    { "rng_thold", "Minimum time between hits. Raise it to stop fast flams or rolls re-triggering." },
+    // Sampler
+    { "smp_sync", "DAW = the loop follows your project's tempo and bar position, and your DAW's play/stop runs it. Free = it plays at its own tempo with the Play / Stop buttons." },
+    { "smp_len", "How long the loop is in beats/bars, which sets its speed: twice as long = half speed, half as long = double speed (Stretch sets how). Auto = its natural length (guessed for 70-180 BPM). Double-click = Auto." },
+    { "smp_quant", "Rearrange: the repeat size used by Retrigger, 1/1 to 1/128 with dotted and triplet values. Scroll the mouse wheel over it to change it quickly." },
+    { "smp_gridq", "Grid lines in the slice view: 1/4 = one line per beat, 1/8 splits each beat in two, 1/16 in four... Bars are the brightest lines." },
+    { "smp_slq", "Quantize slicing: the length of each new slice when you press its Slice button." },
+    { "smp_scatter", "Quantize slicing: 0 = every slice gets the Quantize length. Higher = more slices get a random musical length (from 8x shorter to 8x longer at 100%)." },
+    { "smp_norm", "Hitpoints: play every slice at full volume (each slice is brought up to the same peak level)." },
+    { "smp_algo", "How slices follow the tempo. Off = natural speed (slices are cut or leave gaps, REX-style). Tape = speed changes, so pitch follows the tempo. Granular = textured, grainy stretching. Elastic = clean stretching that keeps the pitch (WSOLA)." },
+    { "smp_density", "Chance that each slice plays. Lower it to make holes in the loop at random, a new pattern every time." },
+    { "smp_level", "Volume of the sample player." },
+    { "smp_slmode", "Hitpoints = cut where the hits are (Sensitivity sets how many). Quantize = cut into equal steps." },
+    { "smp_slsens", "Hitpoints: how small a hit still makes a cut (up = more slices). Also the threshold for Remove silences (up = more slices count as silent)." },
+    { "smp_var", "Shuffle: how many slices move and how far they travel. Low = a few neighbours swap; high = everything gets scrambled." },
+    { "smp_evolve", "Generative: every time a slice plays it may get a new pitch from the scale (Chance and Range below). Nothing is stored; the loop keeps evolving." },
+    { "smp_genamt", "Chance that a slice is repitched (by Randomize pitch or Evolve)." },
+    { "smp_genrng", "How far (in semitones, up or down) the generative pitches can go." },
+    { "smp_scale", "Scale for the generative pitches (relative to the sample's own pitch)." },
+    { "rs_len", "How much the resampler remembers: it always keeps the last 11 seconds .. 11 minutes. Changing it while recording starts a fresh recording." },
+    { "rs_src", "What the resampler records: Output = everything Recursive plays (all modules and the sampler), Input = what comes in, before any processing." },    // Sediment
+    { "sed_style", "Stutter = repeats and end-of-phrase bursts. Warp = rolls that speed up or slow down. Pusher = drum'n'bass style fills." },
+    { "sed_subdiv", "Grid of the cuts: how many slices per bar (16 = 16th notes)." },
+    { "sed_sync", "DAW = follow your project's tempo. Free = use the Free BPM knob." },
+    { "sed_phrase", "Longest phrase, in bars, before a new pattern is chosen." },
+    { "sed_repeats", "Stutter: how many times a slice can repeat." },
+    { "sed_stutter", "Stutter: chance that a phrase ends with a burst of repeats." },
+    { "sed_area", "Stutter: how much of the end of a phrase can stutter." },
+    { "sed_straight", "Warp: chance of a normal block instead of a roll." },
+    { "sed_speed", "Warp: how strongly rolls speed up or slow down." },
+    { "sed_activity", "Pusher: how busy the fills are." },
+    { "sed_gate", "Length of each slice. Lower = choppier, with gaps between slices." },
+    { "sed_fade", "Short fade on each slice edge to avoid clicks. Lower = snappier." },
+    { "sed_ampvar", "Random volume drops per slice." },
+    { "sed_pan", "Random left/right placement per slice." },
+    { "sed_pitch", "Slices drift in pitch towards this many semitones." },
+    { "sed_crush", "Chance and depth of bit-crushing on individual slices." },
+    { "sed_comb", "Chance and depth of a metallic comb colour on individual slices." },
+    { "sed_bpm", "Tempo used when Tempo is Free, or when there's no DAW (standalone)." },
+  };
+  auto it = tips.find(id);
+  return it != tips.end() ? it->second : "";
+}
+
+// Per-slot parameters: "<prefix>_on" and "<prefix>_mix".
+// Which knobs matter for the current Sediment style (others are dimmed).
+// Plangent: trigger knobs only matter when audio plays it; range only for scale modes.
+inline bool crystalKnobActive(const juce::String& id, int trig, int notes) {
+  // Audio hits strike (Played By = Audio / Both) or move the note pattern (any Notes mode but Fixed).
+  if (id == "rng_tthr" || id == "rng_tsens" || id == "rng_thold") return trig != 0 || notes != 0;
+  if (id == "rng_range") return notes != 0;
+  if (id == "rng_nvar") return notes >= 5;
+  return true;
+}
+// Morphic: which controls matter in the current mode.
+inline bool metamorphActive(const juce::String& id, int mode, int notes, int carrier) {
+  const bool synth = mode != 0, xmod = mode != 1;
+  if (id == "wrp_algo" || id == "wrp_level") return xmod;
+  if (id == "wrp_sclevel") return xmod && carrier == 3;
+  if (id == "wrp_atk" || id == "wrp_rel" || id == "wrp_tthr" || id == "wrp_tsens" || id == "wrp_thold" ||
+      id == "wrp_notes") return synth;
+  if (id == "wrp_scale" || id == "wrp_range") return synth && notes != 0;
+  if (id == "wrp_nvar") return synth && notes >= 5;
+  return true;
+}
+inline bool sedimentKnobActive(const juce::String& id, int style) {
+  if (id == "sed_repeats" || id == "sed_stutter" || id == "sed_area") return style == 0;
+  if (id == "sed_straight" || id == "sed_speed") return style == 1;
+  if (id == "sed_activity") return style == 2;
+  return true;
+}
+
+inline const char* slotPrefix(int moduleId) {
+  static const char* p[] = { "drv", "flt", "wrp", "rng", "sed" };
+  return (moduleId >= 0 && moduleId < 5) ? p[moduleId] : "x";
+}
+
+juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
+
+}  // namespace params

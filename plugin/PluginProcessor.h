@@ -4,6 +4,8 @@
 #include "source/Engine.h"
 #include "source/Generators.h"
 #include "PatternHistory.h"
+#include "recursive/RecursiveParams.h"
+#include "chain.h"
 
 #include <array>
 
@@ -227,6 +229,17 @@ public:
     /** Where takes are saved: Documents/Sourceweaver/Recordings. */
     static juce::File getTakesFolder();
 
+    //--- Recursive (hidden in the void): its five modules after the sequencer -------------
+    juce::AudioProcessorValueTreeState apvts;   // Recursive's knobs (the same IDs as the Recursive plugin)
+    mmfx::Chain& getChain()            { return chain; }
+    bool isRecursiveOn() const         { return recursiveOn.load(); }
+    void setRecursiveOn (bool on);     // saved with the project
+    std::array<int, mmfx::Chain::kSlots> getRecursiveOrder() const;
+    void setRecursiveOrder (const std::array<int, mmfx::Chain::kSlots>&);
+    void resetRecursive();             // every knob back to its default, the default order
+    std::atomic<float> hostBpm { 0.0f }, activeBpm { 120.0f };   // for the Sediment page
+    std::atomic<bool>  hostHasTempo { false };
+
     //--- recording the output (standalone) -------------------------------------------
     juce::String startRecording (const juce::File&);
     void stopRecording();
@@ -264,6 +277,24 @@ private:
     int blockPassStart = -1;     // audio thread: where in this block the playing pattern started over
     double takeRate = 48000.0;
     void prepareTakeBuffers();
+
+    mmfx::Chain chain;
+    std::atomic<bool> recursiveOn { false };
+    std::array<std::atomic<int>, mmfx::Chain::kSlots> recursiveOrder;
+    int fxMaxBlock = 512;
+    std::vector<float> fxScratch;
+    double fxPpq = 0.0;
+    bool fxWasRunning = false, fxMidiSeen = false, fxNoteOn = false;
+    int fxNotesHeld = 0;
+    float fxLastNote = 48.0f;
+    std::array<bool, 128> fxHeld {};
+    bool fxForceFree = false;
+    double fxFreeBpm = 120.0;
+    void pullRecursiveParams() noexcept;
+    void fxMidi (const juce::MidiMessage&) noexcept;
+    void processRecursive (juce::AudioBuffer<float>&, int numSamples, const src::HostPosition&) noexcept;
+    juce::ValueTree recursiveToTree() const;
+    void loadRecursive (const juce::ValueTree&);
     void recordInput (const juce::AudioBuffer<float>& in, int numSamples) noexcept;
 
     struct CCEvent { uint8_t channel, cc, value; };

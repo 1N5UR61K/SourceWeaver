@@ -37,7 +37,9 @@ target_sources(Sourceweaver PRIVATE
   RowList.cpp
   CellEditor.cpp
   SoundPanel.cpp ToolPanels.cpp PatternStrip.cpp PluginMidiExport.cpp
-  StandaloneApp.cpp)
+  StandaloneApp.cpp PluginRecursive.cpp
+  recursive/RecursiveParams.cpp recursive/RecursiveUI.cpp recursive/Visualizers.cpp)
+target_include_directories(Sourceweaver PRIVATE ${CMAKE_CURRENT_LIST_DIR}/recursive)
 
 target_compile_definitions(Sourceweaver PUBLIC
   JUCE_WEB_BROWSER=0
@@ -52,7 +54,9 @@ target_compile_definitions(Sourceweaver PUBLIC
 target_link_libraries(Sourceweaver
   PRIVATE
     source_core
+    recursive_core
     juce::juce_audio_utils
+    juce::juce_dsp
   PUBLIC
     juce::juce_recommended_config_flags
     juce::juce_recommended_lto_flags)

@@ -385,6 +385,7 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
     rowList.onHover = [this] (int row) { setHoverText (row, -1); };
     rowList.onSelect = [this] (int row)
     {
+        if (modulePage != nullptr) showModulePage (-1);   // back to the sound's settings
         soundPanel.setSlots (row, rowList.getSelectedRows());
         grid.setCursor (row, grid.getCursorCol());
     };
@@ -428,6 +429,8 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
 
     setWantsKeyboardFocus (true);
     keepKeyboardHere (*this);
+    addChildComponent (pageView);
+    syncRecursive();
     setResizable (true, true);
     setResizeLimits (1160, 640, 2600, 1800);
     setSize (1220, 800);
@@ -611,6 +614,13 @@ void SourceweaverEditor::resized()
 
     area.removeFromBottom (kStatusBar);
     soundPanel.setBounds (area.removeFromRight (kSoundPanelWidth));
+    if (modulePage != nullptr)
+    {
+        // A Recursive module's controls take the Sound panel's place (scrolling if the window is short).
+        pageView.setBounds (soundPanel.getBounds().reduced (4, 6));
+        const int w = pageView.getWidth() - pageView.getScrollBarThickness();
+        modulePage->setSize (w, juce::jmax (pageView.getHeight(), modulePage->heightFor (w)));
+    }
     // The names get the room the square grid doesn't need (or the width dragged by hand).
     int rowsWidth;
     {
@@ -631,12 +641,15 @@ void SourceweaverEditor::resized()
     {
         // The grid: square cells. With 64 columns it takes all the width it can (cells get narrower if needed).
         const int cols = proc.getGridColumns();
-        const int gridW = juce::jmin (area.getWidth(), GridView::widthFor (area.getHeight(), cols) + 1);
-        grid.setBounds (area.removeFromLeft (juce::jmax (cols == src::kNumSteps ? area.getWidth() : 0, gridW)));
-        // What is left over (a wide or maximised window): the void.
+        constexpr int kRackWidth = 250;
+        const int room = rack != nullptr ? area.getWidth() - kRackWidth - kMargin : area.getWidth();
+        const int gridW = juce::jmin (room, GridView::widthFor (area.getHeight(), cols) + 1);
+        grid.setBounds (area.removeFromLeft (juce::jmax (cols == src::kNumSteps ? room : 0, gridW)));
+        // What is left over (a wide or maximised window): the void, or Recursive's rack when it has been called.
         area.removeFromLeft (kMargin);
-        voidPad.setVisible (cols == src::kDefaultSteps && area.getWidth() >= kMinVoid);
+        voidPad.setVisible (rack == nullptr && cols == src::kDefaultSteps && area.getWidth() >= kMinVoid);
         voidPad.setBounds (area);
+        if (rack != nullptr) rack->setBounds (area.withWidth (juce::jmin (area.getWidth(), 340)).withHeight (juce::jmin (area.getHeight(), 660)));
     }
 
     // Line the sample names up with the grid's rows.
@@ -681,18 +694,77 @@ void SourceweaverEditor::showSecretMenu (juce::Component* target)
     m.addSectionHeader (juce::String::fromUTF8 ("\xe2\x80\xa6the weave goes deeper"));
     m.addItem (1, cols == src::kNumSteps ? juce::String::fromUTF8 ("Back to 32 \xc3\x97 32")
                                          : juce::String::fromUTF8 ("Make grid 64 \xc3\x97 32  (up to 64 steps per pattern)"));
+    m.addItem (2, proc.isRecursiveOn() ? juce::String ("Send Recursive back into the void")
+                                       : juce::String ("Add Recursive  (its five effect modules, after the sequencer)"));
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target),
-                     [safe = juce::Component::SafePointer<SourceweaverEditor> (this), cols] (int r)
+                     [safe = juce::Component::SafePointer<SourceweaverEditor> (this)] (int r)
                      {
-                         if (safe == nullptr || r == 0) return;
-                         if (r == 1)
-                         {
-                             safe->proc.setGridColumns (cols == src::kNumSteps ? src::kDefaultSteps : src::kNumSteps);
-                             safe->grid.clearSelection();
-                             safe->resized();
-                             safe->repaint();
-                         }
+                         if (safe != nullptr && r != 0) safe->applySecret (r);
                      });
+}
+
+void SourceweaverEditor::applySecret (int choice)
+{
+    if (choice == 1)
+    {
+        proc.setGridColumns (proc.getGridColumns() == src::kNumSteps ? src::kDefaultSteps : src::kNumSteps);
+        grid.clearSelection();
+    }
+    if (choice == 2)
+    {
+        proc.setRecursiveOn (! proc.isRecursiveOn());
+        syncRecursive();
+        if (rack != nullptr) rack->select (mmfx::Chain::defaultOrder()[0]);
+    }
+    resized();
+    repaint();
+}
+
+void SourceweaverEditor::syncRecursive()
+{
+    const bool on = proc.isRecursiveOn();
+    if (on && rack == nullptr)
+    {
+        rack = std::make_unique<recursive::Rack> (proc);
+        rack->onSelect = [this] (int id) { showModulePage (id); };
+        rack->onClose = [this]
+        {
+            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<SourceweaverEditor> (this)]
+            {
+                if (safe == nullptr) return;
+                safe->proc.setRecursiveOn (false);
+                safe->syncRecursive();
+                safe->resized();
+            });
+        };
+        addAndMakeVisible (*rack);
+    }
+    if (! on && rack != nullptr)
+    {
+        showModulePage (-1);
+        rack.reset();
+    }
+}
+
+void SourceweaverEditor::showModulePage (int moduleId)
+{
+    pageView.setViewedComponent (nullptr, false);
+    modulePage.reset();
+    if (moduleId >= 0)
+    {
+        modulePage = std::make_unique<recursive::ModulePage> (proc, moduleId);
+        pageView.setViewedComponent (modulePage.get(), false);
+        pageView.setScrollBarsShown (true, false);
+        pageView.setScrollBarThickness (8);
+        addAndMakeVisible (pageView);
+    }
+    else
+    {
+        pageView.setVisible (false);
+        if (rack != nullptr && rack->getSelected() >= 0) rack->select (-1);
+    }
+    soundPanel.setVisible (modulePage == nullptr);
+    resized();
 }
 
 bool SourceweaverEditor::keyPressed (const juce::KeyPress& key)
@@ -1263,6 +1335,7 @@ void SourceweaverEditor::changeListenerCallback (juce::ChangeBroadcaster*)
 {
     rowList.repaint();
     soundPanel.refresh();
+    if (proc.isRecursiveOn() != (rack != nullptr)) { syncRecursive(); resized(); }
     shownPattern = -1;   // force a full refresh (a file may have changed tempo, grid or length)
     refreshPatternControls();
     volume.setValue (proc.getEngine().getMasterVolume(), juce::dontSendNotification);

@@ -331,3 +331,10 @@ All generators are deterministic per seed, with a "Roll" button for a new one (s
     New generator **Scales** (Recursive's 38 scales, `core/include/source/Scales.h`, append-only) fills only rows
     whose MIDI note is in the scale. ASIO is on in the Windows standalone (`JUCE_ASIO=1`, using the ASIO SDK
     files bundled with JUCE 8, GPLv3, compatible with JUCE's AGPLv3 open-source licence).
+21. v0.0 "the Trickster" (2026-12-02): patterns store 64 steps (the grid shows 32; the void next to a wide grid,
+    or a click on the logo, offers "Make grid 64 x 32"). Steps have a length (quarter cells, 1/4 to 15 3/4) and a
+    slice index; rows can record the audio input for one pattern pass and become sliced rows. Recursive's five
+    modules (copied from Strata FX core/, with the Mutable Instruments DSP) can be called into the void: they run
+    after the sequencer, take the audio input as sidechain and are played by the sequencer's MIDI notes; their
+    pages replace the Sound panel. Secret on purpose: nothing in the main menus points at them.
+    Exports (.wav) do not include Recursive yet.

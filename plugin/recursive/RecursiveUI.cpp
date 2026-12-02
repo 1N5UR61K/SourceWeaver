@@ -1,0 +1,636 @@
+#include "RecursiveUI.h"
+#include "../Look.h"
+
+using mmfx::Chain;
+
+namespace recursive
+{
+namespace
+{
+juce::Colour accent (int moduleId) { return theme::accent (moduleId); }
+
+const char* blurb (int moduleId)
+{
+    switch (moduleId)
+    {
+        case 0: return "DRIVE  -  Saturation and destruction. Tube and Tape are smooth and warm, the digital types are not.";
+        case 1: return "FILTER  -  MS-20, Polivoks, Ladder, Diode or Comb. Env Amount opens the filter when the sound rises above the threshold.";
+        case 2: return "CROSS-MOD / SYNTH  -  Combines the sequencer with an oscillator or your audio input (Carrier = Sidechain). Synth mode: a voice played by the beat's loudness.";
+        case 3: return "RESONATOR  -  Everything rings like strings, bells or plates. Exciter = Internal makes it a synth played by the sequencer's MIDI notes.";
+        case 4: return "GLITCH SLICER  -  Tempo-synced cuts: Stutter, Warp (rolls) or Pusher (fills). Follows Sourceweaver's tempo.";
+        default: return "";
+    }
+}
+} // namespace
+
+//==============================================================================
+Look::Look()
+{
+    setColour (juce::ResizableWindow::backgroundColourId, theme::bg);
+    setColour (juce::Label::textColourId, theme::text);
+    setColour (juce::Slider::textBoxTextColourId, theme::text);
+    setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+    setColour (juce::Slider::rotarySliderOutlineColourId, theme::line);
+    setColour (juce::ComboBox::backgroundColourId, theme::panel2);
+    setColour (juce::ComboBox::outlineColourId, theme::brassDark);
+    setColour (juce::ComboBox::textColourId, theme::text);
+    setColour (juce::ComboBox::arrowColourId, theme::brass);
+    setColour (juce::PopupMenu::backgroundColourId, juce::Colour (0xff161a18));
+    setColour (juce::PopupMenu::textColourId, theme::text);
+    setColour (juce::PopupMenu::highlightedBackgroundColourId, theme::phosphorDim);
+    setColour (juce::PopupMenu::highlightedTextColourId, theme::phosphor.brighter (0.4f));
+    setColour (juce::TextButton::buttonColourId, theme::panel2);
+    setColour (juce::TextButton::buttonOnColourId, theme::phosphorDim);
+    setColour (juce::TextButton::textColourOffId, theme::text);
+    setColour (juce::TextButton::textColourOnId, theme::phosphor);
+    setColour (juce::ToggleButton::textColourId, theme::text);
+    setColour (juce::TooltipWindow::backgroundColourId, juce::Colour (0xff1b1f1d));
+    setColour (juce::TooltipWindow::textColourId, theme::text);
+    setColour (juce::TooltipWindow::outlineColourId, theme::brassDark);
+}
+
+void Look::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float start, float end, juce::Slider& s)
+{
+    auto bounds = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (5.0f);
+    const float radius = std::min (bounds.getWidth(), bounds.getHeight()) * 0.5f;
+    const auto centre = bounds.getCentre();
+    const float angle = start + pos * (end - start);
+    const float lw = 2.4f;
+    const auto col = s.findColour (juce::Slider::rotarySliderFillColourId);
+
+    g.setColour (theme::line);
+    for (int i = 0; i <= 10; ++i)
+    {
+        const float a = start + (end - start) * (float) i / 10.0f;
+        g.drawLine (juce::Line<float> (centre.getPointOnCircumference (radius + 1.0f, a), centre.getPointOnCircumference (radius - 2.0f, a)), 1.0f);
+    }
+    juce::Path track;
+    track.addCentredArc (centre.x, centre.y, radius - lw - 2.0f, radius - lw - 2.0f, 0.0f, start, end, true);
+    g.setColour (theme::screen);
+    g.strokePath (track, juce::PathStrokeType (lw + 1.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+    const bool bipolar = s.getMinimum() < 0.0 && s.getMaximum() > 0.0;
+    const float from = bipolar ? (start + end) * 0.5f : start;
+    juce::Path fill;
+    fill.addCentredArc (centre.x, centre.y, radius - lw - 2.0f, radius - lw - 2.0f, 0.0f, std::min (from, angle), std::max (from, angle), true);
+    if (std::abs (angle - from) > 0.01f) theme::glowStroke (g, fill, col, lw);
+
+    const auto body = juce::Rectangle<float> (radius * 1.22f, radius * 1.22f).withCentre (centre);
+    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff2e3431), body.getX(), body.getY(),
+                                             juce::Colour (0xff121513), body.getRight(), body.getBottom(), false));
+    g.fillEllipse (body);
+    g.setGradientFill (juce::ColourGradient (theme::brass, body.getX(), body.getY(), theme::brassDark, body.getRight(), body.getBottom(), false));
+    g.drawEllipse (body, 1.4f);
+    g.setColour (theme::text);
+    g.drawLine ({ centre.getPointOnCircumference (radius * 0.12f, angle), centre.getPointOnCircumference (radius * 0.52f, angle) }, 2.0f);
+}
+
+void Look::drawToggleButton (juce::Graphics& g, juce::ToggleButton& b, bool hi, bool)
+{
+    auto r = b.getLocalBounds().toFloat().reduced (1.0f);
+    const bool on = b.getToggleState();
+    const auto col = b.findColour (juce::ToggleButton::tickColourId);
+    if (b.getButtonText().isEmpty())   // power button: a glowing LED in a brass bezel
+    {
+        const auto d = std::min (r.getWidth(), r.getHeight()) - 2.0f;
+        const auto led = juce::Rectangle<float> (d, d).withCentre (r.getCentre());
+        if (on) { g.setColour (col.withAlpha (0.18f)); g.fillEllipse (led.expanded (4.0f)); }
+        g.setColour (on ? col : juce::Colour (0xff1a1d1b));
+        g.fillEllipse (led.reduced (2.0f));
+        g.setColour (theme::brassDark.brighter (0.2f));
+        g.drawEllipse (led, 1.2f);
+        return;
+    }
+    g.setColour (on ? col.withAlpha (0.22f) : (hi ? theme::panel2.brighter (0.08f) : theme::panel2));
+    g.fillRoundedRectangle (r, 4.0f);
+    g.setColour (on ? col : theme::brassDark);
+    g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, 1.0f);
+    const auto lamp = r.withWidth (r.getHeight()).reduced (r.getHeight() * 0.33f);
+    g.setColour (on ? col : theme::line);
+    g.fillEllipse (lamp.translated (4.0f, 0.0f));
+    g.setColour (on ? col.brighter (0.3f) : theme::text);
+    g.setFont (juce::FontOptions (12.5f, juce::Font::bold));
+    g.drawText (b.getButtonText().toUpperCase(), r.withTrimmedLeft (r.getHeight() * 0.7f), juce::Justification::centred);
+}
+
+void Look::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&, bool hi, bool down)
+{
+    const auto r = b.getLocalBounds().toFloat().reduced (0.5f);
+    const bool on = b.getToggleState();
+    g.setColour (down ? theme::phosphorDim.withAlpha (0.6f) : on ? theme::phosphorDim.withAlpha (0.45f) : hi ? theme::panel2.brighter (0.1f) : theme::panel2);
+    g.fillRoundedRectangle (r, 4.0f);
+    g.setColour (hi || on ? theme::brass : theme::brassDark);
+    g.drawRoundedRectangle (r, 4.0f, 1.0f);
+}
+
+juce::Font Look::getTextButtonFont (juce::TextButton&, int h) { return juce::Font (juce::FontOptions (std::min (13.0f, (float) h * 0.58f), juce::Font::bold)); }
+
+void Look::drawComboBox (juce::Graphics& g, int w, int h, bool, int, int, int, int, juce::ComboBox& box)
+{
+    const auto r = juce::Rectangle<float> (0, 0, (float) w, (float) h).reduced (0.5f);
+    g.setColour (theme::panel2);
+    g.fillRoundedRectangle (r, 4.0f);
+    g.setColour (box.isMouseOver (true) ? theme::brass : theme::brassDark);
+    g.drawRoundedRectangle (r, 4.0f, 1.0f);
+    juce::Path arrow;
+    const float ax = (float) w - 14.0f, ay = (float) h * 0.5f;
+    arrow.addTriangle (ax - 4.0f, ay - 2.0f, ax + 4.0f, ay - 2.0f, ax, ay + 3.0f);
+    g.setColour (theme::brass);
+    g.fillPath (arrow);
+}
+
+juce::Font Look::getComboBoxFont (juce::ComboBox& b) { return juce::Font (juce::FontOptions (std::min (14.0f, (float) b.getHeight() * 0.6f))); }
+juce::Font Look::getPopupMenuFont() { return juce::Font (juce::FontOptions (14.5f)); }
+
+void Look::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float, float,
+                             juce::Slider::SliderStyle style, juce::Slider& s)
+{
+    if (style != juce::Slider::LinearBar)
+    {
+        LookAndFeel_V4::drawLinearSlider (g, x, y, w, h, pos, 0, 0, style, s);
+        return;
+    }
+    const auto r = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h);
+    g.setColour (theme::screen);
+    g.fillRoundedRectangle (r, 3.0f);
+    const auto col = s.findColour (juce::Slider::trackColourId);
+    g.setColour (col.withAlpha (0.35f));
+    g.fillRoundedRectangle (r.withWidth (std::max (2.0f, pos - (float) x)), 3.0f);
+    g.setColour (col);
+    g.fillRect (juce::Rectangle<float> (std::max (r.getX(), pos - 1.5f), r.getY() + 2.0f, 1.5f, r.getHeight() - 4.0f));
+    g.setColour (theme::brassDark);
+    g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, 1.0f);
+}
+
+//==============================================================================
+Card::Card (Rack& r, SourceweaverProcessor& p, int id) : moduleId (id), rack (r)
+{
+    const juce::String pre = params::slotPrefix (id);
+    power.setColour (juce::ToggleButton::tickColourId, accent (id));
+    power.setTooltip ("On / off");
+    addAndMakeVisible (power);
+    aPower = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, pre + "_on", power);
+
+    mix.setSliderStyle (juce::Slider::LinearBar);
+    mix.setColour (juce::Slider::trackColourId, accent (id).withAlpha (0.55f));
+    mix.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+    mix.setColour (juce::Slider::textBoxTextColourId, theme::text);
+    mix.setTooltip ("Dry / wet");
+    addAndMakeVisible (mix);
+    aMix = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (p.apvts, pre + "_mix", mix);
+    mix.textFromValueFunction = [] (double v) { return "mix " + juce::String (juce::roundToInt (v * 100)) + "%"; };
+    mix.updateText();
+
+    up.setTooltip ("Earlier in the chain");
+    down.setTooltip ("Later in the chain");
+    up.onClick = [this] { rack.moveModule (moduleId, position - 1); };
+    down.onClick = [this] { rack.moveModule (moduleId, position + 1); };
+    for (auto* b : { &up, &down }) addAndMakeVisible (*b);
+    for (juce::Component* c : { (juce::Component*) &power, (juce::Component*) &mix, (juce::Component*) &up, (juce::Component*) &down })
+        c->setWantsKeyboardFocus (false), c->setMouseClickGrabsKeyboardFocus (false);
+}
+
+void Card::paint (juce::Graphics& g)
+{
+    const auto r = getLocalBounds().toFloat().reduced (1.0f);
+    const auto col = accent (moduleId);
+    g.setColour ((selected ? theme::panel2 : theme::panel).withAlpha (0.92f));
+    g.fillRoundedRectangle (r, 6.0f);
+    g.setColour (selected ? theme::brass : theme::brassDark.withAlpha (0.6f));
+    g.drawRoundedRectangle (r, 6.0f, selected ? 1.6f : 1.0f);
+    juce::Path left;   // the glowing accent line down the left side
+    left.startNewSubPath (r.getX() + 3.0f, r.getY() + 8.0f);
+    left.lineTo (r.getX() + 3.0f, r.getBottom() - 8.0f);
+    if (selected) theme::glowStroke (g, left, col, 1.6f);
+    else { g.setColour (col.withAlpha (0.6f)); g.strokePath (left, juce::PathStrokeType (1.4f)); }
+
+    static const char* numerals[] = { "I", "II", "III", "IV", "V" };
+    g.setColour (theme::brass.withAlpha (0.8f));
+    g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+    g.drawText (numerals[juce::jlimit (0, 4, position)], 12, 8, 26, 16, juce::Justification::left);
+    theme::moduleGlyph (g, moduleId, { 46.0f, 16.0f }, 7.5f, selected ? col : col.withAlpha (0.75f), 1.0f);
+    g.setColour (theme::text);
+    g.setFont (juce::FontOptions (16.0f, juce::Font::bold));
+    g.drawText (juce::String (Chain::moduleName (moduleId)).toUpperCase(), 12, 25, getWidth() - 50, 20, juce::Justification::left);
+
+    const auto meter = juce::Rectangle<float> (12.0f, 48.0f, (float) getWidth() - 24.0f, 3.0f);
+    g.setColour (theme::screen);
+    g.fillRoundedRectangle (meter, 1.5f);
+    const float lv = juce::jlimit (0.0f, 1.0f, level);
+    g.setColour (lv > 0.95f ? theme::warn : col);
+    g.fillRoundedRectangle (meter.withWidth (meter.getWidth() * lv), 1.5f);
+}
+
+void Card::resized()
+{
+    power.setBounds (getWidth() - 32, 10, 22, 22);
+    auto b = getLocalBounds().reduced (10, 6);
+    auto bottom = b.removeFromBottom (22);
+    down.setBounds (bottom.removeFromRight (22));
+    bottom.removeFromRight (2);
+    up.setBounds (bottom.removeFromRight (22));
+    mix.setBounds (bottom.withTrimmedRight (6));
+}
+
+void Card::mouseDown (const juce::MouseEvent&) { rack.select (moduleId); }
+
+//==============================================================================
+Rack::Rack (SourceweaverProcessor& p) : proc (p)
+{
+    setLookAndFeel (&look);
+    for (int id = 0; id < Chain::kSlots; ++id)
+    {
+        cards.push_back (std::make_unique<Card> (*this, p, id));
+        addAndMakeVisible (*cards.back());
+    }
+    auto setupGain = [this] (juce::Slider& s, juce::Label& l, const char* text, const char* id)
+    {
+        s.setSliderStyle (juce::Slider::LinearBar);
+        s.setColour (juce::Slider::trackColourId, theme::brass.withAlpha (0.5f));
+        s.setColour (juce::Slider::textBoxTextColourId, theme::text);
+        s.setTooltip (params::tooltip (id));
+        s.setWantsKeyboardFocus (false);
+        s.setMouseClickGrabsKeyboardFocus (false);
+        addAndMakeVisible (s);
+        l.setText (text, juce::dontSendNotification);
+        l.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+        l.setColour (juce::Label::textColourId, theme::dim);
+        addAndMakeVisible (l);
+    };
+    setupGain (inGain, inLabel, "IN", "in_gain");
+    setupGain (outGain, outLabel, "OUT", "out_gain");
+    aIn = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (p.apvts, "in_gain", inGain);
+    aOut = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (p.apvts, "out_gain", outGain);
+    closeButton.setTooltip ("Send Recursive back into the void (it stops processing; its settings are kept).");
+    closeButton.setWantsKeyboardFocus (false);
+    closeButton.setMouseClickGrabsKeyboardFocus (false);
+    closeButton.onClick = [this] { if (onClose) onClose(); };
+    addAndMakeVisible (closeButton);
+    startTimerHz (20);
+}
+
+Rack::~Rack()
+{
+    setLookAndFeel (nullptr);
+}
+
+void Rack::paint (juce::Graphics& g)
+{
+    const auto r = getLocalBounds().toFloat();
+    g.setColour (theme::bg.withAlpha (0.55f));
+    g.fillRoundedRectangle (r, 8.0f);
+    g.setColour (theme::brass.withAlpha (0.25f));
+    g.drawRoundedRectangle (r.reduced (0.5f), 8.0f, 1.0f);
+    theme::sigil (g, { 26.0f, 26.0f }, 15.0f, theme::brass, 1.0f, 3);
+    g.setColour (theme::text);
+    g.setFont (juce::FontOptions (17.0f, juce::Font::bold).withKerningFactor (0.18f));
+    g.drawText ("RECURSIVE", 50, 10, getWidth() - 80, 20, juce::Justification::left);
+    g.setColour (theme::dim);
+    g.setFont (juce::FontOptions (11.0f));
+    g.drawText ("after the sequencer, top to bottom", 50, 28, getWidth() - 60, 14, juce::Justification::left);
+    // The signal path: a thread running down through the modules.
+    if (! cardsArea.isEmpty())
+    {
+        g.setColour (theme::brass.withAlpha (0.35f));
+        g.fillRect ((float) cardsArea.getCentreX(), (float) cardsArea.getY() - 6.0f, 1.0f, (float) cardsArea.getHeight() + 12.0f);
+    }
+}
+
+void Rack::resized()
+{
+    auto area = getLocalBounds().reduced (10);
+    closeButton.setBounds (getWidth() - 30, 8, 22, 22);
+    area.removeFromTop (44);
+    auto gains = area.removeFromBottom (24);
+    inLabel.setBounds (gains.removeFromLeft (28));
+    inGain.setBounds (gains.removeFromLeft (gains.getWidth() / 2 - 20));
+    gains.removeFromLeft (8);
+    outLabel.setBounds (gains.removeFromLeft (32));
+    outGain.setBounds (gains);
+    area.removeFromBottom (10);
+    cardsArea = area;
+    layoutCards();
+}
+
+void Rack::layoutCards()
+{
+    const auto order = proc.getRecursiveOrder();
+    shownOrder = order;
+    const int gap = 8;
+    const int h = juce::jmin (96, (cardsArea.getHeight() - gap * (Chain::kSlots - 1)) / Chain::kSlots);
+    for (int pos = 0; pos < Chain::kSlots; ++pos)
+    {
+        auto& c = *cards[(size_t) order[(size_t) pos]];
+        c.position = pos;
+        c.setBounds (cardsArea.getX(), cardsArea.getY() + pos * (h + gap), cardsArea.getWidth(), h);
+        c.repaint();
+    }
+}
+
+void Rack::select (int moduleId)
+{
+    selected = moduleId;
+    for (auto& c : cards) { c->selected = c->moduleId == moduleId; c->repaint(); }
+    if (onSelect) onSelect (moduleId);
+}
+
+void Rack::moveModule (int moduleId, int newPosition)
+{
+    newPosition = juce::jlimit (0, Chain::kSlots - 1, newPosition);
+    auto order = proc.getRecursiveOrder();
+    std::vector<int> v (order.begin(), order.end());
+    v.erase (std::find (v.begin(), v.end(), moduleId));
+    v.insert (v.begin() + newPosition, moduleId);
+    std::copy (v.begin(), v.end(), order.begin());
+    proc.setRecursiveOrder (order);
+    layoutCards();
+}
+
+void Rack::timerCallback()
+{
+    if (proc.getRecursiveOrder() != shownOrder) layoutCards();
+    auto& chain = proc.getChain();
+    for (auto& c : cards)
+    {
+        const float lv = juce::jlimit (0.0f, 1.0f, std::sqrt (chain.tapOut[c->moduleId].takePeak()));
+        c->level = lv > c->level ? lv : c->level * 0.85f;
+        c->repaint();
+    }
+}
+
+//==============================================================================
+ModulePage::ModulePage (SourceweaverProcessor& p, int id) : proc (p), moduleId (id), blurb (recursive::blurb (id))
+{
+    setLookAndFeel (&look);
+    const auto col = accent (id);
+    for (const auto& item : params::pageItems (id))
+    {
+        auto c = std::make_unique<Control>();
+        c->kind = item.ctl;
+        c->id = item.id;
+        if (item.ctl == params::Ctl::Knob)
+        {
+            c->label = std::make_unique<juce::Label> ("", item.label);
+            c->label->setJustificationType (juce::Justification::centred);
+            c->label->setFont (juce::FontOptions (12.0f));
+            addAndMakeVisible (*c->label);
+            c->slider = std::make_unique<juce::Slider> (juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow);
+            c->slider->setTextBoxStyle (juce::Slider::TextBoxBelow, false, 76, 15);
+            c->slider->setColour (juce::Slider::rotarySliderFillColourId, col);
+            addAndMakeVisible (*c->slider);
+            c->aS = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (p.apvts, item.id, *c->slider);
+            if (auto* prm = p.apvts.getParameter (item.id))
+                c->slider->setDoubleClickReturnValue (true, prm->convertFrom0to1 (prm->getDefaultValue()));
+        }
+        else if (item.ctl == params::Ctl::Choice)
+        {
+            c->label = std::make_unique<juce::Label> ("", item.label);
+            c->label->setFont (juce::FontOptions (11.5f));
+            c->label->setColour (juce::Label::textColourId, theme::dim);
+            addAndMakeVisible (*c->label);
+            c->combo = std::make_unique<juce::ComboBox>();
+            if (auto* prm = dynamic_cast<juce::AudioParameterChoice*> (p.apvts.getParameter (item.id)))
+                c->combo->addItemList (prm->choices, 1);
+            addAndMakeVisible (*c->combo);
+            c->aC = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, item.id, *c->combo);
+        }
+        else
+        {
+            c->toggle = std::make_unique<juce::ToggleButton> (item.label);
+            c->toggle->setColour (juce::ToggleButton::tickColourId, col);
+            addAndMakeVisible (*c->toggle);
+            c->aB = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, item.id, *c->toggle);
+        }
+        const juce::String tip = params::tooltip (item.id);
+        for (juce::Component* comp : { (juce::Component*) c->slider.get(), (juce::Component*) c->combo.get(),
+                                       (juce::Component*) c->toggle.get(), (juce::Component*) c->label.get() })
+            if (comp != nullptr)
+            {
+                if (auto* tc = dynamic_cast<juce::SettableTooltipClient*> (comp)) tc->setTooltip (tip);
+                comp->setWantsKeyboardFocus (false);
+                comp->setMouseClickGrabsKeyboardFocus (false);
+            }
+        controls.push_back (std::move (c));
+    }
+
+    // The screens (the Sound panel's waveform screen becomes the module's scope / spectrum).
+    auto& chain = p.getChain();
+    auto sr = [&p] { return p.getSampleRate() > 0 ? p.getSampleRate() : 48000.0; };
+    auto& apv = p.apvts;
+    auto add = [this] (vis::Visual* v) { visuals.emplace_back (v); addAndMakeVisible (*v); };
+    switch (id)
+    {
+        case mmfx::MODULE_DRIVE:
+            add (new vis::TransferView (chain.tapIn[id], col, [&apv] (float x)
+            {
+                const int algo = juce::roundToInt (apv.getRawParameterValue ("drv_algo")->load());
+                const float k = apv.getRawParameterValue ("drv_char")->load();
+                const float g = juce::Decibels::decibelsToGain (apv.getRawParameterValue ("drv_drive")->load());
+                const float y = mmfx::DriveModule::transfer (algo, x * g, k);
+                float ref = std::fabs (mmfx::DriveModule::transfer (algo, g, k));
+                if (algo >= 2) ref = 1.0f;
+                return y / std::max (ref, 0.2f);
+            }));
+            add (new vis::ScopeView (chain.tapIn[id], chain.tapOut[id], col));
+            break;
+        case mmfx::MODULE_FILTER:
+        {
+            auto* s = new vis::SpectrumView (chain.tapOut[id], sr, col, "spectrum + filter response");
+            auto& flt = chain.filter;
+            s->marker = [&flt] { return flt.displayCutoff.load(); };
+            s->overlay = [&apv, &flt] (float hz)
+            {
+                return mmfx::FilterModule::responseDb (juce::roundToInt (apv.getRawParameterValue ("flt_model")->load()),
+                                                       juce::roundToInt (apv.getRawParameterValue ("flt_mode")->load()),
+                                                       flt.displayCutoff.load(), apv.getRawParameterValue ("flt_res")->load(), hz);
+            };
+            add (s);
+            break;
+        }
+        case mmfx::MODULE_WARPS:
+            add (new vis::ScopeView (chain.tapIn[id], chain.tapOut[id], col));
+            add (new vis::SpectrumView (chain.tapOut[id], sr, col));
+            break;
+        case mmfx::MODULE_RINGS:
+            add (new vis::SpectrumView (chain.tapOut[id], sr, col, "spectrum  -  resonant partials"));
+            add (new vis::ScopeView (chain.tapIn[id], chain.tapOut[id], col));
+            break;
+        case mmfx::MODULE_GLITCH:
+            add (new vis::CutView (chain.glitch.display, col));
+            add (new vis::HistoryView (chain.tapOut[id], sr, col, nullptr));
+            break;
+        default: break;
+    }
+    if (id == mmfx::MODULE_GLITCH)
+    {
+        tempoInfo.setFont (juce::FontOptions (12.5f, juce::Font::bold));
+        tempoInfo.setColour (juce::Label::textColourId, col);
+        addAndMakeVisible (tempoInfo);
+    }
+    if (id == mmfx::MODULE_RINGS) detector = &chain.rings.detector;
+    if (id == mmfx::MODULE_WARPS) detector = &chain.warps.detector;
+    if (detector != nullptr) lastHits = detector->hits.load();
+    startTimerHz (20);
+    timerCallback();
+}
+
+ModulePage::~ModulePage()
+{
+    setLookAndFeel (nullptr);
+}
+
+void ModulePage::timerCallback()
+{
+    auto& apv = proc.apvts;
+    auto val = [&apv] (const char* id) { return juce::roundToInt (apv.getRawParameterValue (id)->load()); };
+    auto dim = [this] (std::function<bool (const juce::String&)> active)
+    {
+        for (auto& c : controls)
+        {
+            const float a = active (c->id) ? 1.0f : 0.3f;
+            for (juce::Component* comp : { (juce::Component*) c->slider.get(), (juce::Component*) c->combo.get(), (juce::Component*) c->label.get() })
+                if (comp != nullptr) comp->setAlpha (a);
+        }
+    };
+    if (moduleId == mmfx::MODULE_RINGS)
+    {
+        const int trig = val ("rng_trig"), notes = val ("rng_notes");
+        hitActive = trig != 0 || notes != 0;
+        dim ([&] (const juce::String& id)
+        {
+            if (id == "rng_notes") return true;
+            if (id == "rng_scale") return notes != 0;
+            return params::crystalKnobActive (id, trig, notes);
+        });
+    }
+    if (moduleId == mmfx::MODULE_WARPS)
+    {
+        const int mode = val ("wrp_mode"), notes = val ("wrp_notes"), carrier = val ("wrp_carrier");
+        hitActive = mode != 0;
+        dim ([&] (const juce::String& id) { return params::metamorphActive (id, mode, notes, carrier); });
+    }
+    if (detector != nullptr)
+    {
+        const int h = detector->hits.load();
+        if (h != lastHits) { lastHits = h; hitGlow = 1.0f; }
+        else hitGlow *= 0.7f;
+        repaint (0, 0, getWidth(), 30);
+    }
+    if (moduleId == mmfx::MODULE_FILTER)
+    {
+        const int model = val ("flt_model");
+        if (model != shownModel)
+        {
+            shownModel = model;
+            for (auto& c : controls)
+            {
+                if (c->id == "flt_mode")
+                    for (int m = 0; m < 4; ++m) c->combo->changeItemText (m + 1, mmfx::FilterModule::modeName (model, m));
+                if (c->id == "flt_cutoff")
+                    c->label->setText (model == mmfx::FilterModule::COMB ? "Pitch" : "Cutoff", juce::dontSendNotification);
+            }
+        }
+    }
+    if (moduleId == mmfx::MODULE_GLITCH)
+    {
+        const int style = val ("sed_style");
+        const bool free = val ("sed_sync") == 1;
+        for (auto& c : controls)
+            if (c->kind == params::Ctl::Knob)
+            {
+                const bool on = c->id == "sed_bpm" ? free : params::sedimentKnobActive (c->id, style);
+                c->slider->setAlpha (on ? 1.0f : 0.3f);
+                c->label->setAlpha (on ? 1.0f : 0.3f);
+            }
+        tempoInfo.setText (free ? "Free tempo: " + juce::String (proc.activeBpm.load(), 1) + " BPM"
+                                : "Following Sourceweaver: " + juce::String (proc.activeBpm.load(), 1) + " BPM",
+                           juce::dontSendNotification);
+    }
+}
+
+void ModulePage::paint (juce::Graphics& g)
+{
+    const auto r = getLocalBounds().toFloat();
+    const auto col = accent (moduleId);
+    g.setColour (theme::panel.withAlpha (0.92f));
+    g.fillRoundedRectangle (r, 8.0f);
+    g.setColour (theme::brass.withAlpha (0.25f));
+    g.drawRoundedRectangle (r.reduced (0.5f), 8.0f, 1.0f);
+    g.setColour (col);
+    g.fillRoundedRectangle (r.withWidth (3.0f).reduced (0.0f, 12.0f), 1.5f);
+    theme::moduleGlyph (g, moduleId, { 24.0f, 22.0f }, 10.0f, col, 1.1f);
+    g.setColour (theme::text);
+    g.setFont (juce::FontOptions (19.0f, juce::Font::bold));
+    g.drawText (juce::String (Chain::moduleName (moduleId)).toUpperCase(), 42, 10, getWidth() - 50, 24, juce::Justification::left);
+    if (detector != nullptr)
+    {
+        // The HIT light: flashes on every hit detected in the audio.
+        const auto dot = juce::Rectangle<float> (10.0f, 10.0f).withCentre ({ (float) getWidth() - 18.0f, 22.0f });
+        g.setColour (theme::panel2.interpolatedWith (col.interpolatedWith (juce::Colours::white, 0.25f), hitGlow));
+        g.fillEllipse (dot);
+        g.setColour (col.withAlpha (hitActive ? 0.8f : 0.3f));
+        g.drawEllipse (dot, 1.0f);
+    }
+    g.setColour (theme::dim);
+    g.setFont (juce::FontOptions (11.5f));
+    g.drawFittedText (blurb, 12, 38, getWidth() - 24, 44, juce::Justification::topLeft, 3);
+}
+
+int ModulePage::layout (int width, bool apply)
+{
+    const int pad = 10;
+    int y = 88;
+    const int w = width - 2 * pad;
+    for (auto& v : visuals)   // the screens, one above the other
+    {
+        if (apply) v->setBounds (pad, y, w, 112);
+        y += 120;
+    }
+    {   // choices: two per row when there is room
+        int col = 0;
+        const int perRow = width >= 330 ? 2 : 1;
+        const int cw = (w - (perRow - 1) * 8) / perRow;
+        for (auto& c : controls)
+        {
+            if (c->kind != params::Ctl::Choice) continue;
+            const int x = pad + col * (cw + 8);
+            if (apply) { c->label->setBounds (x, y, cw, 16); c->combo->setBounds (x, y + 16, cw, 24); }
+            if (++col == perRow) { col = 0; y += 46; }
+        }
+        if (col != 0) y += 46;
+    }
+    if (moduleId == mmfx::MODULE_GLITCH)
+    {
+        if (apply) tempoInfo.setBounds (pad, y, w, 20);
+        y += 24;
+    }
+    {
+        int x = pad;
+        bool any = false;
+        for (auto& c : controls)
+        {
+            if (c->kind != params::Ctl::Toggle) continue;
+            if (apply) c->toggle->setBounds (x, y, 130, 26);
+            x += 136;
+            any = true;
+        }
+        if (any) y += 34;
+    }
+    const int perRow = juce::jmax (2, w / 92);
+    const int cw = w / perRow, ch = 96;
+    int i = 0;
+    for (auto& c : controls)
+    {
+        if (c->kind != params::Ctl::Knob) continue;
+        auto cell = juce::Rectangle<int> (pad + (i % perRow) * cw, y + (i / perRow) * ch, cw, ch).reduced (3, 2);
+        if (apply) { c->label->setBounds (cell.removeFromTop (16)); c->slider->setBounds (cell); }
+        ++i;
+    }
+    y += ((i + perRow - 1) / perRow) * ch;
+    return y + pad;
+}
+
+int ModulePage::heightFor (int width) const { return const_cast<ModulePage*> (this)->layout (width, false); }
+
+void ModulePage::resized() { layout (getWidth(), true); }
+} // namespace recursive

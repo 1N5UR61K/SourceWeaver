@@ -1,0 +1,125 @@
+#pragma once
+// Recursive inside Sourceweaver: the module rack that lives in the void next to the grid, and the page
+// with the selected module's controls (shown where the Sound panel normally is). Ported from the
+// Recursive plugin's editor (SlotCard / ModulePage), laid out vertically.
+#include <juce_gui_basics/juce_gui_basics.h>
+#include "../PluginProcessor.h"
+#include "Visualizers.h"
+#include "Theme.h"
+
+namespace recursive
+{
+/** Recursive's look: brass-rimmed knobs with glowing value arcs, LED power buttons. */
+class Look : public juce::LookAndFeel_V4
+{
+public:
+    Look();
+    void drawRotarySlider (juce::Graphics&, int x, int y, int w, int h, float pos, float start, float end, juce::Slider&) override;
+    void drawToggleButton (juce::Graphics&, juce::ToggleButton&, bool highlighted, bool down) override;
+    void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&, bool hi, bool down) override;
+    juce::Font getTextButtonFont (juce::TextButton&, int buttonHeight) override;
+    void drawComboBox (juce::Graphics&, int w, int h, bool down, int, int, int, int, juce::ComboBox&) override;
+    juce::Font getComboBoxFont (juce::ComboBox&) override;
+    juce::Font getPopupMenuFont() override;
+    void drawLinearSlider (juce::Graphics&, int x, int y, int w, int h, float pos, float minPos, float maxPos,
+                           juce::Slider::SliderStyle, juce::Slider&) override;
+};
+
+class Rack;
+
+/** One module in the rack: power, name, glyph, output meter, dry/wet, move up / down. Click = show its page. */
+class Card : public juce::Component
+{
+public:
+    Card (Rack&, SourceweaverProcessor&, int moduleId);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+
+    int moduleId;
+    int position = 0;
+    bool selected = false;
+    float level = 0.0f;
+
+private:
+    Rack& rack;
+    juce::ToggleButton power;
+    juce::Slider mix;
+    juce::TextButton up { juce::String::fromUTF8 ("\xe2\x96\xb2") }, down { juce::String::fromUTF8 ("\xe2\x96\xbc") };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> aPower;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> aMix;
+};
+
+/** The rack in the void: the five modules top to bottom in processing order, with input / output gain. */
+class Rack : public juce::Component, private juce::Timer
+{
+public:
+    explicit Rack (SourceweaverProcessor&);
+    ~Rack() override;
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+    void select (int moduleId);            // -1 = none
+    int  getSelected() const { return selected; }
+    void moveModule (int moduleId, int newPosition);
+
+    std::function<void (int)> onSelect;    // a module was clicked
+    std::function<void()> onClose;         // the small x: Recursive leaves the void
+
+private:
+    void timerCallback() override;
+    void layoutCards();
+
+    SourceweaverProcessor& proc;
+    Look look;
+    std::vector<std::unique_ptr<Card>> cards;   // by module id
+    int selected = -1;
+    juce::Slider inGain, outGain;
+    juce::Label inLabel, outLabel;
+    juce::TextButton closeButton { "x" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> aIn, aOut;
+    std::array<int, mmfx::Chain::kSlots> shownOrder {};
+    juce::Rectangle<int> cardsArea;
+};
+
+/** The selected module's controls: its screens on top, then choices, then knobs (three per row). */
+class ModulePage : public juce::Component, private juce::Timer
+{
+public:
+    ModulePage (SourceweaverProcessor&, int moduleId);
+    ~ModulePage() override;
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    /** The height it needs at a given width (it sits in a scrolling view). */
+    int heightFor (int width) const;
+    int getModuleId() const { return moduleId; }
+
+private:
+    void timerCallback() override;
+    struct Control
+    {
+        params::Ctl kind;
+        juce::String id;
+        std::unique_ptr<juce::Label> label;
+        std::unique_ptr<juce::Slider> slider;
+        std::unique_ptr<juce::ComboBox> combo;
+        std::unique_ptr<juce::ToggleButton> toggle;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> aS;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> aC;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> aB;
+    };
+    int layout (int width, bool apply);
+
+    SourceweaverProcessor& proc;
+    int moduleId;
+    Look look;
+    std::vector<std::unique_ptr<Control>> controls;
+    std::vector<std::unique_ptr<vis::Visual>> visuals;
+    juce::String blurb;
+    juce::Label tempoInfo;
+    mmfx::OnsetTrigger* detector = nullptr;
+    int lastHits = 0, shownModel = -1;
+    float hitGlow = 0.0f;
+    bool hitActive = false;
+};
+} // namespace recursive

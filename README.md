@@ -155,6 +155,22 @@ A 32 × 32 grid sample sequencer. Columns = time (32 steps = 2 bars at 1/16), ro
 
 Not in yet: Strata FX (Phase 8). See `PLAN.md`, section 13.
 
+## v0.0 "the Trickster" (2026-12-02)
+- **Audio input.** Sourceweaver now has an audio input. In the standalone app: Options > Audio/MIDI Settings,
+  pick the input channels (ASIO works). In a DAW, route audio into the plugin's input.
+- **Record into a row.** The small grey circle before each row number arms that row. Press Play: from the
+  pattern's first step it records one pass of your input, then cuts the take into one slice per step and lays
+  the slices on the row (step 5 plays slice 5...). Move, copy or mirror those steps to remix the take.
+  Takes are saved as .wav files in Documents\Sourceweaver\Recordings.
+- **Step lengths.** Drag the right end of a step (Draw or Select tool) to make it longer or shorter, in quarter
+  steps. MIDI rows: longer or shorter notes. Sample rows: longer = the sound is stretched, shorter = it is cut.
+  Drag a selected step and all selected steps change together. Mutate > Length gives random lengths
+  (25% = about a quarter of the steps; selection, or everything when nothing is selected).
+- **Keys.** Delete removes the step under the keyboard cursor. Backspace removes the selection, or with nothing
+  selected the whole grid (Undo brings it back). Space starts / stops from anywhere.
+- **Window.** The standalone app has minimise, maximise, full screen and close.
+- **Look.** Bigger logo, a textured wall with faint ink drips, spray and glyphs.
+- Some things are not written here. Widen the window. The weave goes deeper.
 ## Mac and Linux (Phase 7)
 The Mac and Linux versions are built on GitHub's computers each time the project is pushed (see
 `.github/workflows/build.yml`). On the GitHub page of the project: **Actions** → the latest run → **Artifacts** at

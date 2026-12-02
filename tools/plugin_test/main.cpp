@@ -1008,6 +1008,88 @@ int main (int argc, char** argv)
         proc.newProject();
     }
 
+    // 14. Recursive, called out of the void.
+    {
+        proc.newProject();
+        auto& eng = proc.getEngine();
+        proc.prepareToPlay (48000.0, 512);
+        std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
+        ed->setSize (1900, 1050);
+        auto& se = dynamic_cast<SourceweaverEditor&> (*ed);
+        check (! proc.isRecursiveOn() && se.getRackForTest() == nullptr, "Recursive: hidden to begin with");
+        se.showSecretMenuForTest (2);
+        check (proc.isRecursiveOn() && se.getRackForTest() != nullptr && se.getRackForTest()->getWidth() > 200
+                   && se.getModulePageForTest() != nullptr,
+               "Recursive: Add Recursive puts the rack in the void and shows the first module's page");
+
+        // Sound through all five modules (every one switched on).
+        for (auto* id : { "drv_on", "flt_on", "wrp_on", "rng_on", "sed_on" })
+            proc.apvts.getParameter (id)->setValueNotifyingHost (1.0f);
+        proc.loadIntoSlot (0, in.getChildFile ("long.wav"));
+        for (int c = 0; c < 32; c += 2) eng.getPattern().set (0, c, { true, 0.9f });
+        eng.getPattern().set (1, 4, { true, 0.9f });   // a MIDI row: plays Plangent / Morphic
+        eng.setPlaying (true);
+        juce::AudioBuffer<float> io (2, 512);
+        juce::MidiBuffer midi;
+        bool finite = true;
+        float peak = 0.0f;
+        for (int b = 0; b < 400; ++b)
+        {
+            io.clear();
+            proc.processBlock (io, midi);
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < 512; ++i)
+                {
+                    const float v = io.getSample (ch, i);
+                    finite = finite && std::isfinite (v);
+                    peak = juce::jmax (peak, std::abs (v));
+                }
+        }
+        eng.setPlaying (false);
+        check (finite && peak > 0.01f && peak <= 1.0f, "Recursive: all five modules play the sequencer (peak "
+                                                          + juce::String (peak, 2) + ", no bad numbers)");
+
+        // Every module's page (screens, choices, knobs) can be drawn.
+        bool pages = true;
+        for (int id = 0; id < mmfx::Chain::kSlots; ++id)
+        {
+            se.getRackForTest()->select (id);
+            auto* page = se.getModulePageForTest();
+            pages = pages && page != nullptr && page->getModuleId() == id && page->getHeight() > 300;
+            if (page != nullptr)
+            {
+                juce::Image im (juce::Image::ARGB, page->getWidth(), page->getHeight(), true);
+                juce::Graphics gg (im);
+                page->paintEntireComponent (gg, true);
+            }
+        }
+        check (pages, "Recursive: every module's page opens where the Sound panel was");
+        se.getRackForTest()->select (3);
+        {
+            auto img = ed->createComponentSnapshot (ed->getLocalBounds());
+            juce::PNGImageFormat png;
+            auto pf = out.getChildFile ("window_recursive.png");
+            pf.deleteFile();
+            juce::FileOutputStream os (pf);
+            png.writeImageToStream (img, os);
+        }
+
+        // Saved with the project (on / off, knobs, order).
+        proc.apvts.getParameter ("flt_res")->setValueNotifyingHost (0.9f);
+        proc.setRecursiveOrder ({ 4, 3, 2, 1, 0 });
+        const auto f = out.getChildFile ("recursive.srcproj");
+        proc.saveToFile (proc.projectToTree (f), f);
+        proc.newProject();
+        const bool off = ! proc.isRecursiveOn() && proc.apvts.getParameter ("flt_res")->getValue() < 0.5f;
+        proc.loadFile (f);
+        check (off && proc.isRecursiveOn() && proc.apvts.getParameter ("flt_res")->getValue() > 0.85f
+                   && proc.getRecursiveOrder()[0] == 4,
+               "Recursive: on/off, knobs and order are saved with the project (a new project starts without it)");
+        se.showSecretMenuForTest (2);
+        check (! proc.isRecursiveOn() && se.getRackForTest() == nullptr, "Recursive: sent back into the void");
+        proc.newProject();
+    }
+
     proc.getEngine().setPlaying (false);
     juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
     std::printf (failures == 0 ? "ALL PLUGIN CHECKS PASSED\n" : "%d PLUGIN CHECK(S) FAILED\n", failures);

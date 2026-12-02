@@ -21,5 +21,6 @@ if (SRC_BUILD_TOOLS)
 endif()
 
 if (SRC_BUILD_PLUGIN)
+  add_subdirectory(third_party/recursive)   # Recursive's modules (hidden in the void next to the grid)
   add_subdirectory(plugin)
 endif()

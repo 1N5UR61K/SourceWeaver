@@ -13,8 +13,11 @@ constexpr double kMaxSampleSeconds = 300.0;   // longer files are cut to 5 minut
 
 SourceweaverProcessor::SourceweaverProcessor()
     : AudioProcessor (BusesProperties().withInput ("Input", juce::AudioChannelSet::stereo(), true)
-                                       .withOutput ("Output", juce::AudioChannelSet::stereo(), true))
+                                       .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+      apvts (*this, nullptr, "RECURSIVE", params::createLayout())
 {
+    const auto order = mmfx::Chain::defaultOrder();
+    for (int i = 0; i < mmfx::Chain::kSlots; ++i) recursiveOrder[(size_t) i].store (order[(size_t) i]);
     formats.registerBasicFormats();
     loadPreferences();
     startTimerHz (30);
@@ -33,6 +36,12 @@ void SourceweaverProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     scratch.assign ((size_t) juce::jmax (1, samplesPerBlock), 0.0f);
     for (auto& ch : inputCopy) ch.assign ((size_t) juce::jmax (1, samplesPerBlock), 0.0f);
     takeRate = sampleRate > 0 ? sampleRate : 48000.0;
+    fxMaxBlock = juce::jlimit (64, 2048, samplesPerBlock);
+    fxScratch.assign ((size_t) fxMaxBlock, 0.0f);
+    pullRecursiveParams();
+    chain.prepare (takeRate, fxMaxBlock);
+    fxNotesHeld = 0;
+    fxHeld.fill (false);
     midiOutBuffer.ensureSize ((size_t) src::kMaxMidiOutEvents * 8);
 }
 
@@ -111,7 +120,10 @@ void SourceweaverProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
             renderSegment (buffer, done, at - done, hp);
             done = at;
             handleNoteOn (m);
+            fxMidi (m);
         }
+        else if (m.isNoteOff() || m.isAllNotesOff() || m.isAllSoundOff())
+            fxMidi (m);
         else if (m.isController())
         {
             int s1, n1, s2, n2;
@@ -123,6 +135,8 @@ void SourceweaverProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     }
     renderSegment (buffer, done, n - done, hp);
     for (int ch = 2; ch < buffer.getNumChannels(); ++ch) buffer.clear (ch, 0, n);
+    for (const auto meta : midiOutBuffer) fxMidi (meta.getMessage());   // the sequencer's own notes play Recursive too
+    if (recursiveOn.load (std::memory_order_relaxed)) processRecursive (buffer, n, hp);
     midi.clear();   // the input was used above; what goes out is the sequencer's notes
     midi.addEvents (midiOutBuffer, 0, n, 0);
     recordInput (buffer, n);
@@ -779,6 +793,7 @@ juce::ValueTree SourceweaverProcessor::projectToTree (const juce::File& savedAs)
         patterns.appendChild (patternToTree (p, savedAs), nullptr);
     t.appendChild (patterns, nullptr);
     t.appendChild (mappingsToTree(), nullptr);
+    t.appendChild (recursiveToTree(), nullptr);
     return t;
 }
 
@@ -808,6 +823,7 @@ juce::String SourceweaverProcessor::loadProjectTree (const juce::ValueTree& t, c
     loadSourceTree (t.getChildWithName ("Source").isValid() ? t.getChildWithName ("Source") : juce::ValueTree ("Source"),
                     loadedFrom);
 
+    loadRecursive (t.getChildWithName ("Recursive"));
     engine.selectPattern ((int) t.getProperty ("selectedPattern", 0));
     history.setPattern (engine.getPattern());
     sendChangeMessage();

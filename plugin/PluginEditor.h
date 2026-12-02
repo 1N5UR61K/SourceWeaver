@@ -7,6 +7,7 @@
 #include "ToolPanels.h"
 #include "PatternStrip.h"
 #include "Look.h"
+#include "recursive/RecursiveUI.h"
 
 /** A number you drag up/down or scroll to change, or double-click to type.
     Hold Ctrl for fine steps. */
@@ -224,6 +225,18 @@ private:
     juce::Image backdrop;                      // the textured wall behind everything
     juce::Rectangle<int> sigilArea;
     VoidPad voidPad, brandPad { false };
+    // Recursive, when it has been called out of the void.
+    std::unique_ptr<recursive::Rack> rack;
+    std::unique_ptr<recursive::ModulePage> modulePage;
+    juce::Viewport pageView;
+    void syncRecursive();               // shows / hides the rack to match the processor
+    void showModulePage (int moduleId); // -1 = back to the Sound panel
+public:
+    recursive::Rack* getRackForTest() { return rack.get(); }
+    recursive::ModulePage* getModulePageForTest() { return modulePage.get(); }
+    void showSecretMenuForTest (int choice) { applySecret (choice); }
+private:
+    void applySecret (int choice);
     int shownGridColumns = -1;
 
     RowList rowList;
