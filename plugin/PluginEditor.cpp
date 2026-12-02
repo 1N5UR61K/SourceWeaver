@@ -239,7 +239,23 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
         if (err.isNotEmpty()) reportErrors ({ err }, "Export failed");
         return f;
     };
-    wavButton.onDragOut = [dragFile] { return dragFile (false); };
+    wavButton.onDragOutFiles = [this]
+    {
+        juce::String err;
+        const auto files = proc.makeDragWavFiles (proc.getEngine().getSelectedPattern(), err);
+        if (err.isNotEmpty()) reportErrors ({ err }, "Export failed");
+        return files;
+    };
+    fxModeButton.setTooltip ("Recursive in exports and drags:\nDRY = without the effects, WET = as you hear it,\n"
+                             "STEM = two files: the dry pattern and the effects alone (every module that is on, 100% wet).\n"
+                             "Click to change.");
+    fxModeButton.onClick = [this]
+    {
+        proc.setExportFxMode ((proc.getExportFxMode() + 1) % 3);
+        updateFxModeButton();
+    };
+    addChildComponent (fxModeButton);
+    updateFxModeButton();
     midButton.onDragOut = [dragFile] { return dragFile (true); };
     addAndMakeVisible (wavButton);
     addAndMakeVisible (midButton);
@@ -557,7 +573,8 @@ void SourceweaverEditor::resized()
     wavButton.setBounds (top.removeFromLeft (46));
     top.removeFromLeft (3);
     midButton.setBounds (top.removeFromLeft (48));
-    group ("EXPORT / DRAG", { &wavButton, &midButton });
+    if (fxModeButton.isVisible()) { top.removeFromLeft (3); fxModeButton.setBounds (top.removeFromLeft (54)); }
+    group ("EXPORT / DRAG", { &wavButton, &midButton, &fxModeButton });
     volume.setBounds (top.removeFromRight (124));
     volumeLabel.setBounds ({});
     group ("OUTPUT", { &volume });
@@ -720,9 +737,19 @@ void SourceweaverEditor::applySecret (int choice)
     repaint();
 }
 
+void SourceweaverEditor::updateFxModeButton()
+{
+    static const char* names[] = { "DRY", "WET", "STEM" };
+    fxModeButton.setButtonText (names[proc.getExportFxMode()]);
+    fxModeButton.setVisible (proc.isRecursiveOn());
+    fxModeButton.setWantsKeyboardFocus (false);
+    fxModeButton.setMouseClickGrabsKeyboardFocus (false);
+}
+
 void SourceweaverEditor::syncRecursive()
 {
     const bool on = proc.isRecursiveOn();
+    updateFxModeButton();
     if (on && rack == nullptr)
     {
         rack = std::make_unique<recursive::Rack> (proc);
@@ -1044,6 +1071,12 @@ void SourceweaverEditor::exportWavDialog()
     w->addComboBox ("bits", { "16-bit", "24-bit", "32-bit float" }, "Bit depth");
     w->getComboBoxComponent ("bits")->setSelectedItemIndex (1);
     w->addComboBox ("end", { "Ends cleanly: ready to loop (tails continue at the start)", "Let sounds ring out at the end" }, "Ending");
+    if (proc.isRecursiveOn())
+    {
+        w->addComboBox ("fx", { "Dry: without Recursive", "Wet: with Recursive, as you hear it",
+                                "Stem: two files, dry + Recursive alone (100% wet)" }, "Recursive");
+        w->getComboBoxComponent ("fx")->setSelectedItemIndex (proc.getExportFxMode());
+    }
     w->addButton ("Export...", 1, juce::KeyPress (juce::KeyPress::returnKey));
     w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
     w->enterModalState (true, juce::ModalCallbackFunction::create ([this, w] (int result)
@@ -1053,19 +1086,26 @@ void SourceweaverEditor::exportWavDialog()
         opt.sampleRate = w->getComboBoxComponent ("rate")->getSelectedItemIndex() == 0 ? 44100.0 : 48000.0;
         opt.bits = std::array<int, 3> { 16, 24, 32 }[(size_t) juce::jlimit (0, 2, w->getComboBoxComponent ("bits")->getSelectedItemIndex())];
         opt.ringOut = w->getComboBoxComponent ("end")->getSelectedItemIndex() == 1;
+        if (auto* fxBox = w->getComboBoxComponent ("fx"))
+        {
+            proc.setExportFxMode (fxBox->getSelectedItemIndex());
+            updateFxModeButton();
+        }
+        const int fxMode = proc.isRecursiveOn() ? proc.getExportFxMode() : 0;
         const int pattern = proc.getEngine().getSelectedPattern();
         chooser = std::make_unique<juce::FileChooser> ("Export WAV", SourceweaverProcessor::getUserFolder ("Output")
                                                                          .getChildFile (proc.suggestedExportName (pattern) + ".wav"), "*.wav");
         chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
                                   | juce::FileBrowserComponent::warnAboutOverwriting,
-                              [this, opt, pattern] (const juce::FileChooser& fc)
+                              [this, opt, pattern, fxMode] (const juce::FileChooser& fc)
                               {
                                   auto f = fc.getResult();
                                   if (f == juce::File()) return;
                                   f = f.withFileExtension ("wav");
-                                  const auto err = proc.exportWav (pattern, opt, f);
+                                  juce::StringArray written;
+                                  const auto err = proc.exportWavWithFx (pattern, opt, fxMode, f, written);
                                   if (err.isNotEmpty()) reportErrors ({ err }, "Export failed");
-                                  else { statusText = "Saved " + f.getFullPathName(); repaint(); }
+                                  else { statusText = "Saved " + written.joinIntoString ("  +  "); repaint(); }
                               });
     }), true);
 }

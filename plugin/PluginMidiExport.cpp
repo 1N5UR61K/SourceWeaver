@@ -394,6 +394,28 @@ juce::String SourceweaverProcessor::renderPattern (int pattern, const ExportOpti
     off->setMasterVolume (engine.getMasterVolume());
     off->setSyncToHost (false);
     off->setRandomSeed (0x5eed);
+
+    // Recursive's effects (wet / wet only): a copy of the chain with the same knobs, after the sequencer.
+    std::unique_ptr<mmfx::Chain> fx;
+    int fxLatency = 0;
+    if (opt.fx != ExportOptions::Fx::dry && recursiveOn.load())
+    {
+        fx = std::make_unique<mmfx::Chain>();
+        applyRecursiveParams (apvts, *fx, getRecursiveOrder());
+        if (opt.fx == ExportOptions::Fx::wetOnly)
+            for (auto& s : fx->slot) s.mix = 1.0f;   // only what the modules make, none of the dry sound
+        fx->prepare (opt.sampleRate, block);
+        fxLatency = fx->latency();
+        std::vector<float> z ((size_t) block, 0.0f), z2 ((size_t) block, 0.0f);
+        fx->process (z.data(), z2.data(), block, {});   // settles the module order before the first note
+        fx->reset();
+    }
+    std::array<bool, 128> held {};
+    int heldCount = 0;
+    float lastNote = 48.0f;
+    bool midiSeen = false;
+    double fxPos = 0.0;
+
     off->setPlaying (true);
 
     const auto frames = (long long) std::llround (engine.getPatternLength (pattern) * off->getSamplesPerStep());
@@ -410,14 +432,42 @@ juce::String SourceweaverProcessor::renderPattern (int pattern, const ExportOpti
         {
             const int n = (int) std::min<long long> (block, from + count - p);
             off->process (L.data() + p, R.data() + p, n);
+            if (fx != nullptr)
+            {
+                mmfx::ProcessContext ctx;
+                for (int k = 0; k < off->getNumMidiOut(); ++k)
+                {
+                    const auto& e = off->getMidiOut()[k];
+                    const int note = e.data1 & 127;
+                    if ((e.status & 0xf0) == 0x90 && e.data2 > 0)
+                    {
+                        if (! held[(size_t) note]) { held[(size_t) note] = true; ++heldCount; }
+                        lastNote = (float) note;
+                        midiSeen = true;
+                        ctx.noteOn = true;
+                    }
+                    else if ((e.status & 0xf0) == 0x80 || (e.status & 0xf0) == 0x90)
+                    {
+                        if (held[(size_t) note]) { held[(size_t) note] = false; --heldCount; }
+                    }
+                }
+                ctx.gate = heldCount > 0;
+                ctx.note = lastNote;
+                ctx.midiActive = midiSeen;
+                ctx.bpm = bpm;
+                ctx.playing = true;
+                ctx.ppq = fxPos;
+                fxPos += (double) n * bpm / (60.0 * opt.sampleRate);
+                fx->process (L.data() + p, R.data() + p, n, ctx);
+            }
         }
     };
 
-    long long start = 0, length = frames;
+    long long start = fxLatency, length = frames;   // the effects arrive late by their latency: skip it
     if (opt.ringOut)
     {
         // One pass, then no new steps: let what's sounding ring out (until quiet, at most 30 s).
-        renderMore (frames);
+        renderMore (frames + fxLatency);
         off->getPattern (0).clear();
         long long quietFor = 0, tail = 0;
         const auto quietNeeded = (long long) (0.2 * opt.sampleRate);
@@ -430,14 +480,14 @@ juce::String SourceweaverProcessor::renderPattern (int pattern, const ExportOpti
             for (auto i = from; i < (long long) L.size(); ++i) peak = std::max ({ peak, std::abs (L[(size_t) i]), std::abs (R[(size_t) i]) });
             quietFor = peak < 1.0e-4f ? quietFor + block : 0;
         }
-        length = (long long) L.size() - std::max (0LL, quietFor - (long long) (0.05 * opt.sampleRate));
+        length = (long long) L.size() - fxLatency - std::max (0LL, quietFor - (long long) (0.05 * opt.sampleRate));
     }
     else
     {
         // Two passes, keep the second: sounds still ringing at the end are heard at the start,
         // so the file loops seamlessly.
-        renderMore (frames * 2);
-        start = frames;
+        renderMore (frames * 2 + fxLatency);
+        start = frames + fxLatency;
     }
 
     out.setSize (2, (int) length);
@@ -541,6 +591,55 @@ juce::File SourceweaverProcessor::makeDragFile (int pattern, bool midi, juce::St
     opt.sampleRate = engine.getSampleRate() > 0.0 ? engine.getSampleRate() : 48000.0;
     error = midi ? exportMidi (pattern, file) : exportWav (pattern, opt, file);
     return error.isEmpty() ? file : juce::File();
+}
+
+juce::String SourceweaverProcessor::exportWavWithFx (int pattern, ExportOptions opt, int fxMode, const juce::File& file,
+                                                     juce::StringArray& written)
+{
+    using Fx = ExportOptions::Fx;
+    if (! recursiveOn.load() || fxMode == 0)
+    {
+        opt.fx = Fx::dry;
+        const auto err = exportWav (pattern, opt, file);
+        if (err.isEmpty()) written.add (file.getFullPathName());
+        return err;
+    }
+    if (fxMode == 1)
+    {
+        opt.fx = Fx::wet;
+        const auto err = exportWav (pattern, opt, file);
+        if (err.isEmpty()) written.add (file.getFullPathName());
+        return err;
+    }
+    // Stem: the dry pattern and the effects alone, the same length, side by side.
+    const auto base = file.getFileNameWithoutExtension();
+    const auto dry = file.getSiblingFile (base + " dry.wav"), wet = file.getSiblingFile (base + " wet.wav");
+    opt.fx = Fx::dry;
+    auto err = exportWav (pattern, opt, dry);
+    if (err.isNotEmpty()) return err;
+    written.add (dry.getFullPathName());
+    opt.fx = Fx::wetOnly;
+    err = exportWav (pattern, opt, wet);
+    if (err.isEmpty()) written.add (wet.getFullPathName());
+    return err;
+}
+
+juce::StringArray SourceweaverProcessor::makeDragWavFiles (int pattern, juce::String& error)
+{
+    const auto dir = getUserFolder ("Output");
+    const auto name = suggestedExportName (pattern);
+    const int mode = recursiveOn.load() ? exportFxMode : 0;
+    const auto tag = mode == 1 ? juce::String (" wet") : juce::String();
+    auto file = dir.getChildFile (name + tag + ".wav");
+    if (mode == 2)
+        for (auto suffix : { " dry.wav", " wet.wav" }) dir.getChildFile (name + suffix).deleteFile();
+    else if (file.exists() && ! file.deleteFile())
+        file = dir.getNonexistentChildFile (name + tag, ".wav");
+    ExportOptions opt;
+    opt.sampleRate = engine.getSampleRate() > 0.0 ? engine.getSampleRate() : 48000.0;
+    juce::StringArray written;
+    error = exportWavWithFx (pattern, opt, mode, file, written);
+    return written;
 }
 
 //==============================================================================

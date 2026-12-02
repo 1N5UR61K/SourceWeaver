@@ -47,15 +47,18 @@ class DragOutButton : public juce::TextButton
 public:
     using juce::TextButton::TextButton;
     std::function<juce::File()> onDragOut;   // makes the file to drag (empty = nothing to drag)
+    std::function<juce::StringArray()> onDragOutFiles;   // or several files at once (used first when set)
 
     void mouseDrag (const juce::MouseEvent& e) override
     {
-        if (dragging || e.getDistanceFromDragStart() < 8 || ! onDragOut) { juce::TextButton::mouseDrag (e); return; }
+        if (dragging || e.getDistanceFromDragStart() < 8 || ! (onDragOut || onDragOutFiles)) { juce::TextButton::mouseDrag (e); return; }
         dragging = true;
         setState (juce::Button::buttonNormal);
-        const auto f = onDragOut();
-        if (f.existsAsFile())
-            juce::DragAndDropContainer::performExternalDragDropOfFiles ({ f.getFullPathName() }, false, this);
+        juce::StringArray files;
+        if (onDragOutFiles) files = onDragOutFiles();
+        else if (const auto f = onDragOut(); f.existsAsFile()) files.add (f.getFullPathName());
+        if (! files.isEmpty())
+            juce::DragAndDropContainer::performExternalDragDropOfFiles (files, false, this);
     }
     void mouseUp (const juce::MouseEvent& e) override
     {
@@ -201,6 +204,8 @@ private:
     juce::TextButton midiButton { "MIDI" }, recButton { "Rec" };
     juce::Label exportLabel;
     DragOutButton wavButton { ".wav" }, midButton { ".mid" };
+    juce::TextButton fxModeButton;   // DRY / WET / STEM: shown while Recursive is on
+    void updateFxModeButton();
     std::unique_ptr<LearnOverlay> learnOverlay;
     void showMidiMenu();
     void showMidiSettings();

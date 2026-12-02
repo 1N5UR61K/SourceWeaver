@@ -198,6 +198,9 @@ public:
         double sampleRate = 48000.0;
         int    bits = 24;            // 16, 24, or 32 (float)
         bool   ringOut = false;      // false = ends cleanly (tails wrap to the start, ready to loop)
+        /** Recursive's effects (only while Recursive is on): none, as heard, or only the effects
+            (every module that is on at 100 % wet). */
+        enum class Fx { dry, wet, wetOnly } fx = Fx::dry;
     };
     /** Renders one pattern offline (faster than real time) into a buffer. */
     juce::String renderPattern (int pattern, const ExportOptions&, juce::AudioBuffer<float>& out);
@@ -205,6 +208,14 @@ public:
     juce::String exportMidi (int pattern, const juce::File&);
     /** A ready-to-drag file in Documents/Sourceweaver/Output (made fresh). */
     juce::File makeDragFile (int pattern, bool midi, juce::String& error);
+    /** How .wav files come out while Recursive is on: 0 = dry, 1 = wet, 2 = stem (a dry file and a 100 % wet file). */
+    int  getExportFxMode() const       { return exportFxMode; }
+    void setExportFxMode (int m)       { exportFxMode = juce::jlimit (0, 2, m); }
+    /** Exports with the chosen mode. Stem writes "<name> dry.wav" and "<name> wet.wav" next to `file`.
+        Returns an error, or empty; `written` gets every file made. */
+    juce::String exportWavWithFx (int pattern, ExportOptions opt, int fxMode, const juce::File& file, juce::StringArray& written);
+    /** The ready-to-drag .wav file(s) (two for a stem). */
+    juce::StringArray makeDragWavFiles (int pattern, juce::String& error);
     juce::String suggestedExportName (int pattern) const;
 
     //--- the grid's width (a secret: 32 columns, or 64 when there is room) ----------------
@@ -291,6 +302,9 @@ private:
     bool fxForceFree = false;
     double fxFreeBpm = 120.0;
     void pullRecursiveParams() noexcept;
+    static void applyRecursiveParams (juce::AudioProcessorValueTreeState&, mmfx::Chain&,
+                                      const std::array<int, mmfx::Chain::kSlots>& order) noexcept;
+    int exportFxMode = 1;
     void fxMidi (const juce::MidiMessage&) noexcept;
     void processRecursive (juce::AudioBuffer<float>&, int numSamples, const src::HostPosition&) noexcept;
     juce::ValueTree recursiveToTree() const;

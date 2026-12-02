@@ -1064,6 +1064,38 @@ int main (int argc, char** argv)
             }
         }
         check (pages, "Recursive: every module's page opens where the Sound panel was");
+
+        // Exports: dry, wet (as heard) and stem (a dry file + Recursive alone).
+        {
+            using Fx = SourceweaverProcessor::ExportOptions::Fx;
+            SourceweaverProcessor::ExportOptions o;
+            juce::AudioBuffer<float> dry, wet, wetOnly;
+            o.fx = Fx::dry;     proc.renderPattern (eng.getSelectedPattern(), o, dry);
+            o.fx = Fx::wet;     proc.renderPattern (eng.getSelectedPattern(), o, wet);
+            o.fx = Fx::wetOnly; proc.renderPattern (eng.getSelectedPattern(), o, wetOnly);
+            auto diff = [] (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b)
+            {
+                double d = 0.0;
+                const int n = juce::jmin (a.getNumSamples(), b.getNumSamples());
+                for (int i = 0; i < n; ++i) d += std::abs (a.getSample (0, i) - b.getSample (0, i));
+                return d / juce::jmax (1, n);
+            };
+            const bool sameLength = dry.getNumSamples() == wet.getNumSamples() && wet.getNumSamples() == wetOnly.getNumSamples();
+            check (sameLength && dry.getNumSamples() > 0 && diff (dry, wet) > 1.0e-3 && diff (wet, wetOnly) > 1.0e-4
+                       && wet.getMagnitude (0, wet.getNumSamples()) > 0.01f && wetOnly.getMagnitude (0, wetOnly.getNumSamples()) > 0.01f,
+                   "export: dry, wet and wet-only renders differ and have the same length");
+            juce::StringArray written;
+            const auto target = out.getChildFile ("stem test.wav");
+            const auto err = proc.exportWavWithFx (eng.getSelectedPattern(), o, 2, target, written);
+            check (err.isEmpty() && written.size() == 2 && out.getChildFile ("stem test dry.wav").existsAsFile()
+                       && out.getChildFile ("stem test wet.wav").existsAsFile(),
+                   "export: Stem writes a dry file and a wet file");
+            proc.setExportFxMode (2);
+            juce::String dragErr;
+            const auto dragged = proc.makeDragWavFiles (eng.getSelectedPattern(), dragErr);
+            check (dragErr.isEmpty() && dragged.size() == 2, "export: dragging out in Stem mode drops two files");
+            proc.setExportFxMode (1);
+        }
         se.getRackForTest()->select (3);
         {
             auto img = ed->createComponentSnapshot (ed->getLocalBounds());

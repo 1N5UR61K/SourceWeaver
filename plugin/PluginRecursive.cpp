@@ -82,9 +82,9 @@ void SourceweaverProcessor::loadRecursive (const juce::ValueTree& t)
 //==============================================================================
 // Audio thread
 //==============================================================================
-void SourceweaverProcessor::pullRecursiveParams() noexcept
+void SourceweaverProcessor::applyRecursiveParams (juce::AudioProcessorValueTreeState& s, mmfx::Chain& chain,
+                                                  const std::array<int, Chain::kSlots>& order) noexcept
 {
-    auto& s = apvts;
     chain.inputGainDb = getF (s, "in_gain");
     chain.outputGainDb = getF (s, "out_gain");
     for (int m = 0; m < Chain::kSlots; ++m)
@@ -169,10 +169,14 @@ void SourceweaverProcessor::pullRecursiveParams() noexcept
     g.pitch = getF (s, "sed_pitch");
     g.crush = getF (s, "sed_crush");
     g.comb = getF (s, "sed_comb");
-    fxFreeBpm = getF (s, "sed_bpm");
-    fxForceFree = getI (s, "sed_sync") == 1;
+    chain.setOrder (order);
+}
 
-    chain.setOrder (getRecursiveOrder());
+void SourceweaverProcessor::pullRecursiveParams() noexcept
+{
+    applyRecursiveParams (apvts, chain, getRecursiveOrder());
+    fxFreeBpm = getF (apvts, "sed_bpm");
+    fxForceFree = getI (apvts, "sed_sync") == 1;
 }
 
 void SourceweaverProcessor::fxMidi (const juce::MidiMessage& m) noexcept

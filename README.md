@@ -170,6 +170,7 @@ Not in yet: Strata FX (Phase 8). See `PLAN.md`, section 13.
   selected the whole grid (Undo brings it back). Space starts / stops from anywhere.
 - **Window.** The standalone app has minimise, maximise, full screen and close.
 - **Look.** Bigger logo, a textured wall with faint ink drips, spray and glyphs.
+- **Exports with Recursive** (only while it is on): the .wav export asks Dry / Wet / Stem, and the small button next to .mid sets it for dragging out: DRY = without the effects, WET = as you hear it, STEM = two files, the dry pattern and the effects alone (every module that is on, 100% wet). Your live audio input is not in exports.
 - Some things are not written here. Widen the window. The weave goes deeper.
 ## Mac and Linux (Phase 7)
 The Mac and Linux versions are built on GitHub's computers each time the project is pushed (see
