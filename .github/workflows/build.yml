@@ -52,7 +52,14 @@ jobs:
         run: |
           TARGETS="Sourceweaver_VST3 Sourceweaver_Standalone source_render source_edit_test"
           if [ "$RUNNER_OS" = "macOS" ]; then TARGETS="$TARGETS Sourceweaver_AU"; fi
-          cmake --build build --config Release --parallel 4 --target $TARGETS
+          # If it fails, the first compiler errors are shown on the run's summary page (readable without signing in).
+          set -o pipefail
+          if ! cmake --build build --config Release --parallel 4 --target $TARGETS 2>&1 | tee build.log; then
+            grep -E "error|Error|FAILED" build.log | grep -v "warning" | head -n 15 | while IFS= read -r line; do
+              echo "::error::${line:0:900}"
+            done
+            exit 1
+          fi
 
       - name: Offline tests (audio engine, MIDI sequencer, editing tools)
         run: ctest --test-dir build -C Release --output-on-failure
