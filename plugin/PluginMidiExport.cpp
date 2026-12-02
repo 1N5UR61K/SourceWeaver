@@ -30,6 +30,9 @@ void SourceweaverProcessor::loadPreferences()
     midiCcVolume.store (juce::jlimit (0, 127, p.getIntValue ("midiCcVolume", 16)));
     midiCcPan.store (juce::jlimit (0, 127, p.getIntValue ("midiCcPan", 17)));
     midiCcPitch.store (juce::jlimit (0, 127, p.getIntValue ("midiCcPitch", 18)));
+    preListen = p.getBoolValue ("preListen", false);
+    rowListWidth = p.getIntValue ("rowListWidth", 0);
+    if (rowListWidth != 0) rowListWidth = juce::jlimit (160, 520, rowListWidth);
 }
 
 void SourceweaverProcessor::savePreferences()
@@ -41,6 +44,8 @@ void SourceweaverProcessor::savePreferences()
     p.setValue ("midiCcVolume", midiCcVolume.load());
     p.setValue ("midiCcPan", midiCcPan.load());
     p.setValue ("midiCcPitch", midiCcPitch.load());
+    p.setValue ("preListen", preListen);
+    p.setValue ("rowListWidth", rowListWidth);
     p.saveIfNeeded();
 }
 

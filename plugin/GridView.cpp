@@ -175,6 +175,21 @@ void GridView::paint (juce::Graphics& g)
 
     paintSelection (g);
 
+    // Keyboard cursor: a faint band along its row and column, and a bright frame on the cell.
+    if (cursorShown && inGrid (cursorRow, cursorCol))
+    {
+        const float used = cellSize * (float) kNumSteps;
+        g.setColour (look::brass.withAlpha (0.07f));
+        g.fillRect (origin.x, origin.y + (float) cursorRow * cellSize, used, cellSize - gap);
+        g.fillRect (origin.x + (float) cursorCol * cellSize, origin.y, cellSize - gap, used);
+        const juce::Rectangle<float> cr (origin.x + (float) cursorCol * cellSize - 1.5f, origin.y + (float) cursorRow * cellSize - 1.5f,
+                                         cellSize + 2.0f, cellSize + 2.0f);
+        g.setColour (look::background);
+        g.drawRect (cr.expanded (1.0f), 1.0f);
+        g.setColour (look::brass);
+        g.drawRect (cr, 2.0f);
+    }
+
     // Hover outline (shows the eraser size in eraser mode, the row/column for Move + Ctrl).
     if (hoverRow >= 0 && hoverCol >= 0 && gesture == Gesture::none)
     {
@@ -411,6 +426,65 @@ void GridView::repeat (int times)
     selectionChanged();
 }
 
+void GridView::setCursor (int row, int col)
+{
+    cursorRow = juce::jlimit (0, kNumRows - 1, row);
+    cursorCol = juce::jlimit (0, kNumSteps - 1, col);
+    repaint();
+}
+
+void GridView::moveCursor (int dRow, int dCol, bool extendSelection)
+{
+    if (extendSelection)
+    {
+        // Shift + arrows: a rectangle from where the cursor was to where it goes.
+        if (! cursorShown || cursorAnchorRow < 0 || ! selection.any()) { cursorAnchorRow = cursorRow; cursorAnchorCol = cursorCol; }
+    }
+    else
+        cursorAnchorRow = cursorAnchorCol = -1;
+
+    // The first press only shows the cursor where it is.
+    if (cursorShown)
+    {
+        cursorRow = juce::jlimit (0, kNumRows - 1, cursorRow + dRow);
+        cursorCol = juce::jlimit (0, kNumSteps - 1, cursorCol + dCol);
+    }
+    cursorShown = true;
+
+    if (extendSelection)
+    {
+        selection.clear();
+        selection.addArea (src::Area::between (cursorAnchorRow, cursorAnchorCol, cursorRow, cursorCol));
+        selectionChanged();
+    }
+    repaint();
+    if (onCursorMoved) onCursorMoved (cursorRow, cursorCol);
+}
+
+void GridView::toggleAtCursor()
+{
+    cursorShown = true;
+    const int r = cursorRow, c = cursorCol;
+    if (pat().get (r, c).active)
+    {
+        edit ([r, c] (src::CellGrid& g) { cellOf (g, r, c) = {}; });
+        return;
+    }
+    auto& history = proc.getHistory();
+    history.begin();
+    placeCell (r, c);
+    history.commit();
+    repaint();
+    if (onEdited) onEdited();
+}
+
+void GridView::deleteAtCursor()
+{
+    if (! cursorShown || ! pat().get (cursorRow, cursorCol).active) return;
+    const int r = cursorRow, c = cursorCol;
+    edit ([r, c] (src::CellGrid& g) { cellOf (g, r, c) = {}; });
+}
+
 void GridView::nudge (int dRow, int dCol)
 {
     edit ([&] (src::CellGrid& g)
@@ -436,6 +510,8 @@ void GridView::mouseDown (const juce::MouseEvent& e)
     int row, col;
     gesture = Gesture::none;
     if (! cellAt (e.position, row, col)) return;
+    cursorRow = row;   // the keyboard cursor continues from the last cell clicked
+    cursorCol = col;
 
     // Everything one mouse gesture changes becomes a single undo step (committed on mouse up).
     auto& history = proc.getHistory();

@@ -66,30 +66,39 @@ inline juce::String describeCell (const src::CellValue& c)
     return s;
 }
 
-/** The Sourceweaver sigil: a circle, a woven triangle pair and a vertical axis, monoline. */
+/** A stroke with a soft glow around it (the phosphor look shared with Recursive). */
+inline void glowStroke (juce::Graphics& g, const juce::Path& p, juce::Colour c, float width)
+{
+    const auto curved = [] (float w) { return juce::PathStrokeType (w, juce::PathStrokeType::curved, juce::PathStrokeType::rounded); };
+    g.setColour (c.withAlpha (0.10f));
+    g.strokePath (p, curved (width * 4.0f));
+    g.setColour (c.withAlpha (0.25f));
+    g.strokePath (p, curved (width * 2.2f));
+    g.setColour (c);
+    g.strokePath (p, curved (width));
+}
+
+/** The Sourceweaver glyph, the same mark Recursive uses (drawn from the Sourceweaver mood board):
+    a stem falling into a downward triangle, with a hooked second stroke on the left, monoline with a glow. */
 inline void drawSigil (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c, float stroke = 1.2f)
 {
-    r = r.withSizeKeepingCentre (juce::jmin (r.getWidth(), r.getHeight()), juce::jmin (r.getWidth(), r.getHeight())).reduced (stroke);
+    const float s = juce::jmin (r.getWidth(), r.getHeight()) - stroke * 4.0f;
     const auto ctr = r.getCentre();
-    const float rad = r.getWidth() * 0.5f;
-    g.setColour (c);
-    g.drawEllipse (r, stroke);
-    g.drawEllipse (r.reduced (rad * 0.62f), stroke * 0.8f);
-    juce::Path tri;
-    for (int k = 0; k < 2; ++k)
-    {
-        const float rot = k == 0 ? -juce::MathConstants<float>::halfPi : juce::MathConstants<float>::halfPi;
-        for (int i = 0; i < 3; ++i)
-        {
-            const float a = rot + (float) i * juce::MathConstants<float>::twoPi / 3.0f;
-            const juce::Point<float> pt (ctr.x + std::cos (a) * rad * 0.86f, ctr.y + std::sin (a) * rad * 0.86f);
-            if (i == 0) tri.startNewSubPath (pt); else tri.lineTo (pt);
-        }
-        tri.closeSubPath();
-    }
-    g.strokePath (tri, juce::PathStrokeType (stroke * 0.8f));
-    g.drawLine (ctr.x, r.getY() - stroke, ctr.x, r.getBottom() + stroke, stroke * 0.8f);
-    g.fillEllipse (juce::Rectangle<float> (stroke * 2.4f, stroke * 2.4f).withCentre (ctr));
+    const float h = s * 0.5f;
+    juce::Path p;
+    // Triangle, apex down.
+    p.startNewSubPath (ctr.x - h * 0.78f, ctr.y + h * 0.08f);
+    p.lineTo (ctr.x + h * 0.78f, ctr.y + h * 0.08f);
+    p.lineTo (ctr.x, ctr.y + h);
+    p.closeSubPath();
+    // Main stem, from the top into the apex.
+    p.startNewSubPath (ctr.x, ctr.y - h);
+    p.lineTo (ctr.x, ctr.y + h * 0.82f);
+    // Hook: down on the left, then back up into the stem.
+    p.startNewSubPath (ctr.x - h * 0.38f, ctr.y - h * 0.78f);
+    p.lineTo (ctr.x - h * 0.38f, ctr.y - h * 0.12f);
+    p.lineTo (ctr.x, ctr.y - h * 0.4f);
+    glowStroke (g, p, c, stroke);
 }
 
 /** A caption in spaced capitals followed by a thin rule up to the right edge. */

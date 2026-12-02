@@ -3,11 +3,27 @@
 
 RowList::RowList (SourceweaverProcessor& p) : proc (p)
 {
-    setTooltip ("The Source: one sample per row. A row without a sample sends a MIDI note instead (shown in green).\n"
-                "Click a name to hear it and show its settings on the right.\n"
-                "Ctrl-click adds or removes rows, Shift-click selects a range: the settings on the right\n"
-                "then change all the selected sounds at once.\n"
-                "Double-click or right-click to load or clear a sample. You can also drop audio files here.");
+    generalTip = "The Source: one sample per row. A row without a sample sends a MIDI note instead (shown in green).\n"
+                 "Click a name to hear it and show its settings on the right. Up / Down arrows change the row.\n"
+                 "Ctrl-click adds or removes rows, Shift-click selects a range: the settings on the right\n"
+                 "then change all the selected sounds at once.\n"
+                 "Double-click or right-click to load or clear a sample. You can also drop audio files here.\n"
+                 "Drag the right edge to make the names wider.";
+    setTooltip (generalTip);
+}
+
+juce::String RowList::getTooltip()
+{
+    if (overEdge) return "Drag to make the names wider or narrower.";
+    if (hoverRow >= 0 && ! proc.isSlotEmpty (hoverRow))
+        return juce::String (hoverRow + 1) + ": " + proc.getSlotName (hoverRow) + "\n\n" + generalTip;
+    return generalTip;
+}
+
+void RowList::preListen (int row)
+{
+    if (! proc.getPreListen() || ! juce::isPositiveAndBelow (row, src::kNumRows)) return;
+    if (! proc.isSlotEmpty (row) || proc.rowSendsMidi (row)) proc.auditionSlot (row);
 }
 
 void RowList::setLayout (float originY, float cellSize)
@@ -114,10 +130,24 @@ void RowList::paint (juce::Graphics& g)
                               + (midiRow ? juce::String (juce::CharPointer_UTF8 (" + \xe2\x99\xaa")) : juce::String()),
                     nameArea, juce::Justification::centredLeft, true);
     }
+
+    // The draggable right edge: a thin rule with a grip, brighter while the mouse is on it.
+    const float ex = (float) getWidth() - 2.0f;
+    g.setColour ((overEdge || draggingEdge) ? look::brass : look::lineBeat);
+    g.fillRect (ex, top, 1.0f, cell * (float) src::kNumRows);
+    if (overEdge || draggingEdge)
+        for (int i = -2; i <= 2; ++i)
+            g.fillRect (ex - 2.0f, top + cell * (float) src::kNumRows * 0.5f + (float) i * 4.0f, 5.0f, 1.0f);
 }
 
 void RowList::mouseDown (const juce::MouseEvent& e)
 {
+    if (overEdge && ! e.mods.isPopupMenu())
+    {
+        draggingEdge = true;
+        dragStartWidth = getWidth();
+        return;
+    }
     const int row = rowAt (e.position.y);
     if (row < 0) return;
 
@@ -214,17 +244,43 @@ void RowList::mouseDoubleClick (const juce::MouseEvent& e)
 
 void RowList::mouseMove (const juce::MouseEvent& e)
 {
-    const int row = rowAt (e.position.y);
+    const bool edge = e.position.x >= (float) (getWidth() - kEdge);
+    if (edge != overEdge)
+    {
+        overEdge = edge;
+        setMouseCursor (edge ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
+        repaint();
+    }
+    const int row = edge ? -1 : rowAt (e.position.y);
     if (row != hoverRow)
     {
         hoverRow = row;
         if (onHover) onHover (row);
+        preListen (row);
+        repaint();
+    }
+}
+
+void RowList::mouseDrag (const juce::MouseEvent& e)
+{
+    if (draggingEdge && onWidthDrag) onWidthDrag (dragStartWidth + e.getDistanceFromDragStartX());
+}
+
+void RowList::mouseUp (const juce::MouseEvent&)
+{
+    if (draggingEdge)
+    {
+        draggingEdge = false;
+        if (onWidthDragEnd) onWidthDragEnd();
         repaint();
     }
 }
 
 void RowList::mouseExit (const juce::MouseEvent&)
 {
+    if (draggingEdge) return;
+    overEdge = false;
+    setMouseCursor (juce::MouseCursor::NormalCursor);
     hoverRow = -1;
     if (onHover) onHover (-1);
     repaint();

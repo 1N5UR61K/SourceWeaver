@@ -47,7 +47,7 @@ A 32 × 32 grid sample sequencer. Columns = time (32 steps = 2 bars at 1/16), ro
   right) and **Repeat × N**. Drag a selected step to change volume/pan of all selected steps (Alt = pitch).
   Shortcuts: Ctrl+C / X / V / D / A, Delete, Esc. Right-click for a menu.
 - **Move**: drag to slide the selection, or the whole grid when nothing is selected. Ctrl = one row,
-  Ctrl+Shift = one column. Everything wraps around. Arrow keys move by one step.
+  Ctrl+Shift = one column. Everything wraps around. Ctrl + arrow keys move by one step.
 - **Function**: Mirror, Flip, Rotate 90°, Shuffle rows/columns, Random switch (steps trade places with each other:
   the rhythm stays, which sound plays when gets shuffled).
 - **Several sounds at once**: Ctrl-click or Shift-click row names, then any setting you change in the Sound panel
@@ -136,6 +136,22 @@ A 32 × 32 grid sample sequencer. Columns = time (32 steps = 2 bars at 1/16), ro
 - **In a DAW**: route Sourceweaver's MIDI output to another instrument track (how depends on the DAW).
 - **Standalone**: choose the MIDI output (your synth / interface) under **Options → Audio/MIDI Settings**.
 - Clicking a MIDI row's name plays its note. Double-click (or right-click → Load sample) to put a sample there.
+
+## Keyboard, pre-listen, scales, ASIO (after testing, 2026-12-02)
+- **Arrow keys**: Up / Down choose the row (the row list and Sound panel follow), Left / Right the step. A brass
+  frame shows where you are. **Enter** adds a step there or removes it, **Delete** removes it.
+  **Shift + arrows** select cells, **Ctrl + arrows** move the selected steps (with the Move tool and nothing
+  selected, the whole grid).
+- **Pre-listen** (button above the row names): when it's on, moving the mouse over a name, or going through the
+  rows with Up / Down, plays that sample (or the MIDI row's note).
+- **Row names**: wider by default, and you can **drag the right edge** of the list to make it wider or narrower
+  (remembered). Hovering a name shows it in full.
+- **Generate → Scales**: pick a scale (the same 38 as Recursive) and a root. Only rows whose note is in the scale
+  get steps. Patterns: wandering melody, arpeggio up / down / up-and-down, random notes, chords (1-3-5), or fill
+  every scale row. Each row's note is its MIDI note (Sound panel, or **Note layout...**).
+- **ASIO** (Windows standalone app): **Options → Audio/MIDI Settings → Audio device type → ASIO**, then pick your
+  interface. The VST3 uses whatever driver your DAW uses.
+- The logo is now the glyph shared with Recursive.
 
 Not in yet: Strata FX (Phase 8). See `PLAN.md`, section 13.
 

@@ -5,7 +5,7 @@
 namespace
 {
 constexpr int kPatternBar = 32;
-constexpr int kTopBar = 54, kToolBar = 50, kStatusBar = 28, kRowListWidth = 168, kMargin = 10, kSoundPanelWidth = 290;
+constexpr int kTopBar = 54, kToolBar = 50, kStatusBar = 28, kRowListWidth = 240, kMargin = 10, kSoundPanelWidth = 290;
 constexpr int kCaption = 14;   // the small spaced-capitals caption above each group of controls
 
 void styleLabel (juce::Label& l, const juce::String& text)
@@ -127,6 +127,13 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
     guideButton.onClick = [this] { grid.setGuide (guideButton.getToggleState()); };
     addAndMakeVisible (guideButton);
 
+    preListenButton.setClickingTogglesState (true);
+    preListenButton.setToggleState (proc.getPreListen(), juce::dontSendNotification);
+    preListenButton.setTooltip ("Pre-listen: hear each sample (or MIDI row) as soon as the mouse moves over its name,\n"
+                                "or as you go through the rows with the Up / Down arrow keys.");
+    preListenButton.onClick = [this] { proc.setPreListen (preListenButton.getToggleState()); };
+    addAndMakeVisible (preListenButton);
+
     styleLabel (quantizeLabel, "Grid");
     addAndMakeVisible (quantizeLabel);
     for (int i = 0; i < src::getNumNoteLengths(); ++i)
@@ -185,7 +192,7 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
     addAndMakeVisible (sourceButton);
 
     generateButton.setTooltip ("Generate steps: drum patterns, Euclidean rhythms, Fibonacci / golden ratio,\n"
-                               "random walks, density, cellular automata, 'learn from this' and polymeters.\n"
+                               "random walks, density, cellular automata, 'learn from this', polymeters and scales.\n"
                                "They write into the selection or the chosen rows, live, as one Undo step.");
     generateButton.onClick = [this] { showGenerateMenu(); };
     addAndMakeVisible (generateButton);
@@ -358,12 +365,29 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
     //--- grid + rows ----------------------------------------------------------
     rowList.onLoadRequest = [this] (int row) { chooseFileForRow (row); };
     rowList.onHover = [this] (int row) { setHoverText (row, -1); };
-    rowList.onSelect = [this] (int row) { soundPanel.setSlots (row, rowList.getSelectedRows()); };
+    rowList.onSelect = [this] (int row)
+    {
+        soundPanel.setSlots (row, rowList.getSelectedRows());
+        grid.setCursor (row, grid.getCursorCol());
+    };
+    rowList.onWidthDrag = [this] (int w) { proc.setRowListWidth (w); resized(); repaint(); };
+    rowList.onWidthDragEnd = [this] { proc.saveWindowPreferences(); };
     addAndMakeVisible (rowList);
     addAndMakeVisible (soundPanel);
 
     grid.onHover = [this] (int row, int col) { setHoverText (row, col); };
     grid.onEdited = [this] { updateUndoButtons(); };
+    grid.onCursorMoved = [this] (int row, int col)
+    {
+        // Up / Down: the row becomes the selected one (settings on the right), and Pre-listen plays it.
+        if (row != rowList.getSelectedRow() || rowList.getSelectedRows().size() > 1)
+        {
+            rowList.setSelectedRow (row);
+            soundPanel.setSlots (row, rowList.getSelectedRows());
+            rowList.preListen (row);
+        }
+        setHoverText (row, col);
+    };
     grid.onSelectionChanged = [this] { updateSelectButtons(); setHoverText (-1, -1); };
     grid.onCellDialog = [this] (int row, int col, juce::Rectangle<int> cellArea)
     {
@@ -559,14 +583,23 @@ void SourceweaverEditor::resized()
 
     area.removeFromBottom (kStatusBar);
     soundPanel.setBounds (area.removeFromRight (kSoundPanelWidth));
+    // The names get the room the square grid doesn't need (or the width dragged by hand).
+    int rowsWidth;
+    {
+        const int w = area.getWidth() - 2 * kMargin, h = area.getHeight() - kPatternBar - 2 * kMargin;
+        rowsWidth = proc.getRowListWidth() > 0 ? proc.getRowListWidth() : juce::jlimit (kRowListWidth, 320, w - h);
+        rowsWidth = juce::jlimit (kRowListWidth, juce::jmax (kRowListWidth, w - 320), rowsWidth);
+    }
     {
         auto pb = area.removeFromTop (kPatternBar).reduced (kMargin, 3);
-        brandArea = pb.removeFromLeft (kRowListWidth - 62).withTrimmedTop (1);
+        auto left = pb.removeFromLeft (rowsWidth - 62);
+        brandArea = left.removeFromLeft (96).withTrimmedTop (1);
+        preListenButton.setBounds (left.reduced (4, 2).withWidth (juce::jmin (left.getWidth() - 8, 84)));
         patternStrip.setBounds (pb);
     }
     area.reduce (kMargin, kMargin);
-    auto rows = area.removeFromLeft (kRowListWidth);
-    grid.setBounds (area);
+    auto rows = area.removeFromLeft (rowsWidth);
+    grid.setBounds (area.removeFromLeft (juce::jmin (area.getWidth(), area.getHeight())));
 
     // Line the sample names up with the grid's rows.
     const auto gridCell0 = grid.getCellBounds (0, 0);
@@ -602,17 +635,30 @@ bool SourceweaverEditor::keyPressed (const juce::KeyPress& key)
             default: break;
         }
     }
-    if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey) { grid.deleteSelection(); return true; }
-    if (key == juce::KeyPress::escapeKey) { grid.clearSelection(); return true; }
-
-    // Arrow keys move the selection (or, with the Move tool and nothing selected, the whole grid).
-    const bool canNudge = grid.getSelection().any() || grid.getTool() == GridView::Tool::move;
-    if (canNudge)
+    if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
     {
-        if (key.isKeyCode (juce::KeyPress::leftKey))  { grid.nudge (0, -1); return true; }
-        if (key.isKeyCode (juce::KeyPress::rightKey)) { grid.nudge (0, 1);  return true; }
-        if (key.isKeyCode (juce::KeyPress::upKey))    { grid.nudge (-1, 0); return true; }
-        if (key.isKeyCode (juce::KeyPress::downKey))  { grid.nudge (1, 0);  return true; }
+        if (grid.getSelection().any()) grid.deleteSelection(); else grid.deleteAtCursor();
+        return true;
+    }
+    if (key == juce::KeyPress::escapeKey) { grid.clearSelection(); return true; }
+    if (key.isKeyCode (juce::KeyPress::returnKey)) { grid.toggleAtCursor(); return true; }
+
+    // Arrow keys: Up / Down pick the row, Left / Right the column (the cursor on the grid).
+    // Shift + arrows select cells, Ctrl + arrows move the selected steps (or, with the Move tool, the whole grid).
+    int dRow = 0, dCol = 0;
+    if (key.isKeyCode (juce::KeyPress::leftKey))  dCol = -1;
+    if (key.isKeyCode (juce::KeyPress::rightKey)) dCol = 1;
+    if (key.isKeyCode (juce::KeyPress::upKey))    dRow = -1;
+    if (key.isKeyCode (juce::KeyPress::downKey))  dRow = 1;
+    if (dRow != 0 || dCol != 0)
+    {
+        if (mods.isCommandDown())
+        {
+            if (grid.getSelection().any() || grid.getTool() == GridView::Tool::move) grid.nudge (dRow, dCol);
+        }
+        else
+            grid.moveCursor (dRow, dCol, mods.isShiftDown());
+        return true;
     }
     return false;
 }
@@ -688,11 +734,11 @@ void SourceweaverEditor::showGenerateMenu()
     const std::pair<K, const char*> items[] = {
         { K::drum, "Drum pattern..." }, { K::euclidean, "Euclidean rhythm..." }, { K::fibonacci, "Fibonacci / golden ratio..." },
         { K::randomWalk, "Random walk..." }, { K::density, "Density..." }, { K::automaton, "Cellular automaton..." },
-        { K::markov, "Learn from this (Markov)..." }, { K::polymeter, "Polymeter..." } };
+        { K::markov, "Learn from this (Markov)..." }, { K::polymeter, "Polymeter..." }, { K::scales, "Scales..." } };
     for (auto& [k, name] : items)
     {
         m.addItem (1 + (int) k, name);
-        if (k == K::drum) m.addSeparator();
+        if (k == K::drum || k == K::polymeter) m.addSeparator();
     }
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&generateButton),
                      [safe = juce::Component::SafePointer<SourceweaverEditor> (this)] (int r)

@@ -325,3 +325,9 @@ All generators are deterministic per seed, with a "Roll" button for a new one (s
       time-stretcher (Independent mode) uses Signalsmith's "cheaper" setting, and at 88.2/96 kHz at most 12
       notes use it at once (24 at 44.1/48 kHz); extra notes fall back to Tape. Drawing the whole window takes
       ~19 ms in plain software (faster on screen, where JUCE 8 uses the graphics card), and only changed parts redraw.
+20. After the owner's first tests (2026-12-02): logo = the glyph shared with Recursive (stem into a downward
+    triangle with a hook). Arrow keys move a cursor (rows / steps), Enter toggles a step, Shift + arrows select,
+    Ctrl + arrows move steps. Pre-listen toggle on the row names. Row-name list is wider and can be dragged wider.
+    New generator **Scales** (Recursive's 38 scales, `core/include/source/Scales.h`, append-only) fills only rows
+    whose MIDI note is in the scale. ASIO is on in the Windows standalone (`JUCE_ASIO=1`, using the ASIO SDK
+    files bundled with JUCE 8, GPLv3, compatible with JUCE's AGPLv3 open-source licence).

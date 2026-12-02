@@ -1,5 +1,6 @@
 #include "ToolPanels.h"
 #include "Look.h"
+#include "source/Scales.h"
 
 namespace
 {
@@ -328,6 +329,7 @@ juce::String GeneratorPanel::titleFor (src::GenKind k)
         case src::GenKind::automaton:  return "Cellular automaton";
         case src::GenKind::markov:     return "Learn from this (Markov)";
         case src::GenKind::polymeter:  return "Polymeter";
+        case src::GenKind::scales:     return "Scales";
     }
     return {};
 }
@@ -360,7 +362,7 @@ GeneratorPanel::GeneratorPanel (SourceweaverProcessor& p, src::GenKind k, src::G
     whereBox.addItem ("Selected rows (" + juce::String ((int) targets.selectedRows.size()) + ")", 2);
     whereBox.addItem ("All rows with sounds", 3);
     whereBox.addItem ("Every row", 4);
-    const bool twoD = kind == src::GenKind::drum || kind == src::GenKind::randomWalk || kind == src::GenKind::automaton;
+    const bool twoD = kind == src::GenKind::drum || kind == src::GenKind::randomWalk || kind == src::GenKind::automaton || kind == src::GenKind::scales;
     whereBox.setSelectedId (targets.hasSelection ? 1 : twoD ? 3 : 2, juce::dontSendNotification);
     whereBox.setTooltip ("Where the steps go. Rows and 'all' use the whole pattern length.\n"
                          "Everything else in the grid stays as it is.");
@@ -505,6 +507,28 @@ void GeneratorPanel::build()
             addNum ("Length", "Loop length of the first row.", s.pLength, 1, src::kNumSteps, " steps");
             addNum ("Added per row", "Added to the length on each next row.", s.pSpread, -4, 8);
             break;
+        case src::GenKind::scales:
+        {
+            hint.setText ("Pick a scale: only the rows whose note is in it get steps, the others are left empty.\n"
+                          "Each row's note is its MIDI note (set on the right, or with Note layout...).",
+                          juce::dontSendNotification);
+            juce::StringArray scaleNames;
+            for (int i = 0; i < src::Scales::count(); ++i) scaleNames.add (src::Scales::name (i));
+            addChoice ("Scale", "The scale. Only rows playing one of its notes are filled.", scaleNames, s.scScale);
+            addChoice ("Root", "The key the scale starts on.",
+                       { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, s.scRoot);
+            juce::StringArray patterns;
+            for (int i = 0; i < src::kNumScalePatterns; ++i) patterns.add (src::scalePatternName (i));
+            addChoice ("Pattern", "How the notes of the scale are played:\n"
+                                  "a wandering melody, arpeggios, random notes, chords, or every scale row filled.",
+                       patterns, s.scPattern);
+            addPct ("Density", "How many of the steps play.", s.scDensity);
+            addNum ("Jump", "Melody and chords: the largest move from one note to the next.\n"
+                            "Arpeggios: how many scale notes each step climbs.", s.scJump, 1, 7, " notes",
+                    [this] { return settings.scPattern != 4 && settings.scPattern != 6; });
+            addPct ("Humanize", "Small random volume changes on every step.", s.humanize);
+            break;
+        }
     }
 
     for (auto& c : choiceSpecs)
@@ -560,6 +584,7 @@ src::GenTarget GeneratorPanel::currentTarget() const
         case 3: t.rows = targets.soundRows; break;
         default: for (int r = 0; r < src::kNumRows; ++r) t.rows.push_back (r); break;
     }
+    for (int r = 0; r < src::kNumRows; ++r) t.rowNotes.push_back (proc.getRowMidi (r).note);
     return t;
 }
 
@@ -592,6 +617,15 @@ void GeneratorPanel::apply()
                 used.add (juce::String (src::drumRoleName (role)) + " " + juce::String (r + 1));
         }
         text = "Rows: " + used.joinIntoString (", ") + (used.size() >= 8 ? " ..." : "");
+    }
+    if (text.isEmpty() && kind == src::GenKind::scales)
+    {
+        const auto inScale = src::rowsInScale (settings, target);
+        juce::StringArray notes;
+        for (int r : inScale)
+            if (notes.size() < 10) notes.add (SourceweaverProcessor::noteName (proc.getRowMidi (r).note));
+        text = juce::String ((int) inScale.size()) + " of " + juce::String ((int) target.rows.size()) + " rows are in the scale: "
+             + notes.joinIntoString (" ") + (inScale.size() > 10 ? " ..." : "");
     }
     note.setText (text, juce::dontSendNotification);
 }

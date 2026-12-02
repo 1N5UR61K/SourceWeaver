@@ -35,7 +35,11 @@ constexpr int kNumDrumStyles = 8;
 const char* drumStyleName (int style);        // "Basic / Breaks", "House / Techno", ...
 
 //==============================================================================
-enum class GenKind { drum, euclidean, fibonacci, randomWalk, density, automaton, markov, polymeter };
+enum class GenKind { drum, euclidean, fibonacci, randomWalk, density, automaton, markov, polymeter, scales };
+
+/** Scales generator patterns. */
+constexpr int kNumScalePatterns = 7;
+const char* scalePatternName (int);   // "Melody (walk)", "Arpeggio up", ...
 
 struct GenSettings
 {
@@ -76,6 +80,13 @@ struct GenSettings
     int pLength = 5;                // loop length of the first row
     int pSpread = 1;                // added per row (5, 6, 7 ...)
 
+    // Scales: only rows whose note is in the scale get steps
+    int   scScale = 1;              // index into Scales (1 = Minor)
+    int   scRoot = 0;               // 0 = C ... 11 = B
+    int   scPattern = 0;            // see scalePatternName
+    float scDensity = 0.75f;        // share of the steps that play
+    int   scJump = 2;               // melody: largest move, in scale notes
+
     // Drum pattern
     int   drStyle = -1;             // -1 = any style
     bool  drAnyRows = false;        // false = only rows with a drum role; true = any target rows, in order
@@ -93,7 +104,12 @@ struct GenTarget
 {
     std::vector<int> rows;
     int col = 0, cols = kNumSteps;
+    /** The MIDI note of each row (kNumRows entries) for the Scales generator. Empty = 36 + row. */
+    std::vector<int> rowNotes;
 };
+
+/** Scales generator: the target rows whose note is in the scale (lowest note first). */
+std::vector<int> rowsInScale (const GenSettings&, const GenTarget&);
 
 /** Writes the generated steps into `grid` (a copy of `base` with the target rows/columns replaced).
     `tmpl` is the look of a new step (volume, pan, pitch). `roles` (drum generator only, kNumRows

@@ -124,6 +124,13 @@ public:
 
     void auditionSlot (int slot) { engine.audition (slot, 0.8f, 0.0f, 0.0f); }
 
+    /** Window preferences (kept between sessions, not saved in projects). */
+    bool getPreListen() const          { return preListen; }
+    void setPreListen (bool on)        { preListen = on; savePreferences(); }
+    int  getRowListWidth() const       { return rowListWidth; }
+    void setRowListWidth (int w)       { rowListWidth = w <= 0 ? 0 : juce::jlimit (160, 520, w); }   // 0 = automatic
+    void saveWindowPreferences()       { savePreferences(); }
+
     //--- MIDI sequencer: rows without a sample (or set to MIDI) send notes ----------
     static src::RowMidi defaultRowMidi (int row) { src::RowMidi m; m.note = 36 + row; return m; }
     src::RowMidi getRowMidi (int row) const          { return engine.getRowMidi (row); }
@@ -218,6 +225,8 @@ private:
     std::atomic<int>  midiRowMode { 0 }, midiLowestNote { 36 }, midiBank { 0 };
     std::atomic<bool> midiVelocity { true }, recordNotes { false };
     std::atomic<int>  midiCcVolume { 16 }, midiCcPan { 17 }, midiCcPitch { 18 };
+    bool preListen = false;
+    int  rowListWidth = 0;   // 0 = automatic
 
     struct CCEvent { uint8_t channel, cc, value; };
     struct RecordedNote { int pattern, row, col; src::CellValue previous; };

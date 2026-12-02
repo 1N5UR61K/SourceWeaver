@@ -488,7 +488,7 @@ int main (int argc, char** argv)
         // Every generator opens and writes something without trouble.
         bool allWrite = true;
         juce::String which;
-        for (int k = 0; k <= (int) src::GenKind::polymeter; ++k)
+        for (int k = 0; k <= (int) src::GenKind::scales; ++k)
         {
             pat.clear();
             for (int c = 0; c < 32; c += 4) pat.set (1, c, src::CellValue { true, 0.7f });   // something for Markov to learn
@@ -513,7 +513,7 @@ int main (int argc, char** argv)
             h.undo();
             allWrite = allWrite && pat.capture() == start;
         }
-        check (allWrite, "generators: all 8 write steps and undo cleanly " + which);
+        check (allWrite, "generators: all 9 write steps and undo cleanly " + which);
         proc.newProject();
     }
 
@@ -847,6 +847,49 @@ int main (int argc, char** argv)
             juce::FileOutputStream os (pf);
             png.writeImageToStream (img, os);
         }
+        proc.newProject();
+    }
+
+    // 12. Keyboard: arrows move a cursor over rows and columns, Enter adds / removes a step.
+    {
+        proc.newProject();
+        auto& pat = proc.getEngine().getPattern();
+        std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
+        ed->setSize (1220, 800);
+        auto& se = dynamic_cast<SourceweaverEditor&> (*ed);
+        auto& grid = se.getGrid();
+        using KP = juce::KeyPress;
+        se.keyPressed (KP (KP::downKey));    // first press: shows the cursor at row 1, step 1
+        se.keyPressed (KP (KP::downKey));
+        se.keyPressed (KP (KP::downKey));
+        se.keyPressed (KP (KP::rightKey));
+        check (grid.isCursorShown() && grid.getCursorRow() == 2 && grid.getCursorCol() == 1 && se.getRowList().getSelectedRow() == 2,
+               "keys: Up / Down move through the rows (the row list follows), Left / Right through the steps");
+        se.keyPressed (KP (KP::returnKey));
+        const bool added = pat.get (2, 1).active;
+        se.keyPressed (KP (KP::returnKey));
+        check (added && ! pat.get (2, 1).active, "keys: Enter adds a step at the cursor, and removes it again");
+        se.keyPressed (KP (KP::rightKey, juce::ModifierKeys::shiftModifier, 0));
+        se.keyPressed (KP (KP::downKey, juce::ModifierKeys::shiftModifier, 0));
+        const auto b = grid.getSelection().bounds();
+        check (b.row == 2 && b.col == 1 && b.rows == 2 && b.cols == 2, "keys: Shift + arrows select cells");
+        pat.set (3, 2, { true, 0.8f });
+        se.keyPressed (KP (KP::rightKey, juce::ModifierKeys::commandModifier, 0));
+        check (pat.get (3, 3).active && ! pat.get (3, 2).active, "keys: Ctrl + arrows move the selected steps");
+        se.keyPressed (KP (KP::escapeKey));
+        for (int i = 0; i < 40; ++i) se.keyPressed (KP (KP::upKey));
+        check (grid.getCursorRow() == 0, "keys: the cursor stops at the top row");
+
+        // Pre-listen and the row-name width are window preferences.
+        const bool wasPre = proc.getPreListen();
+        const int wasWidth = proc.getRowListWidth();
+        proc.setRowListWidth (400);
+        se.resized();
+        const int wide = se.getRowList().getWidth();
+        proc.setRowListWidth (wasWidth);
+        se.resized();
+        check (wide == 400 && se.getRowList().getWidth() >= 240, "row names: the list can be made wider");
+        proc.setPreListen (wasPre);
         proc.newProject();
     }
 

@@ -19,6 +19,8 @@ public:
     std::function<void (int)> onLoadRequest;   // "Load sample..." for a row
     std::function<void (int)> onHover;         // row under the mouse, or -1
     std::function<void (int)> onSelect;        // selection changed; the row passed is the main one shown
+    std::function<void (int)> onWidthDrag;     // dragging the right edge: the new width wanted
+    std::function<void()>     onWidthDragEnd;
 
     /** Selects just this row. */
     void setSelectedRow (int row);
@@ -32,11 +34,21 @@ public:
     void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    juce::String getTooltip() override;
+
+    /** Plays the row's sample (or MIDI note) if Pre-listen is on. */
+    void preListen (int row);
+    static constexpr int kEdge = 6;   // the draggable right edge
 
 private:
     SourceweaverProcessor& proc;
     float top = 0.0f, cell = 10.0f;
     int hoverRow = -1;
+    bool overEdge = false, draggingEdge = false;
+    int dragStartWidth = 0;
+    juce::String generalTip;
     int selectedRow = 0;
     std::array<bool, src::kNumRows> selected { true };
 };

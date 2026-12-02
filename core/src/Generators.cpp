@@ -1,5 +1,6 @@
 #include "source/Generators.h"
 #include "source/Timing.h"
+#include "source/Scales.h"
 
 #include <algorithm>
 #include <cctype>
@@ -287,6 +288,92 @@ void genPolymeter (const GenSettings& s, CellGrid& g, const CellGrid& base, cons
         for (int c = 0; c < t.cols; ++c)
             g[(size_t) cellIndex (row, t.col + c)] = loop[(size_t) (c % len)];
     }
+}
+
+//==============================================================================
+// Scales: steps only on the rows whose note is in the scale, lowest note = index 0.
+std::string genScales (const GenSettings& s, CellGrid& g, const GenTarget& t, const CellValue& tmpl, Rng& rng)
+{
+    const auto rows = rowsInScale (s, t);
+    const int n = (int) rows.size();
+    if (n == 0) return "No row plays a note of this scale. Try another root or scale, or set the rows' notes.";
+
+    auto put = [&] (int index, int c) { g[(size_t) cellIndex (rows[(size_t) index], t.col + c)] = makeCell (tmpl, s.humanize, rng); };
+    auto plays = [&] (int c) { return hashUnit (s.seed ^ 0x5ca1u, 7u, (uint32_t) c) < s.scDensity; };
+    const int jump = std::clamp (s.scJump, 1, 12);
+
+    switch (std::clamp (s.scPattern, 0, kNumScalePatterns - 1))
+    {
+        case 0:   // melody: wanders up and down the scale
+        {
+            int pos = rng.below (n);
+            for (int c = 0; c < t.cols; ++c)
+            {
+                if (plays (c)) put (pos, c);
+                if (n > 1)
+                {
+                    pos += rng.below (2 * jump + 1) - jump;
+                    for (int i = 0; i < 4 && (pos < 0 || pos > n - 1); ++i) pos = pos < 0 ? -pos : 2 * (n - 1) - pos;
+                    pos = std::clamp (pos, 0, n - 1);
+                }
+            }
+            break;
+        }
+        case 1:   // arpeggio up
+        case 2:   // arpeggio down
+        case 3:   // up and down
+        {
+            // Climbs in steps of `jump` scale notes over a span of a few octaves' worth of rows.
+            const int span = std::max (1, std::min (n, 1 + jump * 3));
+            const int start = rng.below (std::max (1, n - span + 1));
+            int k = 0;
+            for (int c = 0; c < t.cols; ++c)
+            {
+                if (! plays (c)) continue;
+                int idx;
+                if (s.scPattern == 3)
+                {
+                    const int period = std::max (1, 2 * (span - 1));
+                    const int p = (k * jump) % period;
+                    idx = span <= 1 ? 0 : (p < span ? p : period - p);
+                }
+                else
+                {
+                    idx = (k * jump) % span;
+                    if (s.scPattern == 2) idx = span - 1 - idx;
+                }
+                put (std::clamp (start + idx, 0, n - 1), c);
+                ++k;
+            }
+            break;
+        }
+        case 4:   // random notes from the scale
+            for (int c = 0; c < t.cols; ++c)
+                if (plays (c)) put (rng.below (n), c);
+            break;
+        case 5:   // chords: root + third + fifth of the scale, the root moving by the jump
+        {
+            int root = rng.below (std::max (1, n - 4));
+            for (int c = 0; c < t.cols; ++c)
+            {
+                if (! plays (c)) continue;
+                for (int k = 0; k < 3; ++k)
+                    if (root + 2 * k < n) put (root + 2 * k, c);
+                if (c % 4 == 3)   // a new chord each beat
+                {
+                    root += rng.below (2 * jump + 1) - jump;
+                    root = std::clamp (root, 0, std::max (0, n - 5));
+                }
+            }
+            break;
+        }
+        default:  // fill: every scale row on its own, like the Density generator
+            for (int k = 0; k < n; ++k)
+                for (int c = 0; c < t.cols; ++c)
+                    if (hashUnit (s.seed, (uint32_t) rows[(size_t) k], (uint32_t) c) < s.scDensity * 0.5f) put (k, c);
+            break;
+    }
+    return {};
 }
 
 //==============================================================================
@@ -680,7 +767,30 @@ std::string generate (GenKind kind, const GenSettings& s, CellGrid& grid, const 
         case GenKind::automaton:  genAutomaton (s, grid, t, tmpl, rng); break;
         case GenKind::markov:     genMarkov (s, grid, base, t, tmpl, rng); break;
         case GenKind::polymeter:  genPolymeter (s, grid, base, t, tmpl, rng); break;
+        case GenKind::scales:     return genScales (s, grid, t, tmpl, rng);
     }
     return {};
+}
+
+const char* scalePatternName (int i)
+{
+    static const char* names[kNumScalePatterns] = { "Melody (wanders)", "Arpeggio up", "Arpeggio down", "Up and down",
+                                                    "Random notes", "Chords (1-3-5)", "Fill the scale rows" };
+    return i >= 0 && i < kNumScalePatterns ? names[i] : "";
+}
+
+std::vector<int> rowsInScale (const GenSettings& s, const GenTarget& t)
+{
+    std::vector<std::pair<int, int>> byNote;   // (note, row)
+    for (int r : t.rows)
+    {
+        if (r < 0 || r >= kNumRows) continue;
+        const int note = (int) t.rowNotes.size() == kNumRows ? t.rowNotes[(size_t) r] : 36 + r;
+        if (Scales::contains (s.scScale, s.scRoot, note)) byNote.push_back ({ note, r });
+    }
+    std::stable_sort (byNote.begin(), byNote.end(), [] (auto& a, auto& b) { return a.first < b.first; });
+    std::vector<int> rows;
+    for (auto& [note, r] : byNote) rows.push_back (r);
+    return rows;
 }
 } // namespace src

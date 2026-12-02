@@ -41,7 +41,9 @@ target_compile_definitions(Sourceweaver PUBLIC
   JUCE_WEB_BROWSER=0
   JUCE_USE_CURL=0
   JUCE_VST3_CAN_REPLACE_VST2=0
-  JUCE_DISPLAY_SPLASH_SCREEN=0)
+  JUCE_DISPLAY_SPLASH_SCREEN=0
+  # ASIO (Windows standalone): uses the ASIO SDK files that come with JUCE (Steinberg, GPLv3).
+  JUCE_ASIO=1)
 
 target_link_libraries(Sourceweaver
   PRIVATE

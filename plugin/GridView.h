@@ -60,6 +60,19 @@ public:
     /** After each edit (so the window can refresh Undo/Redo). */
     std::function<void()> onEdited;
     std::function<void()> onSelectionChanged;
+    /** Keyboard cursor (arrow keys). Up / Down change the row, Left / Right the column. */
+    void moveCursor (int dRow, int dCol, bool extendSelection);
+    void setCursor (int row, int col);
+    int  getCursorRow() const { return cursorRow; }
+    int  getCursorCol() const { return cursorCol; }
+    bool isCursorShown() const { return cursorShown; }
+    /** Enter: adds a step at the cursor, or removes the one there (one undo step). */
+    void toggleAtCursor();
+    /** Delete with nothing selected: removes the step at the cursor. */
+    void deleteAtCursor();
+    /** The cursor moved to (row, column). */
+    std::function<void (int, int)> onCursorMoved;
+
     /** Ctrl-click on a cell. */
     std::function<void (int, int, juce::Rectangle<int>)> onCellDialog;
 
@@ -122,6 +135,8 @@ private:
     src::Clip clipboard;
 
     int hoverRow = -1, hoverCol = -1;
+    int cursorRow = 0, cursorCol = 0, cursorAnchorRow = -1, cursorAnchorCol = -1;
+    bool cursorShown = false;
     int lastPlayhead = -1;
     std::array<float, src::kNumRows * src::kNumSteps> flash {};
     juce::Random random;

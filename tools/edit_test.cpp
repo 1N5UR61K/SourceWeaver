@@ -2,6 +2,7 @@
 #include "source/Generators.h"
 #include "source/PatternTools.h"
 #include "source/Timing.h"
+#include "source/Scales.h"
 
 #include <algorithm>
 #include <cmath>
@@ -455,6 +456,41 @@ int main()
         for (int c = 5; c < 32; ++c) poly = poly && active (g, 9, c) == active (g, 9, c - 5);
         check (poly && active (g, 8, 0) && active (g, 8, 3) && active (g, 9, 2) && active (g, 9, 7),
                "polymeter: each row loops its own first 3, 5 ... steps");
+
+        // Scales: only rows whose note is in the scale get steps.
+        {
+            GenTarget all32 { {}, 0, 32 };
+            for (int r = 0; r < kNumRows; ++r) all32.rows.push_back (r);   // notes 36 (C1) .. 67 (G3)
+            s = {}; s.scScale = 0; s.scRoot = 0; s.scDensity = 1.0f;         // C major
+            const auto inC = rowsInScale (s, all32);
+            check (inC.size() == 19 && inC.front() == 0 && inC[1] == 2 && inC[2] == 4 && inC[3] == 5,
+                   "scales: 19 of the 32 rows (C1..G3) are in C major, lowest note first");
+            bool onlyScale = true, wrote = true;
+            for (int p = 0; p < kNumScalePatterns; ++p)
+            {
+                s.scPattern = p; s.seed = 11u + (uint32_t) p;
+                generate (GenKind::scales, s, g, base, all32, tmpl, getDefaultQuantizeIndex());
+                int n = 0;
+                for (int r = 0; r < kNumRows; ++r)
+                    for (int c = 0; c < kNumSteps; ++c)
+                        if (active (g, r, c)) { ++n; onlyScale = onlyScale && Scales::contains (0, 0, 36 + r); }
+                wrote = wrote && n > 0;
+            }
+            check (onlyScale && wrote, "scales: every pattern writes steps, all on rows in the scale (row 21 of the base cleared)");
+
+            // Rows with their own notes: D minor pentatonic picks D, F, G, A, C.
+            s = {}; s.scScale = 3; s.scRoot = 2; s.scPattern = 6; s.scDensity = 1.0f;
+            GenTarget custom { { 0, 1, 2, 3, 4, 5 }, 0, 16 };
+            custom.rowNotes.assign (kNumRows, 0);
+            const int notes[] = { 62, 63, 65, 66, 69, 72 };   // D, D#, F, F#, A, C
+            for (int r = 0; r < 6; ++r) custom.rowNotes[(size_t) r] = notes[r];
+            const auto inD = rowsInScale (s, custom);
+            check (inD == std::vector<int> { 0, 2, 4, 5 }, "scales: uses each row's own MIDI note (D minor pentatonic)");
+            s.scScale = 7;   // chromatic but no rows: nothing to write
+            GenTarget none0 { {}, 0, 16 };
+            check (! generate (GenKind::scales, s, g, base, none0, tmpl, getDefaultQuantizeIndex()).empty(),
+                   "scales: says so when there is nothing to write into");
+        }
 
         // Drum roles from file names.
         check (guessDrumRole ("BD_909 hard") == DrumRole::kick && guessDrumRole ("Snare Tight") == DrumRole::snare

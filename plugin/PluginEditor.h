@@ -102,6 +102,7 @@ public:
     void filesDropped (const juce::StringArray& files, int x, int y) override;
 
     GridView& getGrid() { return grid; }   // for the headless test
+    RowList& getRowList() { return rowList; }   // for the headless test
 
 private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
@@ -136,6 +137,7 @@ private:
     juce::TextButton playButton { "Play" };
     juce::TextButton undoButton { "Undo" }, redoButton { "Redo" };
     juce::TextButton guideButton { "Guide" };
+    juce::TextButton preListenButton { "Pre-listen" };
     juce::Label quantizeLabel, tempoLabel, volumeLabel;
     juce::ComboBox quantize;
     NumberBox tempo { src::kMinTempo, src::kMaxTempo, 0.5, 0.02 };
