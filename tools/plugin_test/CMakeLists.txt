@@ -18,4 +18,4 @@ target_compile_definitions(SourceweaverPluginTest PRIVATE
   JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1 JUCE_MODAL_LOOPS_PERMITTED=1
   JucePlugin_Name="Sourceweaver" JucePlugin_VersionString="0.0.0")
 target_link_libraries(SourceweaverPluginTest PRIVATE
-  source_core recursive_core juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+  source_core recursive_core juce::juce_audio_utils juce::juce_recommended_config_flags)

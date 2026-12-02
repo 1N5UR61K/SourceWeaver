@@ -4,7 +4,8 @@
 #include <functional>
 #include <vector>
 #include <juce_gui_basics/juce_gui_basics.h>
-#include <juce_dsp/juce_dsp.h>
+#include <complex>
+#include <juce_audio_basics/juce_audio_basics.h>   // juce::Decibels   // (Sourceweaver: its own small FFT instead of juce_dsp, which does not compile here on macOS)
 #include "common/scope_tap.h"
 #include "modules/glitch.h"
 
@@ -54,8 +55,8 @@ class SpectrumView : public Visual {
   const mmfx::ScopeTap& tap;
   std::function<double()> sampleRate;
   juce::String caption;
-  juce::dsp::FFT fft { kOrder };
-  juce::dsp::WindowingFunction<float> window { size_t(kN), juce::dsp::WindowingFunction<float>::hann };
+  std::vector<std::complex<float>> bins;
+  std::vector<float> hann;
   std::vector<float> data, smooth;
 };
 

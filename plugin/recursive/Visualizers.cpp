@@ -71,13 +71,44 @@ void ScopeView::draw(juce::Graphics& g, juce::Rectangle<float> a) {
 
 SpectrumView::SpectrumView(const mmfx::ScopeTap& t, std::function<double()> sr, juce::Colour c, juce::String cap)
     : Visual(c), tap(t), sampleRate(std::move(sr)), caption(std::move(cap)),
-      data(size_t(kN) * 2, 0.0f), smooth(size_t(kN) / 2, -120.0f) {}
+      data(size_t(kN) * 2, 0.0f), smooth(size_t(kN) / 2, -120.0f), bins(size_t(kN)), hann(size_t(kN)) {
+  // Hann window, scaled by 2 so the levels match juce::dsp::WindowingFunction (normalised).
+  for (int i = 0; i < kN; ++i)
+    hann[size_t(i)] = 2.0f * (0.5f - 0.5f * std::cos(juce::MathConstants<float>::twoPi * float(i) / float(kN - 1)));
+}
+
+namespace {
+// In-place radix-2 FFT (size a power of two).
+void fftInPlace(std::vector<std::complex<float>>& x) {
+  const size_t n = x.size();
+  for (size_t i = 1, j = 0; i < n; ++i) {
+    size_t bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) std::swap(x[i], x[j]);
+  }
+  for (size_t len = 2; len <= n; len <<= 1) {
+    const float ang = -juce::MathConstants<float>::twoPi / float(len);
+    const std::complex<float> wl(std::cos(ang), std::sin(ang));
+    for (size_t i = 0; i < n; i += len) {
+      std::complex<float> w(1.0f, 0.0f);
+      for (size_t k = 0; k < len / 2; ++k) {
+        const auto u = x[i + k], v = x[i + k + len / 2] * w;
+        x[i + k] = u + v;
+        x[i + k + len / 2] = u - v;
+        w *= wl;
+      }
+    }
+  }
+}
+}  // namespace
 
 void SpectrumView::update() {
   std::fill(data.begin(), data.end(), 0.0f);
   tap.read(data.data(), kN);
-  window.multiplyWithWindowingTable(data.data(), size_t(kN));
-  fft.performFrequencyOnlyForwardTransform(data.data());
+  for (int i = 0; i < kN; ++i) bins[size_t(i)] = { data[size_t(i)] * hann[size_t(i)], 0.0f };
+  fftInPlace(bins);
+  for (int i = 0; i < kN / 2; ++i) data[size_t(i)] = std::abs(bins[size_t(i)]);
   const float norm = 4.0f / float(kN);
   for (int i = 0; i < kN / 2; ++i) {
     float db = juce::Decibels::gainToDecibels(data[size_t(i)] * norm, -120.0f);
