@@ -171,6 +171,16 @@ Not in yet: Strata FX (Phase 8). See `PLAN.md`, section 13.
 - **Window.** The standalone app has minimise, maximise, full screen and close.
 - **Look.** Bigger logo, a textured wall with faint ink drips, spray and glyphs.
 - **Exports with Recursive** (only while it is on): the .wav export asks Dry / Wet / Stem, and the small button next to .mid sets it for dragging out: DRY = without the effects, WET = as you hear it, STEM = two files, the dry pattern and the wet stem: what you hear minus the dry (each module stays at its own dry/wet, so the two files together sound exactly like what you hear). Your live audio input is not in exports.
+- **Speed and Grid (2026-12-04).** In TIME, *Speed* is what "Grid" used to be: how long one column lasts
+  (playback and stretch sound exactly as before). The new *Grid* is the drawing size: new steps are one Grid long
+  (1/8 at Speed 1/16 = two columns, 1/32 = half a column), start on its lines, and the guide lines follow it.
+  Dragging a step's right edge snaps to the Grid (hold Shift for quarter columns). While Grid and Speed match,
+  changing Speed moves the Grid with it.
+- **Steps are drawn their real size**: a long step fills the cells it covers; a short one only part of its cell.
+- **Timing tool, stretch:** the cells the sound is stretched over are shaded, with a bar along the bottom to where it ends.
+- **Mute (M) and Solo (S)** at the far left of each row. Right-click M or S clears them on every row.
+  Saved with the project, and .wav exports follow them (what you hear is what you export).
+- The **GRID** group (was VIEW) holds Guide and Clear Grid.
 - Some things are not written here. Widen the window. The weave goes deeper.
 ## Mac and Linux (Phase 7)
 The Mac and Linux versions are built on GitHub's computers each time the project is pushed (see

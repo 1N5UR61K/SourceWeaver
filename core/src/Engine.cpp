@@ -601,8 +601,21 @@ void Engine::startMidiNote (int row, const CellValue& c, long long gate) noexcep
     freeSlot->remaining = std::max<long long> (1, (long long) std::llround ((double) gate * share));
 }
 
+bool Engine::anyRowSolo() const
+{
+    for (const auto& s : rowSolo) if (s.load (std::memory_order_relaxed)) return true;
+    return false;
+}
+
+bool Engine::rowAudible (int row) const
+{
+    if (row < 0 || row >= kNumRows || rowMute[(size_t) row].load (std::memory_order_relaxed)) return false;
+    return rowSolo[(size_t) row].load (std::memory_order_relaxed) || ! anyRowSolo();
+}
+
 void Engine::fireColumn (int col, double sps) noexcept
 {
+    const bool soloing = anyRowSolo();
     playheadColumn.store (col, std::memory_order_relaxed);
     const double stepBeats = getNoteLength (patQuantize[(size_t) playIdx].load (std::memory_order_relaxed)).beats;
     const Pattern& pattern = patterns[(size_t) playIdx];
@@ -613,6 +626,8 @@ void Engine::fireColumn (int col, double sps) noexcept
 
         CellValue c = pattern.get (row, col);
         if (! c.active) continue;
+        if (rowMute[(size_t) row].load (std::memory_order_relaxed)
+            || (soloing && ! rowSolo[(size_t) row].load (std::memory_order_relaxed))) continue;   // muted / not soloed
         if (c.slice < 0) c.slice = col;   // sliced rows: a step plays the slice of its own column
         if (skipColumn[(size_t) row] == col)
         {

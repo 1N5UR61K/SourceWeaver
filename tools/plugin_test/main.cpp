@@ -1125,6 +1125,99 @@ int main (int argc, char** argv)
         proc.newProject();
     }
 
+    // 15. Mute / solo, Speed vs Grid.
+    {
+        proc.newProject();
+        auto& eng = proc.getEngine();
+        auto wavs = in.findChildFiles (juce::File::findFiles, true, "*.wav");
+        wavs.sort();
+        const bool loaded = ! wavs.isEmpty() && proc.loadIntoSlot (0, wavs[0]).isEmpty() && proc.loadIntoSlot (1, wavs[0]).isEmpty();
+        auto& pat = eng.getPattern();
+        pat.set (0, 0, { true, 0.8f });
+        pat.set (1, 4, { true, 0.8f });
+        eng.setPatternLength (8);
+        SourceweaverProcessor::ExportOptions o;
+        o.sampleRate = 48000.0;
+        auto render = [&]
+        {
+            juce::AudioBuffer<float> b;
+            proc.renderPattern (eng.getSelectedPattern(), o, b);
+            return b;
+        };
+        auto same = [] (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b)
+        {
+            if (a.getNumSamples() != b.getNumSamples()) return false;
+            for (int i = 0; i < a.getNumSamples(); ++i)
+                if (std::abs (a.getSample (0, i) - b.getSample (0, i)) > 1.0e-6f) return false;
+            return true;
+        };
+        const auto both = render();
+        pat.set (0, 0, {});
+        const auto only1 = render();
+        pat.set (0, 0, { true, 0.8f });
+        pat.set (1, 4, {});
+        const auto only0 = render();
+        pat.set (1, 4, { true, 0.8f });
+        eng.setRowMute (0, true);
+        const auto muted = render();
+        eng.setRowMute (0, false);
+        eng.setRowSolo (0, true);
+        const auto soloed = render();
+        check (loaded && both.getMagnitude (0, both.getNumSamples()) > 0.01f && ! same (both, only1) && ! same (both, only0)
+                   && same (muted, only1) && same (soloed, only0),               "mute silences its row, solo leaves only the soloed row playing (exports too)");
+        eng.setRowMute (2, true);
+        const auto f = out.getChildFile ("mutesolo.srcproj");
+        proc.setDrawGridIndex (src::findNoteLength ("1/8"));
+        proc.saveToFile (proc.projectToTree (f), f);
+        proc.newProject();
+        const bool cleared = ! eng.getRowSolo (0) && ! eng.getRowMute (2) && eng.rowAudible (5)
+                             && proc.getDrawGridIndex() == src::getDefaultQuantizeIndex();
+        proc.loadFile (f);
+        check (cleared && eng.getRowSolo (0) && eng.getRowMute (2) && ! eng.getRowMute (0) && ! eng.rowAudible (5)
+                   && proc.getDrawGridIndex() == src::findNoteLength ("1/8"),
+               "mute, solo and the Grid are saved with the project (a new project clears them)");
+
+        // Grid 1/8 at Speed 1/16: new steps are 2 columns long and start on the Grid's lines.
+        GridView gv (proc);
+        juce::Random rnd (1);
+        eng.setQuantizeIndex (src::findNoteLength ("1/16"));
+        check (std::abs (proc.drawGridColumns() - 2.0) < 1.0e-9 && std::abs (gv.makeNewCell (rnd).length - 2.0f) < 1.0e-6f
+                   && gv.snapColumn (5) == 4 && gv.snapColumn (6) == 6,
+               "Grid 1/8 at Speed 1/16: new steps fill 2 columns and start on every 2nd column");
+        proc.setDrawGridIndex (src::findNoteLength ("1/32"));
+        check (std::abs (gv.makeNewCell (rnd).length - 0.5f) < 1.0e-6f && gv.snapColumn (5) == 5,
+               "Grid 1/32 at Speed 1/16: new steps are half a column");
+        src::CellGrid g {};
+        g[(size_t) src::cellIndex (3, 2)] = { true, 0.8f };
+        g[(size_t) src::cellIndex (3, 2)].length = 2.0f;
+        check (GridView::coveredBy (g, 3, 3) && ! GridView::coveredBy (g, 3, 4) && ! GridView::coveredBy (g, 4, 3),
+               "a 2-column step covers the next column only (no new step is drawn inside it)");
+
+        // A picture: Grid 1/8, long and short steps, a stretched step, a muted and a soloed row.
+        proc.newProject();
+        proc.loadIntoSlot (0, wavs[0]);
+        proc.setDrawGridIndex (src::findNoteLength ("1/8"));
+        auto& p2 = eng.getPattern();
+        for (int c = 0; c < 32; c += 4) { src::CellValue v { true, 0.8f }; v.length = 2.0f; p2.set (0, c, v); }
+        { src::CellValue v { true, 0.9f }; v.length = 3.5f; p2.set (2, 1, v); }
+        { src::CellValue v { true, 0.6f }; v.length = 0.5f; p2.set (3, 0, v); p2.set (3, 1, v); }
+        { src::CellValue v { true, 0.8f }; v.timing = src::findNoteLength ("1/4"); p2.set (5, 0, v); }
+        { src::CellValue v { true, 0.8f }; v.timing = src::findNoteLength ("1/8"); p2.set (6, 2, v); }
+        { src::CellValue v { true, 0.8f }; v.timing = src::findNoteLength ("1/32"); p2.set (7, 2, v); }
+        for (int c = 0; c < 32; c += 2) p2.set (9, c, { true, 0.7f });
+        eng.setRowMute (9, true);
+        std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
+        ed->setSize (1300, 800);
+        auto img = ed->createComponentSnapshot (ed->getLocalBounds());
+        juce::PNGImageFormat png;
+        auto pf = out.getChildFile ("window_grid.png");
+        pf.deleteFile();
+        juce::FileOutputStream os (pf);
+        png.writeImageToStream (img, os);
+        ed.reset();
+        proc.newProject();
+    }
+
     proc.getEngine().setPlaying (false);
     juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
     std::printf (failures == 0 ? "ALL PLUGIN CHECKS PASSED\n" : "%d PLUGIN CHECK(S) FAILED\n", failures);

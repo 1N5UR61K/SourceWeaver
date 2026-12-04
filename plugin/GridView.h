@@ -55,6 +55,12 @@ public:
 
     /** A new step as drawn now (default values plus the Variation). */
     src::CellValue makeNewCell (juce::Random&) const;
+    /** The length new steps get: one Grid unit (in columns, quarter steps). */
+    float drawLength() const;
+    /** Where a new step drawn at this column starts (on the Grid's lines when the Grid is whole columns). */
+    int snapColumn (int col) const;
+    /** True when the cell lies inside a longer step that starts to its left. */
+    static bool coveredBy (const src::CellGrid&, int row, int col);
 
     /** Called with (row, column) under the mouse, or (-1, -1) when it leaves. */
     std::function<void (int, int)> onHover;

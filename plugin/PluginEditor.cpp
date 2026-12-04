@@ -152,16 +152,39 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
     preListenButton.onClick = [this] { proc.setPreListen (preListenButton.getToggleState()); };
     addAndMakeVisible (preListenButton);
 
-    styleLabel (quantizeLabel, "Grid");
+    styleLabel (quantizeLabel, "Speed");
     addAndMakeVisible (quantizeLabel);
     for (int i = 0; i < src::getNumNoteLengths(); ++i)
+    {
         quantize.addItem (src::getNoteLength (i).name, i + 1);
+        drawGrid.addItem (src::getNoteLength (i).name, i + 1);
+    }
     quantize.setSelectedId (engine.getQuantizeIndex() + 1, juce::dontSendNotification);
     quantize.setScrollWheelEnabled (true);
-    quantize.setTooltip ("Length of one step (one column). At 1/16 the 32 steps are 2 bars.\n"
+    quantize.setTooltip ("Speed: how long one step (one column) lasts. At 1/16 the 32 steps are 2 bars.\n"
+                         "Slower or faster playback of the whole pattern; stretched steps follow it.\n"
                          "T = triplet, D = dotted. Scroll the mouse wheel over it to change quickly.");
-    quantize.onChange = [this] { proc.getEngine().setQuantizeIndex (quantize.getSelectedId() - 1); };
+    quantize.onChange = [this]
+    {
+        auto& e = proc.getEngine();
+        const int was = e.getQuantizeIndex(), now = quantize.getSelectedId() - 1;
+        e.setQuantizeIndex (now);
+        if (proc.getDrawGridIndex() == was) proc.setDrawGridIndex (now);   // a Grid matching the Speed keeps matching it
+        drawGrid.setSelectedId (proc.getDrawGridIndex() + 1, juce::dontSendNotification);
+        grid.repaint();
+    };
     addAndMakeVisible (quantize);
+
+    styleLabel (drawGridLabel, "Grid");
+    addAndMakeVisible (drawGridLabel);
+    drawGrid.setSelectedId (proc.getDrawGridIndex() + 1, juce::dontSendNotification);
+    drawGrid.setScrollWheelEnabled (true);
+    drawGrid.setTooltip ("Grid: the size new steps are drawn at, and the guide lines on the grid.\n"
+                         "1/8 at Speed 1/16 = each new step fills 2 columns; 1/32 = half a column.\n"
+                         "Dragging a step's right edge snaps to it too (hold Shift for quarter-column steps).\n"
+                         "It doesn't change the playback speed.");
+    drawGrid.onChange = [this] { proc.setDrawGridIndex (drawGrid.getSelectedId() - 1); grid.repaint(); };
+    addAndMakeVisible (drawGrid);
 
     styleLabel (tempoLabel, "BPM");
     addAndMakeVisible (tempoLabel);
@@ -448,8 +471,8 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
     addChildComponent (pageView);
     syncRecursive();
     setResizable (true, true);
-    setResizeLimits (1160, 640, 2600, 1800);
-    setSize (1220, 800);
+    setResizeLimits (1270, 640, 2600, 1800);
+    setSize (1300, 800);
     selectTool (GridView::Tool::draw);
     refreshPatternControls();
 
@@ -552,14 +575,16 @@ void SourceweaverEditor::resized()
     redoButton.setBounds (top.removeFromLeft (52));
     group ("TRANSPORT", { &playButton, &recButton, &undoButton, &redoButton });
     top.removeFromLeft (gapG - 6);
-    quantizeLabel.setBounds (top.removeFromLeft (38));
-    quantize.setBounds (top.removeFromLeft (76));
+    quantizeLabel.setBounds (top.removeFromLeft (46));
+    quantize.setBounds (top.removeFromLeft (72));
+    drawGridLabel.setBounds (top.removeFromLeft (36));
+    drawGrid.setBounds (top.removeFromLeft (72));
     tempoLabel.setBounds (top.removeFromLeft (38));
     tempo.setBounds (top.removeFromLeft (66));
     lengthLabel.setBounds (top.removeFromLeft (44));
     lengthBox.setBounds (top.removeFromLeft (50));
     if (syncButton.isVisible()) { top.removeFromLeft (4); syncButton.setBounds (top.removeFromLeft (50)); }
-    group ("TIME", { &quantizeLabel, &quantize, &tempoLabel, &tempo, &lengthLabel, &lengthBox, &syncButton });
+    group ("TIME", { &quantizeLabel, &quantize, &drawGridLabel, &drawGrid, &tempoLabel, &tempo, &lengthLabel, &lengthBox, &syncButton });
     top.removeFromLeft (gapG);
     sourceButton.setBounds (top.removeFromLeft (70));
     top.removeFromLeft (3);
@@ -591,7 +616,9 @@ void SourceweaverEditor::resized()
     monoButton.setBounds (tools.removeFromLeft (50));
     group ("TOOLS", { &drawButton, &lineButton, &eraseButton, &selectButton, &moveButton, &timingButton, &chanceButton, &monoButton });
     clearGridButton.setBounds (tools.removeFromRight (80));
-    group ("ERASE ALL", { &clearGridButton });
+    tools.removeFromRight (3);
+    guideButton.setBounds (tools.removeFromRight (56));
+    group ("GRID", { &guideButton, &clearGridButton });
     tools.removeFromRight (gapG);
     curveButton.setBounds (tools.removeFromRight (56));
     tools.removeFromRight (3);
@@ -599,9 +626,6 @@ void SourceweaverEditor::resized()
     tools.removeFromRight (3);
     functionButton.setBounds (tools.removeFromRight (70));
     group ("TRANSFORM", { &functionButton, &mutateButton, &curveButton });
-    tools.removeFromRight (gapG);
-    guideButton.setBounds (tools.removeFromRight (56));
-    group ("VIEW", { &guideButton });
     tools.removeFromRight (gapG);
 
     // The options area shows the settings of the selected tool.
@@ -1406,6 +1430,7 @@ void SourceweaverEditor::refreshPatternControls()
         // A different pattern: its grid step and length, and a fresh selection.
         shownPattern = e.getSelectedPattern();
         quantize.setSelectedId (e.getQuantizeIndex() + 1, juce::dontSendNotification);
+        drawGrid.setSelectedId (proc.getDrawGridIndex() + 1, juce::dontSendNotification);
         lengthBox.setRange (1, proc.getGridColumns());
         lengthBox.setValue (e.getPatternLength(), juce::dontSendNotification);
         grid.clearSelection();

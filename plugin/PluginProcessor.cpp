@@ -787,6 +787,17 @@ juce::ValueTree SourceweaverProcessor::projectToTree (const juce::File& savedAs)
     t.setProperty ("syncToHost", engine.getSyncToHost(), nullptr);
     t.setProperty ("sliceToGrid", (int) sliceToGrid, nullptr);
     if (gridColumns != src::kDefaultSteps) t.setProperty ("gridColumns", gridColumns, nullptr);
+    t.setProperty ("drawGrid", src::getNoteLength (drawGridIndex).name, nullptr);
+    {
+        juce::StringArray mutes, solos;
+        for (int r = 0; r < src::kNumRows; ++r)
+        {
+            if (engine.getRowMute (r)) mutes.add (juce::String (r));
+            if (engine.getRowSolo (r)) solos.add (juce::String (r));
+        }
+        if (! mutes.isEmpty()) t.setProperty ("mutedRows", mutes.joinIntoString (","), nullptr);
+        if (! solos.isEmpty()) t.setProperty ("soloedRows", solos.joinIntoString (","), nullptr);
+    }
     t.appendChild (sourceToTree (savedAs), nullptr);
     juce::ValueTree patterns ("Patterns");
     for (int p = 0; p < src::kNumPatterns; ++p)
@@ -807,6 +818,18 @@ juce::String SourceweaverProcessor::loadProjectTree (const juce::ValueTree& t, c
     loadMappings (t.getChildWithName ("MidiMap"));   // a project without mappings keeps the current ones
     gridColumns = (int) t.getProperty ("gridColumns", src::kDefaultSteps) > src::kDefaultSteps ? src::kNumSteps : src::kDefaultSteps;
     src::setGridColumns (gridColumns);
+    {
+        const int dg = src::findNoteLength (t.getProperty ("drawGrid", "").toString().toRawUTF8());
+        drawGridIndex = dg >= 0 ? dg : -1;   // -1: set from the first pattern's speed below
+        juce::StringArray mutes, solos;
+        mutes.addTokens (t.getProperty ("mutedRows", "").toString(), ",", "");
+        solos.addTokens (t.getProperty ("soloedRows", "").toString(), ",", "");
+        for (int r = 0; r < src::kNumRows; ++r)
+        {
+            engine.setRowMute (r, mutes.contains (juce::String (r)));
+            engine.setRowSolo (r, solos.contains (juce::String (r)));
+        }
+    }
 
     for (int p = 0; p < src::kNumPatterns; ++p)
     {
@@ -825,6 +848,7 @@ juce::String SourceweaverProcessor::loadProjectTree (const juce::ValueTree& t, c
 
     loadRecursive (t.getChildWithName ("Recursive"));
     engine.selectPattern ((int) t.getProperty ("selectedPattern", 0));
+    if (drawGridIndex < 0) drawGridIndex = engine.getQuantizeIndex();   // older projects: the grid matches the speed
     history.setPattern (engine.getPattern());
     sendChangeMessage();
     return {};
@@ -893,6 +917,11 @@ void SourceweaverProcessor::applyState (const juce::ValueTree& state)
 //==============================================================================
 // Grid width
 //==============================================================================
+double SourceweaverProcessor::drawGridColumns() const
+{
+    return src::getNoteLength (drawGridIndex).beats / src::getNoteLength (engine.getQuantizeIndex()).beats;
+}
+
 void SourceweaverProcessor::setGridColumns (int columns)
 {
     gridColumns = columns > src::kDefaultSteps ? src::kNumSteps : src::kDefaultSteps;

@@ -159,7 +159,9 @@ private:
     juce::TextButton guideButton { "Guide" };
     juce::TextButton preListenButton { "Pre-listen" };
     juce::Label quantizeLabel, tempoLabel, volumeLabel;
-    juce::ComboBox quantize;
+    juce::ComboBox quantize;           // Speed: how long one column lasts
+    juce::Label drawGridLabel;
+    juce::ComboBox drawGrid;           // Grid: what new steps snap to, and the guide lines
     NumberBox tempo { src::kMinTempo, src::kMaxTempo, 0.5, 0.02 };
     juce::TextButton sourceButton { "Source" };
     juce::Slider volume;

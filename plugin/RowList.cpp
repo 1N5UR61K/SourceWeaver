@@ -9,6 +9,7 @@ RowList::RowList (SourceweaverProcessor& p) : proc (p)
                  "then change all the selected sounds at once.\n"
                  "Double-click or right-click to load or clear a sample. You can also drop audio files here.\n"
                  "Drag the right edge to make the names wider.\n"
+                 "M mutes a row, S solos it (only soloed rows play). Right-click M or S to clear them all.\n"
                  "The small circle before each number arms the row to record your audio input into it.";
     setTooltip (generalTip);
 }
@@ -16,6 +17,8 @@ RowList::RowList (SourceweaverProcessor& p) : proc (p)
 juce::String RowList::getTooltip()
 {
     if (overEdge) return "Drag to make the names wider or narrower.";
+    if (msHover == 1) return "Mute: this row stops playing (its steps stay). Right-click: unmute every row.";
+    if (msHover == 2) return "Solo: only soloed rows play. Click several to solo them together. Right-click: unsolo every row.";
     if (overArm)
         return "Record into this row: arm it, then press Play. It records your audio input for one pass of the pattern\n"
                "(from its first step to its last), then cuts the take into one slice per step and plays it back.\n"
@@ -104,11 +107,30 @@ void RowList::paint (juce::Graphics& g)
 
         const bool empty = proc.isSlotEmpty (row);
         const bool missingFile = proc.isSlotMissing (row);
+        // Mute and solo: two small lettered boxes, lit when on.
+        {
+            auto& eng = proc.getEngine();
+            const float bh = juce::jlimit (8.0f, 13.0f, cell - 3.0f);
+            for (int k = 0; k < 2; ++k)
+            {
+                const bool on = k == 0 ? eng.getRowMute (row) : eng.getRowSolo (row);
+                const auto box = juce::Rectangle<float> ((float) (k * kMSWidth) + 1.5f, 0.0f, (float) kMSWidth - 3.0f, bh)
+                                     .withCentre ({ (float) (k * kMSWidth) + (float) kMSWidth * 0.5f, area.getCentreY() });
+                const auto onColour = k == 0 ? look::ink : look::brass;
+                const bool hot = msHoverRow == row && msHover == k + 1;
+                if (on) { g.setColour (onColour); g.fillRoundedRectangle (box, 2.0f); }
+                else { g.setColour (hot ? look::textDim : look::lineBar.brighter (0.15f)); g.drawRoundedRectangle (box, 2.0f, 1.0f); }
+                g.setColour (on ? look::background : (hot ? look::text : look::textDim));
+                g.setFont (look::captionFont (juce::jlimit (7.0f, 9.5f, bh - 2.0f)));
+                g.drawText (k == 0 ? "M" : "S", box, juce::Justification::centred, false);
+            }
+            g.setFont (juce::FontOptions (fontH));
+        }
         // Record arm: a small grey circle; red when armed (blinking while it waits for the pattern to start),
         // filling up as the take records.
         {
             const float d = juce::jlimit (5.0f, 10.0f, cell * 0.42f);
-            const auto dot = juce::Rectangle<float> (d, d).withCentre ({ (float) kArmWidth * 0.5f + 1.0f, area.getCentreY() });
+            const auto dot = juce::Rectangle<float> (d, d).withCentre ({ (float) (2 * kMSWidth) + (float) kArmWidth * 0.5f + 1.0f, area.getCentreY() });
             const bool armed = proc.isRowArmed (row);
             const auto state = proc.getTakeState();
             if (! armed)
@@ -134,14 +156,14 @@ void RowList::paint (juce::Graphics& g)
         }
         const auto num = juce::String (row + 1).paddedLeft ('0', 2);
         g.setColour (look::textDim);
-        g.drawText (num, area.withWidth (20.0f).translated ((float) kArmWidth + 2.0f, 0.0f), juce::Justification::centredLeft, false);
+        g.drawText (num, area.withWidth (20.0f).translated ((float) kLead + 2.0f, 0.0f), juce::Justification::centredLeft, false);
         if (missingFile)
         {
             g.setColour (juce::Colour (0xffe0705a));
-            g.drawText (proc.getSlotName (row) + " (missing)", area.withTrimmedLeft ((float) kArmWidth + 22.0f), juce::Justification::centredLeft, true);
+            g.drawText (proc.getSlotName (row) + " (missing)", area.withTrimmedLeft ((float) kLead + 22.0f), juce::Justification::centredLeft, true);
             continue;
         }
-        auto nameArea = area.withTrimmedLeft ((float) kArmWidth + 26.0f);
+        auto nameArea = area.withTrimmedLeft ((float) kLead + 26.0f);
         const auto role = proc.getDrumRole (row);
         const bool midiRow = proc.rowSendsMidi (row);
         if ((! empty || midiRow) && role != src::DrumRole::none)
@@ -155,11 +177,11 @@ void RowList::paint (juce::Graphics& g)
         if (empty && midiRow)
         {
             // MIDI sequencer row: shows the note and channel it sends.
-            g.setColour (look::midi);
+            g.setColour (look::midi.withAlpha (proc.getEngine().rowAudible (row) ? 1.0f : 0.4f));
             g.drawText (proc.rowMidiText (row), nameArea, juce::Justification::centredLeft, true);
             continue;
         }
-        g.setColour (empty ? look::textDim.withAlpha (0.5f) : look::text);
+        g.setColour (empty ? look::textDim.withAlpha (0.5f) : look::text.withAlpha (proc.getEngine().rowAudible (row) ? 1.0f : 0.4f));
         g.drawText (empty ? juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x94")) : proc.getSlotName (row)
                               + (midiRow ? juce::String (juce::CharPointer_UTF8 (" + \xe2\x99\xaa")) : juce::String()),
                     nameArea, juce::Justification::centredLeft, true);
@@ -185,7 +207,18 @@ void RowList::mouseDown (const juce::MouseEvent& e)
     const int row = rowAt (e.position.y);
     if (row < 0) return;
 
-    if (e.position.x < (float) kArmWidth && ! e.mods.isPopupMenu())
+    if (e.position.x < (float) (2 * kMSWidth))
+    {
+        auto& eng = proc.getEngine();
+        const bool mute = e.position.x < (float) kMSWidth;
+        if (e.mods.isPopupMenu())
+            for (int r = 0; r < src::kNumRows; ++r) { if (mute) eng.setRowMute (r, false); else eng.setRowSolo (r, false); }
+        else if (mute) eng.setRowMute (row, ! eng.getRowMute (row));
+        else           eng.setRowSolo (row, ! eng.getRowSolo (row));
+        proc.rowStatesChanged();
+        return;
+    }
+    if (e.position.x < (float) kLead && ! e.mods.isPopupMenu())
     {
         proc.setRowArmed (row, ! proc.isRowArmed (row));
         repaint();
@@ -293,12 +326,19 @@ void RowList::mouseMove (const juce::MouseEvent& e)
         repaint();
     }
     const int row = edge ? -1 : rowAt (e.position.y);
-    const bool arm = ! edge && row >= 0 && e.position.x < (float) kArmWidth;
+    const int ms = (! edge && row >= 0 && e.position.x < (float) (2 * kMSWidth)) ? (e.position.x < (float) kMSWidth ? 1 : 2) : 0;
+    if (ms != msHover || (ms != 0 && row != msHoverRow))
+    {
+        msHover = ms;
+        msHoverRow = ms != 0 ? row : -1;
+        repaint();
+    }
+    const bool arm = ! edge && row >= 0 && e.position.x >= (float) (2 * kMSWidth) && e.position.x < (float) kLead;
     if (arm != overArm || (arm && row != armHover))
     {
         overArm = arm;
         armHover = arm ? row : -1;
-        setMouseCursor (arm ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+        setMouseCursor ((arm || ms != 0) ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
         repaint();
     }
     if (row != hoverRow)
@@ -331,6 +371,7 @@ void RowList::mouseExit (const juce::MouseEvent&)
     overEdge = false;
     overArm = false;
     armHover = -1;
+    msHover = 0; msHoverRow = -1;
     setMouseCursor (juce::MouseCursor::NormalCursor);
     hoverRow = -1;
     if (onHover) onHover (-1);

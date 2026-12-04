@@ -402,6 +402,12 @@ juce::String SourceweaverProcessor::renderPattern (int pattern, const ExportOpti
         if (const auto* d = engine.getSample (s)) off->setSample (s, std::make_unique<src::SampleData> (*d));
         off->setSlotSettings (s, engine.getSlotSettings (s));
     }
+    for (int r = 0; r < src::kNumRows; ++r)   // exports sound as you hear it: muted rows stay quiet
+    {
+        off->setRowMute (r, engine.getRowMute (r));
+        off->setRowSolo (r, engine.getRowSolo (r));
+        off->setRowMidi (r, engine.getRowMidi (r));
+    }
     off->getPattern (0).restore (engine.getPattern (pattern).capture());
     const float bpm = engine.isUsingHostTempo() ? engine.getEffectiveTempo() : engine.getTempo (pattern);
     off->setTempo (0, bpm);

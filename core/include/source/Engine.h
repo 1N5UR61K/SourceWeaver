@@ -234,6 +234,14 @@ public:
     /** Whether a row sends MIDI notes / plays its sample right now (depends on Auto and whether it has a sample). */
     bool    rowSendsMidi (int row) const;
     bool    rowPlaysSample (int row) const;
+    /** Mute / solo a row (any thread). While any row is soloed, only soloed rows play. */
+    void    setRowMute (int row, bool on)      { if (row >= 0 && row < kNumRows) rowMute[(size_t) row].store (on); }
+    bool    getRowMute (int row) const         { return row >= 0 && row < kNumRows && rowMute[(size_t) row].load(); }
+    void    setRowSolo (int row, bool on)      { if (row >= 0 && row < kNumRows) rowSolo[(size_t) row].store (on); }
+    bool    getRowSolo (int row) const         { return row >= 0 && row < kNumRows && rowSolo[(size_t) row].load(); }
+    bool    anyRowSolo() const;
+    /** False when the row is muted, or another row is soloed. */
+    bool    rowAudible (int row) const;
     /** The MIDI messages made by the last process() call (audio thread, right after process()). */
     int     getNumMidiOut() const noexcept     { return numMidiOut; }
     const MidiOutEvent* getMidiOut() const noexcept { return midiOut.data(); }
@@ -354,6 +362,7 @@ private:
     void endAllMidiNotes() noexcept;
     void endDueMidiNotes() noexcept;
     std::array<AtomicRowMidi, kNumRows> rowMidi;
+    std::array<std::atomic<bool>, kNumRows> rowMute {}, rowSolo {};
     std::array<MidiOutEvent, kMaxMidiOutEvents> midiOut {};
     int numMidiOut = 0;
     bool midiOutDone = false;              // the list belongs to the last process() call

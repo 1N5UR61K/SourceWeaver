@@ -2,6 +2,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include "source/Engine.h"
+#include "source/Timing.h"
 #include "source/Generators.h"
 #include "PatternHistory.h"
 #include "recursive/RecursiveParams.h"
@@ -221,6 +222,18 @@ public:
     //--- the grid's width (a secret: 32 columns, or 64 when there is room) ----------------
     int  getGridColumns() const        { return gridColumns; }
     void setGridColumns (int columns);   // 32 or 64; saved with the project
+
+    //--- the drawing grid (note length new steps snap to; guides follow it) ----------------
+    int  getDrawGridIndex() const      { return drawGridIndex; }
+    void setDrawGridIndex (int index)  { drawGridIndex = juce::jlimit (0, src::getNumNoteLengths() - 1, index); sendChangeMessage(); }
+    /** One drawing-grid unit, in columns of the selected pattern (e.g. Grid 1/8 at Speed 1/16 = 2). */
+    double drawGridColumns() const;
+
+    /** Row mute / solo changed (repaints, and marks the project changed). */
+    void rowStatesChanged()            { sendChangeMessage(); }
+private:
+    int  drawGridIndex = src::getDefaultQuantizeIndex();
+public:
 
     //--- audio input ----------------------------------------------------------------
     /** Peak level of the audio input (0..1, decays), for the meters. */
