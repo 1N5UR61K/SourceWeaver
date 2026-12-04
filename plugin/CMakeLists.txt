@@ -22,6 +22,8 @@ juce_add_plugin(Sourceweaver
   MICROPHONE_PERMISSION_ENABLED TRUE
   MICROPHONE_PERMISSION_TEXT "Sourceweaver records your audio input into rows."
   PRODUCT_NAME "Sourceweaver"
+  ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/resources/icon.png"      # Recursive's sigil, in Sourceweaver brass
+  ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/resources/icon_small.png"
   IS_SYNTH TRUE
   NEEDS_MIDI_INPUT TRUE
   NEEDS_MIDI_OUTPUT TRUE
