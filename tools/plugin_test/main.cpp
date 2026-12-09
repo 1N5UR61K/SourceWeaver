@@ -1052,7 +1052,10 @@ int main (int argc, char** argv)
         std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
         ed->setSize (1900, 1050);
         auto& se = dynamic_cast<SourceweaverEditor&> (*ed);
-        check (! proc.isRecursiveOn() && se.getRackForTest() == nullptr, "Recursive: hidden to begin with");
+        check (! proc.isRecursiveOn() && se.getRackForTest() == nullptr && se.voidShownForTest(), "Recursive: hidden to begin with, the void shows on a big window");
+        ed->setSize (1270, 800);
+        check (! se.voidShownForTest(), "Layout: on a small window there is no void (and no plus)");
+        ed->setSize (1900, 1050);
         se.showSecretMenuForTest (2);
         check (proc.isRecursiveOn() && se.getRackForTest() != nullptr && se.getRackForTest()->getWidth() > 200
                    && se.getModulePageForTest() != nullptr,
@@ -1323,10 +1326,13 @@ int main (int argc, char** argv)
             juce::FileOutputStream os (pf);
             png.writeImageToStream (img, os);
         }
-        ed->setSize (1270, 800);   // the smallest window: still usable with both panels open
+        ed->setSize (1270, 800);   // the smallest window: the grid comes first, Recursive steps aside
         {
-            check (se.getGrid().getWidth() >= 200, "Recursive modulation: at the smallest window the grid keeps room ("
-                                                       + juce::String (se.getGrid().getWidth()) + " px)");
+            const int natural = GridView::widthFor (se.getGrid().getHeight(), 32);
+            check (se.getGrid().getWidth() >= natural && ! se.getRackForTest()->isVisible() && ! se.modShownForTest()
+                       && ! se.pageShownForTest() && proc.isRecursiveOn(),
+                   "Layout: on a small window the grid keeps its full size and Recursive steps aside (still on) ("
+                       + juce::String (se.getGrid().getWidth()) + " / " + juce::String (natural) + " px)");
             auto img = ed->createComponentSnapshot (ed->getLocalBounds());
             juce::PNGImageFormat png;
             auto pf = out.getChildFile ("window_modulation_small.png");
@@ -1335,6 +1341,8 @@ int main (int argc, char** argv)
             png.writeImageToStream (img, os);
         }
         ed->setSize (1900, 1050);
+        check (se.getRackForTest()->isVisible() && se.modShownForTest() && se.pageShownForTest(),
+               "Layout: on a big window Recursive comes back (rack, module page and Modulation)");
         se.showModulationForTest (false);
         {
             auto img = ed->createComponentSnapshot (ed->getLocalBounds());

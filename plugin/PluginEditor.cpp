@@ -479,9 +479,6 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
     brandPad.setTooltip (juce::String ("Sourceweaver v") + JucePlugin_VersionString + juce::String::fromUTF8 ("  \xc2\xb7  the Trickster"));
     brandPad.onClick = [this] { showSecretMenu (&brandPad); };
     addAndMakeVisible (brandPad);
-    smallPlus.setTooltip (juce::String::fromUTF8 ("\xe2\x80\xa6the weave goes deeper"));
-    smallPlus.onClick = [this] { showSecretMenu (&smallPlus); };
-    addChildComponent (smallPlus);
 
     proc.addChangeListener (this);
     updatePlayButton();
@@ -689,15 +686,37 @@ void SourceweaverEditor::resized()
         monoButton.setBounds (status.removeFromRight (52));
         statusTextRight = status.getRight() - 8;
     }
+    // The grid comes first: Recursive (its rack, module page and Modulation panel) only shows in the room the
+    // grid leaves over, so on a small window it steps aside (still playing) and comes back when the window grows.
+    constexpr int kRackWidth = 250;
+    const int cols = proc.getGridColumns();
+    bool showRack = false, showMod = false;
+    {
+        const int gridH = area.getHeight() - kPatternBar - 2 * kMargin - 26;
+        const int rowsMin = proc.getRowListWidth() > 0 ? proc.getRowListWidth() : kRowListWidth;
+        // The grid never gets smaller than it is on the smallest window (about 17 px cells); on a tall window
+        // it may give up the extra size to Recursive.
+        constexpr int kMinGridWidth = 560;
+        const int gridMin = juce::jmin (kMinGridWidth, GridView::widthFor (gridH, juce::jmin (cols, src::kDefaultSteps)) + 1);
+        const int need = 2 * kMargin + rowsMin + gridMin + kMargin + kRackWidth;
+        const int avail = area.getWidth() - kSoundPanelWidth;
+        showRack = rack != nullptr && avail >= need;
+        showMod = showRack && modPanel != nullptr && avail - kModPanelWidth >= need;
+    }
     // Recursive's Modulation panel (when shown) at the far right, the module page (or the Sound panel) beside it.
-    if (modPanel != nullptr)
+    modView.setVisible (showMod);
+    if (showMod)
     {
         modView.setBounds (area.removeFromRight (kModPanelWidth).reduced (4, 6));
         const int w = modView.getWidth() - modView.getScrollBarThickness();
         modPanel->setSize (w, juce::jmax (modView.getHeight(), kModPanelHeight));
     }
     soundPanel.setBounds (area.removeFromRight (kSoundPanelWidth));
-    if (modulePage != nullptr)
+    soundPanel.setVisible (modulePage == nullptr || ! showRack);
+    pageView.setVisible (modulePage != nullptr && showRack);
+    if (rack != nullptr) rack->setVisible (showRack);
+    const int reserve = showRack ? kRackWidth + kMargin : 0;   // the rack's room, kept from the names and the grid
+    if (modulePage != nullptr && showRack)
     {
         // A Recursive module's controls take the Sound panel's place (scrolling if the window is short).
         pageView.setBounds (soundPanel.getBounds().reduced (4, 6));
@@ -707,7 +726,7 @@ void SourceweaverEditor::resized()
     // The names get the room the square grid doesn't need (or the width dragged by hand).
     int rowsWidth;
     {
-        const int w = area.getWidth() - 2 * kMargin, h = area.getHeight() - kPatternBar - 2 * kMargin;
+        const int w = area.getWidth() - 2 * kMargin - reserve, h = area.getHeight() - kPatternBar - 2 * kMargin;
         rowsWidth = proc.getRowListWidth() > 0 ? proc.getRowListWidth() : juce::jlimit (kRowListWidth, 320, w - h);
         rowsWidth = juce::jlimit (kRowListWidth, juce::jmax (kRowListWidth, w - 320), rowsWidth);
     }
@@ -716,7 +735,6 @@ void SourceweaverEditor::resized()
         auto left = pb.removeFromLeft (rowsWidth - 62);
         brandArea = left.removeFromLeft (156).reduced (0, 1);
         brandPad.setBounds (brandArea);
-        smallPlusArea = pb.removeFromRight (30);
         patternStrip.setBounds (pb.withSizeKeepingCentre (pb.getWidth(), 26));
     }
     area.reduce (kMargin, kMargin);
@@ -727,19 +745,15 @@ void SourceweaverEditor::resized()
     auto rows = area.removeFromLeft (rowsWidth);
     {
         // The grid: square cells. With 64 columns it takes all the width it can (cells get narrower if needed).
-        const int cols = proc.getGridColumns();
-        constexpr int kRackWidth = 250;
-        const int room = rack != nullptr ? juce::jmax (220, area.getWidth() - kRackWidth - kMargin) : area.getWidth();
+        const int room = area.getWidth() - reserve;
         const int gridW = juce::jmin (room, GridView::widthFor (area.getHeight(), cols) + 1);
         grid.setBounds (area.removeFromLeft (juce::jmax (cols == src::kNumSteps ? room : 0, gridW)));
         // What is left over (a wide or maximised window): the void, or Recursive's rack when it has been called.
         area.removeFromLeft (kMargin);
+        // The void (and its plus, the way into Recursive) only appears when the window is big enough.
         voidPad.setVisible (rack == nullptr && cols == src::kDefaultSteps && area.getWidth() >= kMinVoid);
         voidPad.setBounds (area);
-        // With the void taken (64 columns, or Recursive), a small plus keeps the way in.
-        smallPlus.setVisible (! voidPad.isVisible());
-        smallPlus.setBounds (smallPlusArea.withSizeKeepingCentre (26, 26));
-        if (rack != nullptr) rack->setBounds (area.withWidth (juce::jmin (area.getWidth(), 340)).withHeight (juce::jmin (area.getHeight(), 660)));
+        if (showRack) rack->setBounds (area.withWidth (juce::jmin (area.getWidth(), 340)).withHeight (juce::jmin (area.getHeight(), 660)));
     }
 
     // Line the sample names up with the grid's rows.

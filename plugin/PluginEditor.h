@@ -244,7 +244,7 @@ private:
     void showSecretMenu (juce::Component* target);
     juce::Image backdrop;                      // the textured wall behind everything
     juce::Rectangle<int> sigilArea;
-    VoidPad voidPad, brandPad { false }, smallPlus;   // smallPlus: the way in when the void is taken
+    VoidPad voidPad, brandPad { false };
     // Recursive, when it has been called out of the void.
     std::unique_ptr<recursive::Rack> rack;
     std::unique_ptr<recursive::ModulePage> modulePage;
@@ -256,6 +256,9 @@ private:
     void showModulePage (int moduleId); // -1 = back to the Sound panel
 public:
     recursive::Rack* getRackForTest() { return rack.get(); }
+    bool voidShownForTest() const { return voidPad.isVisible(); }
+    bool modShownForTest() const { return modView.isVisible(); }
+    bool pageShownForTest() const { return pageView.isVisible(); }
     recursive::ModulePage* getModulePageForTest() { return modulePage.get(); }
     ModPanel* getModPanelForTest() { return modPanel.get(); }
     void showModulationForTest (bool show) { showModulation (show); }
@@ -270,7 +273,7 @@ private:
     SoundPanel soundPanel;
     juce::String statusText;
     std::vector<std::pair<juce::String, juce::Rectangle<int>>> captions;   // group captions (set in resized)
-    juce::Rectangle<int> brandArea, smallPlusArea;
+    juce::Rectangle<int> brandArea;
     int statusTextRight = 0;   // where the status text must stop (the option buttons start)
     int lastVoiceCount = -1;
 
