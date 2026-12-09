@@ -207,6 +207,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout params::createLayout() {
       p.push_back(std::make_unique<APF>(juce::ParameterID { id("phase"), 1 }, nmf("Phase"), Range(0.0f, 1.0f, 0.0001f), 0.0f,
                                         attr([](float v) { return juce::String(juce::roundToInt(v * 360.0f)) + juce::String(juce::CharPointer_UTF8("\xc2\xb0")); })));
       p.push_back(std::make_unique<APB>(juce::ParameterID { id("rndph"), 1 }, nmf("Random Phase"), false));
+      // Unipolar (off: pushes the knob one way) / Bipolar (on: swings both ways around it), as in Recursive v1.0.2.
+      p.push_back(std::make_unique<APB>(juce::ParameterID { id("bip"), 1 }, nmf("Bipolar"), false));
       {
         Range a(0.1f, 1000.0f, 0.01f); a.setSkewForCentre(30.0f);
         p.push_back(std::make_unique<APF>(juce::ParameterID { id("atk"), 1 }, nmf("Attack"), a, 10.0f,

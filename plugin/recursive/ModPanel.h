@@ -5,6 +5,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "../PluginProcessor.h"
 #include "ModSlider.h"
+#include "RecursiveUI.h"
 
 class ModPanel;
 
@@ -107,6 +108,9 @@ class ModSlotEditor : public juce::Component, private juce::Timer {
   ShapeEditor shape;
   StepEditor step;
   juce::ToggleButton rndph { "Random phase" }, snap { "Snap" };
+  recursive::Look polLook;  // the switch is drawn as in Recursive (dark, not Sourceweaver's gold)
+  juce::TextButton polBtn;  // Unipolar / Bipolar (mod<i>_bip)
+  std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> aPol;
   std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> aRnd, aSnap;
   juce::TextButton presetBtn { "Curves..." }, revBtn { "Reverse" }, leftBtn { "< Shift" }, rightBtn { "Shift >" };
   std::vector<juce::Component*> visibleNow;

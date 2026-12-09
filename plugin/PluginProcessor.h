@@ -199,6 +199,8 @@ public:
     /** Feed a CC as if it came from MIDI (for tests; normally from processBlock). [msg] */
     void handleControlChange (int channel, int cc, int value);
     void runMessageTasksForTest() { timerCallback(); }
+    juce::ValueTree recursiveStateForTest() const { return recursiveToTree(); }
+    void loadRecursiveForTest (const juce::ValueTree& t) { loadRecursive (t); }
     void applyLearnTarget (LearnTarget, float value01);
 
     //--- export (Phase 6) ---------------------------------------------------------

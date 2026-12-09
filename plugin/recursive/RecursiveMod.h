@@ -55,6 +55,8 @@ private:
     mmfx::ModData scratch;
     std::array<ModRaw, params::kMods> modRaw {};
     std::array<RowRaw, params::kModRows> rowRaw {};
+    std::array<std::atomic<float>*, params::kMods> bipRaw {};   // Unipolar / Bipolar switches
+    float polarised (int m) const noexcept;                     // a modulator's output after its switch: 0..1 or -1..1
     std::vector<juce::RangedAudioParameter*> destParams;   // params::modDestinations() (nullptr = not in Sourceweaver)
     std::vector<std::atomic<float>*> destRaw;
     std::array<Override, params::kModRows> overrides {};

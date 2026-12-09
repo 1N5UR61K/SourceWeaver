@@ -73,7 +73,18 @@ void SourceweaverProcessor::loadRecursive (const juce::ValueTree& t)
         return;
     }
     const auto state = t.getChildWithName (apvts.state.getType());
-    if (state.isValid()) apvts.replaceState (state);
+    if (state.isValid())
+    {
+        const bool hasPolarity = state.getChildWithProperty ("id", "mod1_bip").isValid();
+        apvts.replaceState (state);
+        // Projects from before the Unipolar / Bipolar switch: LFO and Random were always bipolar, the rest unipolar.
+        if (! hasPolarity)
+            for (int m = 0; m < kMods; ++m)
+            {
+                const int type = juce::roundToInt (apvts.getRawParameterValue (params::modId (m, "type"))->load());
+                if (auto* b = apvts.getParameter (params::modId (m, "bip"))) b->setValueNotifyingHost (mmfx::Modulator::bipolar (type) ? 1.0f : 0.0f);
+            }
+    }
     modStateLoaded();
     loadWavetableFromState();
     juce::StringArray o;

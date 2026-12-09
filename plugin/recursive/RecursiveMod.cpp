@@ -16,6 +16,7 @@ Modulation::Modulation (juce::AudioProcessorValueTreeState& s)
         modRaw[(size_t) m] = { raw ("type"), raw ("sync"), raw ("rate"), raw ("note"), raw ("wave"), raw ("shape"), raw ("phase"),
                                raw ("rndph"), raw ("atk"), raw ("rel"), raw ("thresh"), raw ("gain"), raw ("model"), raw ("speed"),
                                raw ("curve"), raw ("skew"), raw ("oneshot"), raw ("steps"), raw ("slope"), raw ("slamt"), raw ("macro") };
+        bipRaw[(size_t) m] = raw ("bip");
         boxes[(size_t) m].publish (mmfx::ModData {});
     }
     for (int r = 0; r < params::kModRows; ++r)
@@ -60,6 +61,18 @@ float Modulation::value (const std::atomic<float>* raw) const noexcept
     for (int i = 0; i < numOverrides; ++i)
         if (overrides[(size_t) i].raw == raw) return overrides[(size_t) i].value;
     return raw->load (std::memory_order_relaxed);
+}
+
+// A modulator's output with its Unipolar / Bipolar switch applied: 0..1 or -1..1.
+float Modulation::polarised (int m) const noexcept
+{
+    const auto& mod = mods[(size_t) m];
+    const float v = mod.value();
+    const bool natural = mmfx::Modulator::bipolar (mod.params.type);
+    const bool want = bipRaw[(size_t) m] != nullptr && bipRaw[(size_t) m]->load (std::memory_order_relaxed) > 0.5f;
+    if (natural && ! want) return 0.5f + 0.5f * v;
+    if (! natural && want) return 2.0f * v - 1.0f;
+    return v;
 }
 
 void Modulation::run (int len, const mmfx::ModClock& clock, bool retrigger, bool paused) noexcept
@@ -122,7 +135,7 @@ void Modulation::run (int len, const mmfx::ModClock& clock, bool retrigger, bool
             ++numAcc;
         }
         const auto& mod = mods[(size_t) (src - 1)];
-        const float v = mod.params.type == mmfx::Modulator::OFF ? 0.0f : mod.value();
+        const float v = mod.params.type == mmfx::Modulator::OFF ? 0.0f : polarised (src - 1);
         acc[(size_t) a].norm += R.amt->load() * v;
         rowAcc[(size_t) r] = a;
     }

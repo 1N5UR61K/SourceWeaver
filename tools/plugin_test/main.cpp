@@ -1196,6 +1196,7 @@ int main (int argc, char** argv)
         };
         {
             setPlain ("mod1_type", (float) mmfx::Modulator::LFO);
+            setPlain ("mod1_bip", 1.0f);      // Bipolar: swings both ways
             setPlain ("mod1_sync", 0.0f);     // Free: 4 Hz
             setPlain ("mod1_rate", 4.0f);
             const int cutoff = (int) (std::find (params::modDestinations().begin(), params::modDestinations().end(), "flt_cutoff")
@@ -1274,7 +1275,53 @@ int main (int argc, char** argv)
                 kf.deleteFile();
                 juce::FileOutputStream ks (kf);
                 png.writeImageToStream (im.rescaled (im.getWidth() * 3, im.getHeight() * 3), ks);
+
+                // Unipolar: the band only goes one way (up for a positive amount), and so does the sound.
+                setPlain ("mod1_bip", 0.0f);
+                setPlain (params::rowId (row, "amt"), 0.2f);
+                se.updateModRingsForTest();
+                const auto b3 = band();
+                check (std::abs (b3.first - base) < 0.01f && std::abs (b3.second - (base + 0.2f)) < 0.01f,
+                       "Recursive modulation: Unipolar shows the band on one side only (" + juce::String (b3.first, 2) + ".." + juce::String (b3.second, 2) + ")");
                 setPlain (params::rowId (row, "amt"), 0.8f);
+                float ulo = 1.0e9f, bhi = 0.0f;
+                eng.setPlaying (true);
+                for (int b = 0; b < 60; ++b)
+                {
+                    io.clear(); midi.clear();
+                    proc.processBlock (io, midi);
+                    ulo = juce::jmin (ulo, proc.getChain().filter.params.cutoffHz);
+                }
+                setPlain ("mod1_bip", 1.0f);
+                float blo = 1.0e9f;
+                for (int b = 0; b < 60; ++b)
+                {
+                    io.clear(); midi.clear();
+                    proc.processBlock (io, midi);
+                    blo = juce::jmin (blo, proc.getChain().filter.params.cutoffHz);
+                    bhi = juce::jmax (bhi, proc.getChain().filter.params.cutoffHz);
+                }
+                eng.setPlaying (false);
+                check (ulo >= 790.0f && blo < 400.0f,
+                       "Recursive modulation: Unipolar never pulls the cutoff below the knob, Bipolar does (lowest "
+                           + juce::String (juce::roundToInt (ulo)) + " vs " + juce::String (juce::roundToInt (blo)) + " Hz)");
+                juce::ignoreUnused (bhi);
+
+                // Projects saved before the switch: LFO and Random come back Bipolar, the others Unipolar (same sound as before).
+                auto tree = proc.recursiveStateForTest();
+                auto st = tree.getChildWithName (proc.apvts.state.getType());
+                for (int m = 1; m <= 4; ++m) st.removeChild (st.getChildWithProperty ("id", "mod" + juce::String (m) + "_bip"), nullptr);
+                setPlain ("mod1_bip", 0.0f);
+                proc.loadRecursiveForTest (tree);
+                check (proc.apvts.getRawParameterValue ("mod1_bip")->load() > 0.5f && proc.apvts.getRawParameterValue ("mod2_bip")->load() < 0.5f,
+                       "Recursive modulation: older projects keep their sound (LFO loads as Bipolar)");
+                // A saved switch is kept as it was.
+                setPlain ("mod1_bip", 0.0f);
+                auto tree2 = proc.recursiveStateForTest();
+                setPlain ("mod1_bip", 1.0f);
+                proc.loadRecursiveForTest (tree2);
+                check (proc.apvts.getRawParameterValue ("mod1_bip")->load() < 0.5f, "Recursive modulation: the Unipolar / Bipolar switch is saved with the project");
+                setPlain ("mod1_bip", 1.0f);
             }
             // Exports hear it too: the wet render with the LFO differs from the one without.
             using Fx = SourceweaverProcessor::ExportOptions::Fx;
@@ -1318,6 +1365,20 @@ int main (int argc, char** argv)
                    "Morphic: Square and Wavetable (from a row's sound: " + proc.wavetableName() + ") play " + err);
         }
         se.getRackForTest()->select (2);
+        {
+            // Lay the Modulation panel out again (the app's timer does this), then the switch shows on the picture.
+            juce::TextButton* pol = nullptr;
+            std::function<void (juce::Component*)> relayout = [&] (juce::Component* c)
+            {
+                c->resized();
+                if (auto* b = dynamic_cast<juce::TextButton*> (c); b != nullptr && (b->getButtonText() == "BIPOLAR" || b->getButtonText() == "UNIPOLAR") && b->isVisible())
+                    pol = b;
+                for (auto* ch : c->getChildren()) relayout (ch);
+            };
+            relayout (se.getModPanelForTest());
+            check (pol != nullptr, "Recursive modulation: the Unipolar / Bipolar switch shows on the modulator's picture ("
+                                       + (pol != nullptr ? pol->getButtonText() : juce::String ("missing")) + ")");
+        }
         {
             auto img = ed->createComponentSnapshot (ed->getLocalBounds());
             juce::PNGImageFormat png;

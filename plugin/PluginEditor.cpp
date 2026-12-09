@@ -960,9 +960,11 @@ void SourceweaverEditor::updateModRings()
         const float amt = proc.apvts.getRawParameterValue (params::rowId (r, "amt"))->load();
         auto& l = live[dests[(size_t) d]];
         if (l.hi < l.lo) { l.lo = l.hi = prm->getValue(); l.col = ModPanel::slotColour (s).getARGB(); }
-        // Bipolar modulators (LFO, Random) swing both ways; the others only push one way.
-        const float down = mmfx::Modulator::bipolar (type) ? -std::abs (amt) : juce::jmin (0.0f, amt);
-        const float up   = mmfx::Modulator::bipolar (type) ?  std::abs (amt) : juce::jmax (0.0f, amt);
+        // Bipolar swings both ways around the knob; Unipolar only pushes one way (the amount's sign).
+        const bool bip = proc.apvts.getRawParameterValue (params::modId (s, "bip"))->load() > 0.5f;
+        juce::ignoreUnused (type);
+        const float down = bip ? -std::abs (amt) : juce::jmin (0.0f, amt);
+        const float up   = bip ?  std::abs (amt) : juce::jmax (0.0f, amt);
         l.lo += down;
         l.hi += up;
         const float v = proc.rowShown[(size_t) r].load (std::memory_order_relaxed);

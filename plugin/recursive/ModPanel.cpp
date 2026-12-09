@@ -51,11 +51,12 @@ void ModScope::paint(juce::Graphics& g) {
   g.setColour(theme::screen);
   g.fillRoundedRectangle(r, 4.0f);
   const int type = typeOf(proc, slot);
-  const bool bip = Modulator::bipolar(type);
+  const bool bip = Modulator::bipolar(type);           // how the history is stored
+  const bool bipOut = valOf(proc, slot, "bip") > 0.5f;  // the Unipolar / Bipolar switch: where "no change" sits
   auto pr = r.reduced(4.0f, 5.0f);
   g.setColour(theme::grid);
-  g.drawHorizontalLine(int(bip ? pr.getCentreY() : pr.getBottom()), pr.getX(), pr.getRight());
-  if (bip) { g.drawHorizontalLine(int(pr.getY()), pr.getX(), pr.getRight()); g.drawHorizontalLine(int(pr.getBottom()), pr.getX(), pr.getRight()); }
+  g.drawHorizontalLine(int(bipOut ? pr.getCentreY() : pr.getBottom()), pr.getX(), pr.getRight());
+  if (bipOut) { g.drawHorizontalLine(int(pr.getY()), pr.getX(), pr.getRight()); g.drawHorizontalLine(int(pr.getBottom()), pr.getX(), pr.getRight()); }
   auto& mod = proc.modulator(slot);
   const double secs = windowSeconds(proc);
   const int count = std::min(Modulator::kHist - 1, int(secs / Modulator::kHistStep));
@@ -440,6 +441,20 @@ ModSlotEditor::ModSlotEditor(SourceweaverProcessor& p, int s) : proc(p), slot(s)
   aSnap = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(proc.apvts, params::modId(slot, "snap"), snap);
   rndph.setTooltip(params::tooltip("mod_rndph"));
   snap.setTooltip(params::tooltip("mod_snap"));
+  polBtn.setLookAndFeel(&polLook);
+  polBtn.setClickingTogglesState(true);
+  polBtn.setTooltip(params::tooltip("mod_bip"));
+  polBtn.setColour(juce::TextButton::buttonColourId, theme::screen);
+  polBtn.setColour(juce::TextButton::buttonOnColourId, theme::screen);
+  polBtn.setColour(juce::TextButton::textColourOffId, ModPanel::slotColour(slot));
+  polBtn.setColour(juce::TextButton::textColourOnId, ModPanel::slotColour(slot));
+  polBtn.onStateChange = [this] {
+    const juce::String t = polBtn.getToggleState() ? "BIPOLAR" : "UNIPOLAR";
+    if (polBtn.getButtonText() != t) polBtn.setButtonText(t);
+  };
+  aPol = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(proc.apvts, params::modId(slot, "bip"), polBtn);
+  polBtn.setButtonText(polBtn.getToggleState() ? "BIPOLAR" : "UNIPOLAR");
+  addChildComponent(polBtn);
   for (auto* b : { &presetBtn, &revBtn, &leftBtn, &rightBtn }) addChildComponent(*b);
   presetBtn.setTooltip("Start from a ready-made curve: ADSR, Ramp Down, Ramp Up, Ducker, Swell, Sweep, Bowl or Flat.");
   presetBtn.onClick = [this] {
@@ -529,6 +544,11 @@ void ModSlotEditor::layoutForType() {
     show(scope, r.removeFromTop(42));
   } else {
     show(scope, r.removeFromTop(type == Modulator::MACRO ? 110 : 160));
+  }
+  if (type != Modulator::OFF) {  // Unipolar / Bipolar, in the corner of the picture
+    const auto sb = scope.getBounds();
+    show(polBtn, juce::Rectangle<int>(sb.getX() + 5, sb.getY() + 5, 76, 18));
+    polBtn.toFront(false);
   }
   r.removeFromTop(8);
   if (type == Modulator::OFF) return;
