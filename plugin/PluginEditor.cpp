@@ -907,19 +907,32 @@ void SourceweaverEditor::showHint (const juce::String& text)
     repaint (getLocalBounds().removeFromBottom (kStatusBar));
 }
 
-// Modulation rings: Recursive's knobs whose parameter is a matrix target show where the modulators push them now.
+// Modulation rings: Recursive's knobs whose parameter is a matrix target show the range the modulators
+// can push them over (a soft band: the knob's own value plus / minus the amounts) and, while it plays,
+// where they push it right now (a bright arc and a dot).
 void SourceweaverEditor::updateModRings()
 {
-    std::map<juce::String, std::pair<float, juce::uint32>> live;
+    struct Live { float lo = 2.0f, hi = -1.0f, pos = -1.0f; juce::uint32 col = 0; };
+    std::map<juce::String, Live> live;
     const auto& dests = params::modDestinations();
     for (int r = 0; r < SourceweaverProcessor::kRows; ++r)
     {
-        const float v = proc.rowShown[(size_t) r].load (std::memory_order_relaxed);
-        if (v < 0.0f) continue;
         const int d = juce::roundToInt (proc.apvts.getRawParameterValue (params::rowId (r, "dst"))->load()) - 1;
         const int s = juce::roundToInt (proc.apvts.getRawParameterValue (params::rowId (r, "src"))->load()) - 1;
-        if (d < 0 || d >= (int) dests.size() || s < 0) continue;
-        live[dests[(size_t) d]] = { v, ModPanel::slotColour (s).getARGB() };
+        if (d < 0 || d >= (int) dests.size() || s < 0 || s >= SourceweaverProcessor::kMods) continue;
+        auto* prm = proc.apvts.getParameter (dests[(size_t) d]);
+        if (prm == nullptr) continue;
+        const int type = juce::roundToInt (proc.apvts.getRawParameterValue (params::modId (s, "type"))->load());
+        const float amt = proc.apvts.getRawParameterValue (params::rowId (r, "amt"))->load();
+        auto& l = live[dests[(size_t) d]];
+        if (l.hi < l.lo) { l.lo = l.hi = prm->getValue(); l.col = ModPanel::slotColour (s).getARGB(); }
+        // Bipolar modulators (LFO, Random) swing both ways; the others only push one way.
+        const float down = mmfx::Modulator::bipolar (type) ? -std::abs (amt) : juce::jmin (0.0f, amt);
+        const float up   = mmfx::Modulator::bipolar (type) ?  std::abs (amt) : juce::jmax (0.0f, amt);
+        l.lo += down;
+        l.hi += up;
+        const float v = proc.rowShown[(size_t) r].load (std::memory_order_relaxed);
+        if (v >= 0.0f) l.pos = v;
     }
     std::function<void (juce::Component*)> walk = [&] (juce::Component* c)
     {
@@ -927,20 +940,25 @@ void SourceweaverEditor::updateModRings()
         if (auto* sl = dynamic_cast<juce::Slider*> (c); sl != nullptr && sl->getComponentID().isNotEmpty())
         {
             auto& props = sl->getProperties();
+            auto num = [&props] (const char* k) { return props[k].isVoid() ? -9.0f : (float) (double) props[k]; };
             auto it = live.find (sl->getComponentID());
             if (it != live.end())
             {
-                const float old = props["modPos"].isVoid() ? -2.0f : (float) (double) props["modPos"];
-                if (std::abs (old - it->second.first) > 0.002f)
+                const auto& l = it->second;
+                const float lo = juce::jlimit (0.0f, 1.0f, l.lo), hi = juce::jlimit (0.0f, 1.0f, l.hi);
+                if (std::abs (num ("modLo") - lo) > 0.002f || std::abs (num ("modHi") - hi) > 0.002f
+                    || std::abs (num ("modPos") - l.pos) > 0.002f || (int) props["modCol"] != (int) l.col)
                 {
-                    props.set ("modPos", it->second.first);
-                    props.set ("modCol", (int) it->second.second);
+                    props.set ("modLo", lo);
+                    props.set ("modHi", hi);
+                    if (l.pos >= 0.0f) props.set ("modPos", l.pos); else props.remove ("modPos");
+                    props.set ("modCol", (int) l.col);
                     sl->repaint();
                 }
             }
-            else if (props.contains ("modPos"))
+            else if (props.contains ("modLo") || props.contains ("modPos"))
             {
-                props.remove ("modPos");
+                for (auto* k : { "modLo", "modHi", "modPos", "modCol" }) props.remove (k);
                 sl->repaint();
             }
             return;
@@ -951,7 +969,6 @@ void SourceweaverEditor::updateModRings()
     walk (modPanel.get());
     walk (rack.get());
 }
-
 bool SourceweaverEditor::keyPressed (const juce::KeyPress& key)
 {
     const auto mods = key.getModifiers();

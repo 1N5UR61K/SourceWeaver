@@ -839,6 +839,8 @@ void ModSlider::mouseDrag(const juce::MouseEvent& e) {
     const float fine = e.mods.isShiftDown() ? 0.2f : 1.0f;
     const float v = juce::jlimit(-1.0f, 1.0f, dragStart - fine * float(e.getDistanceFromDragStartY()) / 150.0f);
     a->setValueNotifyingHost(a->convertTo0to1(v));
+    getProperties().set("modDragging", true);   // the band on the knob lights up while you set the amount
+    if (auto* ed = findParentComponentOfClass<SourceweaverEditor>()) ed->refreshModRings();
     hint("Mod " + juce::String(raw(dragRow, "src")) + "  >  " + name + "   amount " + juce::String(juce::roundToInt(v * 100.0f)) +
          "%   (row " + juce::String(dragRow + 1) + ")");
   }
@@ -851,6 +853,9 @@ void ModSlider::mouseUp(const juce::MouseEvent& e) {
   if (p == nullptr) return;
   if (amountDrag) {
     amountDrag = false;
+    getProperties().remove("modDragging");
+    if (auto* ed = findParentComponentOfClass<SourceweaverEditor>()) ed->refreshModRings();
+    repaint();
     if (dragRow >= 0)
       if (auto* a = p->apvts.getParameter(params::rowId(dragRow, "amt"))) a->endChangeGesture();
     return;

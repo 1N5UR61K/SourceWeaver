@@ -84,25 +84,42 @@ void Look::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, floa
     g.setColour (theme::text);
     g.drawLine ({ centre.getPointOnCircumference (radius * 0.12f, angle), centre.getPointOnCircumference (radius * 0.52f, angle) }, 2.0f);
 
-    // Modulation: a thin ring from the knob's own setting to where the modulators push it right now,
-    // plus a dot at the live value.
-    const auto& mv = s.getProperties()["modPos"];
-    if (! mv.isVoid())
+    // Modulation: a soft band outside the knob over the range the modulators can push it (brighter while you
+    // right-click + drag the amount), and while it plays a bright arc from the knob's own setting to where
+    // it is pushed right now, with a dot there.
+    const auto& props = s.getProperties();
+    if (! props["modLo"].isVoid() || ! props["modPos"].isVoid())
     {
-        const float mp = juce::jlimit (0.0f, 1.0f, (float) (double) mv);
-        const auto mc = s.getProperties()["modCol"].isVoid() ? theme::phosphor
-                                                             : juce::Colour ((juce::uint32) (int) s.getProperties()["modCol"]);
-        const float ma = start + mp * (end - start);
+        const auto mc = props["modCol"].isVoid() ? theme::phosphor : juce::Colour ((juce::uint32) (int) props["modCol"]);
+        const bool dragging = props.contains ("modDragging");
         const float rr = radius + 3.5f;
-        juce::Path ring;
-        ring.addCentredArc (centre.x, centre.y, rr, rr, 0.0f, std::min (angle, ma), std::max (angle, ma), true);
-        g.setColour (mc.withAlpha (0.85f));
-        g.strokePath (ring, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        g.setColour (mc.brighter (0.4f));
-        g.fillEllipse (juce::Rectangle<float> (4.0f, 4.0f).withCentre (centre.getPointOnCircumference (rr, ma)));
+        if (! props["modLo"].isVoid())
+        {
+            const float lo = start + juce::jlimit (0.0f, 1.0f, (float) (double) props["modLo"]) * (end - start);
+            const float hi = start + juce::jlimit (0.0f, 1.0f, (float) (double) props["modHi"]) * (end - start);
+            if (hi - lo > 0.005f)
+            {
+                juce::Path band;
+                band.addCentredArc (centre.x, centre.y, rr, rr, 0.0f, lo, hi, true);
+                g.setColour (mc.withAlpha (dragging ? 0.75f : 0.3f));
+                g.strokePath (band, juce::PathStrokeType (dragging ? 4.0f : 3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::butt));
+                for (float e : { lo, hi })   // small ticks at both ends of the range
+                    g.drawLine (juce::Line<float> (centre.getPointOnCircumference (rr - 2.5f, e), centre.getPointOnCircumference (rr + 2.5f, e)),
+                                dragging ? 1.6f : 1.0f);
+            }
+        }
+        if (! props["modPos"].isVoid())
+        {
+            const float ma = start + juce::jlimit (0.0f, 1.0f, (float) (double) props["modPos"]) * (end - start);
+            juce::Path ring;
+            ring.addCentredArc (centre.x, centre.y, rr, rr, 0.0f, std::min (angle, ma), std::max (angle, ma), true);
+            g.setColour (mc.withAlpha (0.9f));
+            g.strokePath (ring, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.setColour (mc.brighter (0.5f));
+            g.fillEllipse (juce::Rectangle<float> (4.5f, 4.5f).withCentre (centre.getPointOnCircumference (rr, ma)));
+        }
     }
 }
-
 void Look::drawToggleButton (juce::Graphics& g, juce::ToggleButton& b, bool hi, bool)
 {
     auto r = b.getLocalBounds().toFloat().reduced (1.0f);
@@ -178,14 +195,24 @@ void Look::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, floa
     g.fillRect (juce::Rectangle<float> (std::max (r.getX(), pos - 1.5f), r.getY() + 2.0f, 1.5f, r.getHeight() - 4.0f));
     g.setColour (theme::brassDark);
     g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, 1.0f);
-    const auto& mv = s.getProperties()["modPos"];   // modulated: a tick where it is pushed to now
-    if (! mv.isVoid())
+    const auto& props = s.getProperties();   // modulated: the range as a soft band, the live value as a tick
+    if (! props["modLo"].isVoid() || ! props["modPos"].isVoid())
     {
-        const auto mc = s.getProperties()["modCol"].isVoid() ? theme::phosphor
-                                                             : juce::Colour ((juce::uint32) (int) s.getProperties()["modCol"]);
-        const float mx = r.getX() + juce::jlimit (0.0f, 1.0f, (float) (double) mv) * r.getWidth();
-        g.setColour (mc);
-        g.fillRect (juce::Rectangle<float> (mx - 1.0f, r.getY(), 2.0f, r.getHeight()));
+        const auto mc = props["modCol"].isVoid() ? theme::phosphor : juce::Colour ((juce::uint32) (int) props["modCol"]);
+        const bool dragging = props.contains ("modDragging");
+        if (! props["modLo"].isVoid())
+        {
+            const float lo = r.getX() + juce::jlimit (0.0f, 1.0f, (float) (double) props["modLo"]) * r.getWidth();
+            const float hi = r.getX() + juce::jlimit (0.0f, 1.0f, (float) (double) props["modHi"]) * r.getWidth();
+            g.setColour (mc.withAlpha (dragging ? 0.6f : 0.25f));
+            g.fillRect (juce::Rectangle<float> (lo, r.getBottom() - (dragging ? 5.0f : 3.5f), juce::jmax (1.0f, hi - lo), dragging ? 5.0f : 3.5f));
+        }
+        if (! props["modPos"].isVoid())
+        {
+            const float mx = r.getX() + juce::jlimit (0.0f, 1.0f, (float) (double) props["modPos"]) * r.getWidth();
+            g.setColour (mc);
+            g.fillRect (juce::Rectangle<float> (mx - 1.0f, r.getY(), 2.0f, r.getHeight()));
+        }
     }
 }
 

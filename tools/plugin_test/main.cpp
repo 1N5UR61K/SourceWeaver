@@ -1242,6 +1242,34 @@ int main (int argc, char** argv)
             se.updateModRingsForTest();   // (the editor's timer does this while it plays)
             check (cutoffKnob != nullptr && cutoffKnob->getProperties().contains ("modPos"),
                    "Recursive modulation: the Cutoff knob shows a modulation ring");
+            {
+                // The band shows the range: knob value -/+ the amount (an LFO swings both ways), and follows the amount.
+                const float base = proc.apvts.getParameter ("flt_cutoff")->getValue();
+                auto band = [&] { auto& p = cutoffKnob->getProperties(); return std::make_pair ((float) (double) p["modLo"], (float) (double) p["modHi"]); };
+                setPlain (params::rowId (row, "amt"), 0.2f);
+                se.updateModRingsForTest();
+                const auto b1 = band();
+                setPlain (params::rowId (row, "amt"), 0.4f);
+                se.updateModRingsForTest();
+                const auto b2 = band();
+                check (cutoffKnob != nullptr && std::abs (b1.first - (base - 0.2f)) < 0.01f && std::abs (b1.second - (base + 0.2f)) < 0.01f
+                           && b2.second - b2.first > b1.second - b1.first + 0.3f,
+                       "Recursive modulation: the knob shows the amount as a band that grows with it ("
+                           + juce::String (b1.first, 2) + ".." + juce::String (b1.second, 2) + " -> " + juce::String (b2.first, 2) + ".." + juce::String (b2.second, 2) + ")");
+                juce::Image im (juce::Image::ARGB, cutoffKnob->getWidth(), cutoffKnob->getHeight(), true);
+                juce::Graphics gk (im);
+                gk.fillAll (juce::Colour (0xff1b1f1d));
+                cutoffKnob->getProperties().set ("modDragging", true);
+                juce::ignoreUnused (gk);
+                im = ed->createComponentSnapshot (ed->getLocalArea (cutoffKnob, cutoffKnob->getLocalBounds()).expanded (10));
+                cutoffKnob->getProperties().remove ("modDragging");
+                juce::PNGImageFormat png;
+                auto kf = out.getChildFile ("knob_mod_band.png");
+                kf.deleteFile();
+                juce::FileOutputStream ks (kf);
+                png.writeImageToStream (im.rescaled (im.getWidth() * 3, im.getHeight() * 3), ks);
+                setPlain (params::rowId (row, "amt"), 0.8f);
+            }
             // Exports hear it too: the wet render with the LFO differs from the one without.
             using Fx = SourceweaverProcessor::ExportOptions::Fx;
             SourceweaverProcessor::ExportOptions o;

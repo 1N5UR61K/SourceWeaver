@@ -126,6 +126,8 @@ public:
     /** For Recursive's knobs (right-click = modulate): the processor, and a line in the status bar. */
     SourceweaverProcessor& processor() { return proc; }
     void showHint (const juce::String& text);
+    /** Redraws the modulation bands on the knobs now (while a modulation amount is being dragged). */
+    void refreshModRings() { if (rack != nullptr) updateModRings(); }
     RowList& getRowList() { return rowList; }   // for the headless test
 
 private:
