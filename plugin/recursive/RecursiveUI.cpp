@@ -327,7 +327,7 @@ Rack::Rack (SourceweaverProcessor& p) : proc (p)
     modButton.setClickingTogglesState (false);
     modButton.setWantsKeyboardFocus (false);
     modButton.setMouseClickGrabsKeyboardFocus (false);
-    modButton.onClick = [this] { select (selected == kModulationPage ? -1 : kModulationPage); };
+    modButton.onClick = [this] { if (onModulation) onModulation(); };
     addAndMakeVisible (modButton);
     startTimerHz (20);
 }
@@ -396,7 +396,6 @@ void Rack::select (int moduleId)
 {
     selected = moduleId;
     for (auto& c : cards) { c->selected = c->moduleId == moduleId; c->repaint(); }
-    modButton.setToggleState (moduleId == kModulationPage, juce::dontSendNotification);
     if (onSelect) onSelect (moduleId);
 }
 

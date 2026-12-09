@@ -10,8 +10,6 @@
 
 namespace recursive
 {
-/** The rack's MODULATION button shows this "page" (the modulators and the mod matrix). */
-constexpr int kModulationPage = 5;
 
 /** Recursive's look: brass-rimmed knobs with glowing value arcs, LED power buttons. */
 class Look : public juce::LookAndFeel_V4
@@ -68,6 +66,8 @@ public:
     void moveModule (int moduleId, int newPosition);
 
     std::function<void (int)> onSelect;    // a module was clicked
+    std::function<void()> onModulation;    // the MODULATION button: shows / hides the Modulation panel
+    void setModulationShown (bool on)      { modButton.setToggleState (on, juce::dontSendNotification); }
     std::function<void()> onClose;         // the small x: Recursive leaves the void
 
 private:
@@ -81,7 +81,7 @@ private:
     ModSlider inGain, outGain;
     juce::Label inLabel, outLabel;
     juce::TextButton closeButton { "x" };
-    juce::TextButton modButton { "MODULATION" };   // opens the Modulation page
+    juce::TextButton modButton { "MODULATION" };   // shows / hides the Modulation panel (beside the module page)
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> aIn, aOut;
     std::array<int, mmfx::Chain::kSlots> shownOrder {};
     juce::Rectangle<int> cardsArea;

@@ -248,8 +248,9 @@ private:
     // Recursive, when it has been called out of the void.
     std::unique_ptr<recursive::Rack> rack;
     std::unique_ptr<recursive::ModulePage> modulePage;
-    std::unique_ptr<ModPanel> modPanel;          // Recursive's Modulation page (rack: MOD)
-    juce::Viewport pageView;
+    std::unique_ptr<ModPanel> modPanel;          // Recursive's Modulation panel (rack: MODULATION), beside the module page
+    juce::Viewport pageView, modView;
+    void showModulation (bool show);
     void updateModRings();                       // knobs show where the modulators push them
     void syncRecursive();               // shows / hides the rack to match the processor
     void showModulePage (int moduleId); // -1 = back to the Sound panel
@@ -257,6 +258,7 @@ public:
     recursive::Rack* getRackForTest() { return rack.get(); }
     recursive::ModulePage* getModulePageForTest() { return modulePage.get(); }
     ModPanel* getModPanelForTest() { return modPanel.get(); }
+    void showModulationForTest (bool show) { showModulation (show); }
     void updateModRingsForTest() { updateModRings(); }
     void showSecretMenuForTest (int choice) { applySecret (choice); }
 private:

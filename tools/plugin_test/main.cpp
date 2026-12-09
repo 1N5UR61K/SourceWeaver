@@ -1174,9 +1174,12 @@ int main (int argc, char** argv)
             auto* p = proc.apvts.getParameter (id);
             p->setValueNotifyingHost (p->convertTo0to1 (v));
         };
-        se.getRackForTest()->select (recursive::kModulationPage);
-        check (se.getModPanelForTest() != nullptr && se.getModulePageForTest() == nullptr && se.getModPanelForTest()->getWidth() > 380,
-               "Recursive modulation: the MODULATION button shows the modulators and the matrix");
+        se.getRackForTest()->select (1);
+        se.showModulationForTest (true);
+        check (se.getModPanelForTest() != nullptr && se.getModulePageForTest() != nullptr && se.getModPanelForTest()->getWidth() > 380
+                   && se.getModulePageForTest()->isVisible()
+                   && ! se.getModPanelForTest()->getScreenBounds().intersects (se.getModulePageForTest()->getScreenBounds()),
+               "Recursive modulation: the MODULATION panel shows beside the module page (both at once)");
         auto findCombo = [] (juce::Component* root, int index)
         {
             std::vector<juce::ComboBox*> boxes;
@@ -1311,7 +1314,7 @@ int main (int argc, char** argv)
             check (sound && proc.wavetableName().contains ("WT"),
                    "Morphic: Square and Wavetable (from a row's sound: " + proc.wavetableName() + ") play " + err);
         }
-        se.getRackForTest()->select (recursive::kModulationPage);
+        se.getRackForTest()->select (2);
         {
             auto img = ed->createComponentSnapshot (ed->getLocalBounds());
             juce::PNGImageFormat png;
@@ -1320,7 +1323,19 @@ int main (int argc, char** argv)
             juce::FileOutputStream os (pf);
             png.writeImageToStream (img, os);
         }
-        se.getRackForTest()->select (2);
+        ed->setSize (1270, 800);   // the smallest window: still usable with both panels open
+        {
+            check (se.getGrid().getWidth() >= 200, "Recursive modulation: at the smallest window the grid keeps room ("
+                                                       + juce::String (se.getGrid().getWidth()) + " px)");
+            auto img = ed->createComponentSnapshot (ed->getLocalBounds());
+            juce::PNGImageFormat png;
+            auto pf = out.getChildFile ("window_modulation_small.png");
+            pf.deleteFile();
+            juce::FileOutputStream os (pf);
+            png.writeImageToStream (img, os);
+        }
+        ed->setSize (1900, 1050);
+        se.showModulationForTest (false);
         {
             auto img = ed->createComponentSnapshot (ed->getLocalBounds());
             juce::PNGImageFormat png;

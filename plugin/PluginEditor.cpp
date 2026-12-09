@@ -7,7 +7,7 @@ namespace
 constexpr int kPatternBar = 50;   // the logo row (with the pattern buttons)
 constexpr int kMinVoid = 150;     // narrower than this, the space next to the grid stays plain
 constexpr int kTopBar = 54, kToolBar = 50, kStatusBar = 28, kRowListWidth = 240, kMargin = 10, kSoundPanelWidth = 290;
-constexpr int kModPanelWidth = 430, kModPanelHeight = 740;   // Recursive's Modulation page
+constexpr int kModPanelWidth = 430, kModPanelHeight = 800;   // Recursive's Modulation page
 constexpr int kCaption = 14;   // the small spaced-capitals caption above each group of controls
 
 void styleLabel (juce::Label& l, const juce::String& text)
@@ -689,15 +689,20 @@ void SourceweaverEditor::resized()
         monoButton.setBounds (status.removeFromRight (52));
         statusTextRight = status.getRight() - 8;
     }
-    // The Modulation page needs more room than the Sound panel (its rows are wide).
-    soundPanel.setBounds (area.removeFromRight (modPanel != nullptr ? kModPanelWidth : kSoundPanelWidth));
-    if (modulePage != nullptr || modPanel != nullptr)
+    // Recursive's Modulation panel (when shown) at the far right, the module page (or the Sound panel) beside it.
+    if (modPanel != nullptr)
+    {
+        modView.setBounds (area.removeFromRight (kModPanelWidth).reduced (4, 6));
+        const int w = modView.getWidth() - modView.getScrollBarThickness();
+        modPanel->setSize (w, juce::jmax (modView.getHeight(), kModPanelHeight));
+    }
+    soundPanel.setBounds (area.removeFromRight (kSoundPanelWidth));
+    if (modulePage != nullptr)
     {
         // A Recursive module's controls take the Sound panel's place (scrolling if the window is short).
         pageView.setBounds (soundPanel.getBounds().reduced (4, 6));
         const int w = pageView.getWidth() - pageView.getScrollBarThickness();
-        if (modulePage != nullptr) modulePage->setSize (w, juce::jmax (pageView.getHeight(), modulePage->heightFor (w)));
-        if (modPanel != nullptr) modPanel->setSize (w, juce::jmax (pageView.getHeight(), kModPanelHeight));
+        modulePage->setSize (w, juce::jmax (pageView.getHeight(), modulePage->heightFor (w)));
     }
     // The names get the room the square grid doesn't need (or the width dragged by hand).
     int rowsWidth;
@@ -724,7 +729,7 @@ void SourceweaverEditor::resized()
         // The grid: square cells. With 64 columns it takes all the width it can (cells get narrower if needed).
         const int cols = proc.getGridColumns();
         constexpr int kRackWidth = 250;
-        const int room = rack != nullptr ? area.getWidth() - kRackWidth - kMargin : area.getWidth();
+        const int room = rack != nullptr ? juce::jmax (220, area.getWidth() - kRackWidth - kMargin) : area.getWidth();
         const int gridW = juce::jmin (room, GridView::widthFor (area.getHeight(), cols) + 1);
         grid.setBounds (area.removeFromLeft (juce::jmax (cols == src::kNumSteps ? room : 0, gridW)));
         // What is left over (a wide or maximised window): the void, or Recursive's rack when it has been called.
@@ -850,6 +855,7 @@ void SourceweaverEditor::syncRecursive()
     {
         rack = std::make_unique<recursive::Rack> (proc);
         rack->onSelect = [this] (int id) { showModulePage (id); };
+        rack->onModulation = [this] { showModulation (modPanel == nullptr); };
         rack->onClose = [this]
         {
             juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<SourceweaverEditor> (this)]
@@ -865,29 +871,21 @@ void SourceweaverEditor::syncRecursive()
     if (! on && rack != nullptr)
     {
         showModulePage (-1);
+        if (modPanel != nullptr) { modView.setViewedComponent (nullptr, false); modPanel.reset(); modView.setVisible (false); }
         rack.reset();
     }
+    if (on && rack != nullptr && modPanel == nullptr && (bool) proc.apvts.state.getProperty ("modOpen", false))
+        showModulation (true);
 }
 
 void SourceweaverEditor::showModulePage (int moduleId)
 {
     pageView.setViewedComponent (nullptr, false);
     modulePage.reset();
-    modPanel.reset();
     if (moduleId >= 0)
     {
-        juce::Component* page = nullptr;
-        if (moduleId == recursive::kModulationPage)
-        {
-            modPanel = std::make_unique<ModPanel> (proc);
-            page = modPanel.get();
-        }
-        else
-        {
-            modulePage = std::make_unique<recursive::ModulePage> (proc, moduleId);
-            page = modulePage.get();
-        }
-        pageView.setViewedComponent (page, false);
+        modulePage = std::make_unique<recursive::ModulePage> (proc, moduleId);
+        pageView.setViewedComponent (modulePage.get(), false);
         pageView.setScrollBarsShown (true, false);
         pageView.setScrollBarThickness (8);
         addAndMakeVisible (pageView);
@@ -897,7 +895,29 @@ void SourceweaverEditor::showModulePage (int moduleId)
         pageView.setVisible (false);
         if (rack != nullptr && rack->getSelected() >= 0) rack->select (-1);
     }
-    soundPanel.setVisible (modulePage == nullptr && modPanel == nullptr);
+    soundPanel.setVisible (modulePage == nullptr);
+    resized();
+}
+
+void SourceweaverEditor::showModulation (bool show)
+{
+    show = show && rack != nullptr;
+    proc.apvts.state.setProperty ("modOpen", show, nullptr);   // remembered with the project
+    if (show && modPanel == nullptr)
+    {
+        modPanel = std::make_unique<ModPanel> (proc);
+        modView.setViewedComponent (modPanel.get(), false);
+        modView.setScrollBarsShown (true, false);
+        modView.setScrollBarThickness (8);
+        addAndMakeVisible (modView);
+    }
+    else if (! show && modPanel != nullptr)
+    {
+        modView.setViewedComponent (nullptr, false);
+        modPanel.reset();
+        modView.setVisible (false);
+    }
+    if (rack != nullptr) rack->setModulationShown (modPanel != nullptr);
     resized();
 }
 
