@@ -1,8 +1,10 @@
 // Recursive's parameters inside Sourceweaver: the same IDs, ranges and defaults as the Recursive plugin
-// (copied from its PluginProcessor.cpp), without its sampler and resampler.
+// (copied from its PluginProcessor.cpp, v1.0), without its sampler and resampler: the five modules,
+// the 4 modulators and the 32-row mod matrix.
 #include "RecursiveParams.h"
 #include "chain.h"
 #include "common/trigger.h"
+#include "mod/modulators.h"
 using APF = juce::AudioParameterFloat;
 using APB = juce::AudioParameterBool;
 using APC = juce::AudioParameterChoice;
@@ -65,7 +67,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout params::createLayout() {
   dbp("out_gain", "Output Gain", -24.0f, 24.0f, 0.0f);
 
   // Slots: on/off + mix
-  const bool defOn[] = { true, true, false, false, true };
+  const bool defOn[] = { false, false, false, false, false };  // v1.0: everything starts off
   const float defMix[] = { 1.0f, 1.0f, 0.5f, 0.5f, 0.4f };
   for (int m = 0; m < Chain::kSlots; ++m) {
     juce::String pre = params::slotPrefix(m);
@@ -82,6 +84,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout params::createLayout() {
   pct("drv_char", "Erosion Character", 0.3f);
   pct("drv_tone", "Erosion Tone", 1.0f);
   dbp("drv_out", "Erosion Output", -24.0f, 12.0f, 0.0f);
+  pct("drv_env", "Erosion Env Amount", 0.0f, -1.0f, 1.0f);
+  dbp("drv_thresh", "Erosion Env Threshold", -60.0f, 0.0f, -40.0f);
+  msKnob("drv_release", "Erosion Env Release", 5.0f, 1000.0f, 120.0f, 120.0f);
 
   // Magma (filter)
   choice("flt_model", "Magma Model", { "MS-20", "Polivoks", "Ladder", "Diode", "Comb" }, 0);
@@ -105,7 +110,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout params::createLayout() {
   }
 
   // Morphic (cross-modulation, Warps DSP)
-  choice("wrp_carrier", "Morphic Carrier", { "Sine", "Triangle", "Saw", "Sidechain" }, 0);
+  choice("wrp_carrier", "Morphic Carrier", { "Sine", "Triangle", "Saw", "Sidechain", "Square", "Wavetable" }, 0);
+  pct("wrp_pw", "Morphic Pulse Width", 0.5f, 0.05f, 0.95f);
+  pct("wrp_wtpos", "Morphic Wavetable Position", 0.0f);
   pct("wrp_algo", "Morphic Algorithm", 0.3f);
   pct("wrp_timbre", "Morphic Timbre", 0.5f);
   note("wrp_pitch", "Morphic Pitch", 24.0f, 96.0f, 48.0f);
@@ -174,6 +181,82 @@ juce::AudioProcessorValueTreeState::ParameterLayout params::createLayout() {
   num("sed_bpm", "Sediment Free BPM", 40.0f, 240.0f, 120.0f, 0.1f, " bpm");
   choice("sed_sync", "Sediment Tempo", { "DAW", "Free" }, 0);
 
+  // Modulators (4 slots).
+  {
+    juce::StringArray types, waves, models, notes;
+    for (int i = 0; i < mmfx::Modulator::TYPE_COUNT; ++i) types.add(mmfx::Modulator::typeName(i));
+    for (int i = 0; i < mmfx::Modulator::WAVE_COUNT; ++i) waves.add(mmfx::Modulator::waveName(i));
+    for (int i = 0; i < mmfx::Modulator::kModels; ++i) models.add(mmfx::Modulator::modelName(i));
+    for (int i = 0; i < mmfx::Modulator::kNotes; ++i) notes.add(mmfx::Modulator::noteName(i));
+    for (int m = 0; m < 4; ++m) {
+      const juce::String pre = "mod" + juce::String(m + 1) + "_", nm = "Mod " + juce::String(m + 1) + " ";
+      auto id = [&](const char* s) { return pre + s; };
+      auto nmf = [&](const char* s) { return nm + s; };
+      p.push_back(std::make_unique<APC>(juce::ParameterID { id("type"), 1 }, nmf("Type"), types, 0));
+      p.push_back(std::make_unique<APC>(juce::ParameterID { id("sync"), 1 }, nmf("Sync"), juce::StringArray { "Free", "Sync" }, 1));
+      {
+        Range r(0.01f, 40.0f, 0.001f);
+        r.setSkewForCentre(1.0f);
+        p.push_back(std::make_unique<APF>(juce::ParameterID { id("rate"), 1 }, nmf("Rate"), r, 1.0f,
+            attr([](float v) { return v < 1.0f ? juce::String(v, 2) + " Hz" : juce::String(v, 1) + " Hz"; })));
+      }
+      p.push_back(std::make_unique<APC>(juce::ParameterID { id("note"), 1 }, nmf("Note"), notes, 6));
+      p.push_back(std::make_unique<APC>(juce::ParameterID { id("wave"), 1 }, nmf("Waveform"), waves, 0));
+      p.push_back(std::make_unique<APF>(juce::ParameterID { id("shape"), 1 }, nmf("Shape"), Range(0.0f, 1.0f, 0.0001f), 0.5f,
+                                        attr([](float v) { return percent(v); })));
+      p.push_back(std::make_unique<APF>(juce::ParameterID { id("phase"), 1 }, nmf("Phase"), Range(0.0f, 1.0f, 0.0001f), 0.0f,
+                                        attr([](float v) { return juce::String(juce::roundToInt(v * 360.0f)) + juce::String(juce::CharPointer_UTF8("\xc2\xb0")); })));
+      p.push_back(std::make_unique<APB>(juce::ParameterID { id("rndph"), 1 }, nmf("Random Phase"), false));
+      {
+        Range a(0.1f, 1000.0f, 0.01f); a.setSkewForCentre(30.0f);
+        p.push_back(std::make_unique<APF>(juce::ParameterID { id("atk"), 1 }, nmf("Attack"), a, 10.0f,
+            attr([](float v) { return v < 10.0f ? juce::String(v, 1) + " ms" : juce::String(juce::roundToInt(v)) + " ms"; })));
+        Range rl(1.0f, 5000.0f, 0.1f); rl.setSkewForCentre(300.0f);
+        p.push_back(std::make_unique<APF>(juce::ParameterID { id("rel"), 1 }, nmf("Release"), rl, 200.0f,
+            attr([](float v) { return juce::String(juce::roundToInt(v)) + " ms"; })));
+      }
+      p.push_back(std::make_unique<APF>(juce::ParameterID { id("thresh"), 1 }, nmf("Threshold"), Range(-60.0f, 0.0f, 0.01f), -50.0f,
+                                        attr([](float v) { return db(v); })));
+      p.push_back(std::make_unique<APF>(juce::ParameterID { id("gain"), 1 }, nmf("Gain"), Range(-24.0f, 24.0f, 0.01f), 0.0f,
+                                        attr([](float v) { return db(v); })));
+      p.push_back(std::make_unique<APC>(juce::ParameterID { id("model"), 1 }, nmf("Model"), models, 0));
+      p.push_back(std::make_unique<APF>(juce::ParameterID { id("speed"), 1 }, nmf("Speed"), Range(0.0f, 1.0f, 0.0001f), 0.5f,
+                                        attr([](float v) { return percent(v); })));
+      p.push_back(std::make_unique<APF>(juce::ParameterID { id("curve"), 1 }, nmf("Curve"), Range(-1.0f, 1.0f, 0.0001f), 0.0f,
+                                        attr([](float v) { return percent(v); })));
+      p.push_back(std::make_unique<APF>(juce::ParameterID { id("skew"), 1 }, nmf("Skew"), Range(-1.0f, 1.0f, 0.0001f), 0.0f,
+                                        attr([](float v) { return percent(v); })));
+      p.push_back(std::make_unique<APC>(juce::ParameterID { id("oneshot"), 1 }, nmf("Mode"), juce::StringArray { "Loop", "One-Shot" }, 0));
+      p.push_back(std::make_unique<APB>(juce::ParameterID { id("snap"), 1 }, nmf("Snap to Grid"), true));
+      p.push_back(std::make_unique<APC>(juce::ParameterID { id("grid"), 1 }, nmf("Grid"), juce::StringArray { "2", "4", "8", "16", "32" }, 2));
+      p.push_back(std::make_unique<APF>(juce::ParameterID { id("steps"), 1 }, nmf("Steps"), Range(1.0f, 32.0f, 1.0f), 16.0f,
+                                        attr([](float v) { return juce::String(juce::roundToInt(v)); })));
+      p.push_back(std::make_unique<APC>(juce::ParameterID { id("slope"), 1 }, nmf("Slope"),
+                                        juce::StringArray { "No Slope", "Rising Edges", "Falling Edges", "All Edges" }, 0));
+      p.push_back(std::make_unique<APF>(juce::ParameterID { id("slamt"), 1 }, nmf("Slope Amount"), Range(0.0f, 1.0f, 0.0001f), 0.3f,
+                                        attr([](float v) { return percent(v); })));
+      p.push_back(std::make_unique<APF>(juce::ParameterID { id("macro"), 1 }, nmf("Macro"), Range(0.0f, 1.0f, 0.0001f), 0.0f,
+                                        attr([](float v) { return percent(v); })));
+    }
+  }
+  // Mod matrix (32 rows; v0.9 had 8). The target list is params::modDestinations() (append-only).
+  {
+    juce::StringArray dests { "None" };
+    for (const auto& d : params::modDestinations()) {
+      juce::String name = d;
+      for (auto& prm : p)
+        if (prm->getParameterID() == d) { name = prm->getName(64); break; }
+      dests.add(name);
+    }
+    for (int r = 0; r < params::kModRows; ++r) {
+      const juce::String pre = "mm" + juce::String(r + 1) + "_", nm = "Matrix " + juce::String(r + 1) + " ";
+      p.push_back(std::make_unique<APC>(juce::ParameterID { pre + "src", 1 }, nm + "Source",
+                                        juce::StringArray { "None", "Mod 1", "Mod 2", "Mod 3", "Mod 4" }, 0));
+      p.push_back(std::make_unique<APC>(juce::ParameterID { pre + "dst", 1 }, nm + "Target", dests, 0));
+      p.push_back(std::make_unique<APF>(juce::ParameterID { pre + "amt", 1 }, nm + "Amount", Range(-1.0f, 1.0f, 0.0001f), 0.5f,
+                                        attr([](float v) { return percent(v); })));
+    }
+  }
 
   return { p.begin(), p.end() };
 }

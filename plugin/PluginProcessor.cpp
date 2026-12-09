@@ -40,6 +40,7 @@ void SourceweaverProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     fxScratch.assign ((size_t) fxMaxBlock, 0.0f);
     pullRecursiveParams();
     chain.prepare (takeRate, fxMaxBlock);
+    modulation.prepare (takeRate);
     fxNotesHeld = 0;
     fxHeld.fill (false);
     midiOutBuffer.ensureSize ((size_t) src::kMaxMidiOutEvents * 8);

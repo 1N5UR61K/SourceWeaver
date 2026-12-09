@@ -182,6 +182,31 @@ Not in yet: Strata FX (Phase 8). See `PLAN.md`, section 13.
   Saved with the project, and .wav exports follow them (what you hear is what you export).
 - The **GRID** group (was VIEW) holds Guide and Clear Grid.
 - Some things are not written here. Widen the window. The weave goes deeper.
+
+## Update (2026-12-09)
+- **File menu:** *Load last state* (the standalone now opens empty) and *Close*. Full screen works properly
+  (F11 or the maximise button); **Esc** leaves it.
+- **Mouse:** Ctrl+drag a step = pitch. Alt+click a step = its settings. With Select, Ctrl or Shift + click/drag
+  adds to the selection.
+- **Create source > Slice a long sound** puts slice 1 on row 1 / step 1, slice 2 on row 2 / step 2... (a ladder:
+  press Play to hear them in order), each step as long as its slice, all at default volume / pan / pitch.
+  *...at random places* takes the 32 slices from random places in the file. No import adds random variation now.
+- **Renames:** Create source (before TOOLS), GENERATE = Pattern + Curve, WEAVE (was Transform).
+- **Bottom bar:** Tooltips on/off and Mono. Pre-listen is under row 32.
+- **Speed** is a slider; changing it while playing stays on the beat. **Tap** next to BPM taps the tempo.
+- **Steps line** (the end of the pattern) is always shown: drag it, or type in Steps.
+- **MIDI rows:** volume = velocity, pan = mod wheel (CC 1), pitch = pitch.
+- **Row record** waits for Play (stopped) or the next beat (playing), then cuts the take across the row from there.
+- **Export:** ALL = every row in one file, STEMS = one file per row that plays (in a "... stems" folder);
+  DRY / WET = with or without Recursive. Both work for .wav export and for dragging out.
+- The small **+** at the end of the pattern bar keeps the secret menu reachable (64 steps and Recursive together).
+- **Recursive v1.0** (the new one, effect edition): Erosion has an envelope follower; Morphic has Square (Pulse
+  Width) and Wavetable waves (Load wavetable..., or *From a row...* makes one from a row's sound, saved in
+  Documents\Sourceweaver\Wavetables); **MODULATION** under the rack: 4 modulators (LFO, envelope follower,
+  random, AD, drawn shape, step sequencer, macro) and a 32-row mod matrix. **Right-click any Recursive knob**
+  (or a module's mix, IN, OUT) to modulate it; right-click + drag sets how much. Modulated knobs show a ring.
+  .wav exports are modulated too. All of it is saved with the project.
+
 ## Mac and Linux (Phase 7)
 The Mac and Linux versions are built on GitHub's computers each time the project is pushed (see
 `.github/workflows/build.yml`). On the GitHub page of the project: **Actions** → the latest run → **Artifacts** at

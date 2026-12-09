@@ -9,6 +9,7 @@ target_sources(SourceweaverPluginTest PRIVATE
   ../../plugin/CellEditor.cpp
   ../../plugin/SoundPanel.cpp ../../plugin/ToolPanels.cpp ../../plugin/PatternStrip.cpp ../../plugin/PluginMidiExport.cpp
   ../../plugin/PluginRecursive.cpp ../../plugin/recursive/RecursiveParams.cpp ../../plugin/recursive/RecursiveUI.cpp
+  ../../plugin/recursive/RecursiveMod.cpp ../../plugin/recursive/ModPanel.cpp
   ../../plugin/recursive/Visualizers.cpp)
 target_include_directories(SourceweaverPluginTest PRIVATE ../../plugin ../../plugin/recursive)
 if (MSVC)

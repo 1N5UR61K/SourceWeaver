@@ -6,9 +6,13 @@
 #include "../PluginProcessor.h"
 #include "Visualizers.h"
 #include "Theme.h"
+#include "ModSlider.h"
 
 namespace recursive
 {
+/** The rack's MODULATION button shows this "page" (the modulators and the mod matrix). */
+constexpr int kModulationPage = 5;
+
 /** Recursive's look: brass-rimmed knobs with glowing value arcs, LED power buttons. */
 class Look : public juce::LookAndFeel_V4
 {
@@ -44,7 +48,7 @@ public:
 private:
     Rack& rack;
     juce::ToggleButton power;
-    juce::Slider mix;
+    ModSlider mix;   // right-click = modulate
     juce::TextButton up { juce::String::fromUTF8 ("\xe2\x96\xb2") }, down { juce::String::fromUTF8 ("\xe2\x96\xbc") };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> aPower;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> aMix;
@@ -74,9 +78,10 @@ private:
     Look look;
     std::vector<std::unique_ptr<Card>> cards;   // by module id
     int selected = -1;
-    juce::Slider inGain, outGain;
+    ModSlider inGain, outGain;
     juce::Label inLabel, outLabel;
     juce::TextButton closeButton { "x" };
+    juce::TextButton modButton { "MODULATION" };   // opens the Modulation page
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> aIn, aOut;
     std::array<int, mmfx::Chain::kSlots> shownOrder {};
     juce::Rectangle<int> cardsArea;
@@ -118,7 +123,12 @@ private:
     juce::String blurb;
     juce::Label tempoInfo;
     mmfx::OnsetTrigger* detector = nullptr;
-    int lastHits = 0, shownModel = -1;
+    int lastHits = 0, shownModel = -1, shownCarrier = -1;
+    // Morphic: the wavetable (shown when the wave is Wavetable).
+    juce::TextButton wtLoad { "Load wavetable..." }, wtFromRow { "From a row..." };
+    juce::Label wtName;
+    juce::String lastWtName;
+    std::unique_ptr<juce::FileChooser> chooser;
     float hitGlow = 0.0f;
     bool hitActive = false;
 };

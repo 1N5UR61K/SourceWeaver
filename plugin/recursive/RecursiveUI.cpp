@@ -83,6 +83,24 @@ void Look::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, floa
     g.drawEllipse (body, 1.4f);
     g.setColour (theme::text);
     g.drawLine ({ centre.getPointOnCircumference (radius * 0.12f, angle), centre.getPointOnCircumference (radius * 0.52f, angle) }, 2.0f);
+
+    // Modulation: a thin ring from the knob's own setting to where the modulators push it right now,
+    // plus a dot at the live value.
+    const auto& mv = s.getProperties()["modPos"];
+    if (! mv.isVoid())
+    {
+        const float mp = juce::jlimit (0.0f, 1.0f, (float) (double) mv);
+        const auto mc = s.getProperties()["modCol"].isVoid() ? theme::phosphor
+                                                             : juce::Colour ((juce::uint32) (int) s.getProperties()["modCol"]);
+        const float ma = start + mp * (end - start);
+        const float rr = radius + 3.5f;
+        juce::Path ring;
+        ring.addCentredArc (centre.x, centre.y, rr, rr, 0.0f, std::min (angle, ma), std::max (angle, ma), true);
+        g.setColour (mc.withAlpha (0.85f));
+        g.strokePath (ring, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour (mc.brighter (0.4f));
+        g.fillEllipse (juce::Rectangle<float> (4.0f, 4.0f).withCentre (centre.getPointOnCircumference (rr, ma)));
+    }
 }
 
 void Look::drawToggleButton (juce::Graphics& g, juce::ToggleButton& b, bool hi, bool)
@@ -160,6 +178,15 @@ void Look::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, floa
     g.fillRect (juce::Rectangle<float> (std::max (r.getX(), pos - 1.5f), r.getY() + 2.0f, 1.5f, r.getHeight() - 4.0f));
     g.setColour (theme::brassDark);
     g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, 1.0f);
+    const auto& mv = s.getProperties()["modPos"];   // modulated: a tick where it is pushed to now
+    if (! mv.isVoid())
+    {
+        const auto mc = s.getProperties()["modCol"].isVoid() ? theme::phosphor
+                                                             : juce::Colour ((juce::uint32) (int) s.getProperties()["modCol"]);
+        const float mx = r.getX() + juce::jlimit (0.0f, 1.0f, (float) (double) mv) * r.getWidth();
+        g.setColour (mc);
+        g.fillRect (juce::Rectangle<float> (mx - 1.0f, r.getY(), 2.0f, r.getHeight()));
+    }
 }
 
 //==============================================================================
@@ -175,9 +202,10 @@ Card::Card (Rack& r, SourceweaverProcessor& p, int id) : moduleId (id), rack (r)
     mix.setColour (juce::Slider::trackColourId, accent (id).withAlpha (0.55f));
     mix.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
     mix.setColour (juce::Slider::textBoxTextColourId, theme::text);
-    mix.setTooltip ("Dry / wet");
+    mix.setTooltip ("Dry / wet. Right-click to modulate it.");
     addAndMakeVisible (mix);
     aMix = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (p.apvts, pre + "_mix", mix);
+    mix.setComponentID (pre + "_mix");   // right-click = modulate it
     mix.textFromValueFunction = [] (double v) { return "mix " + juce::String (juce::roundToInt (v * 100)) + "%"; };
     mix.updateText();
 
@@ -245,6 +273,7 @@ Rack::Rack (SourceweaverProcessor& p) : proc (p)
     }
     auto setupGain = [this] (juce::Slider& s, juce::Label& l, const char* text, const char* id)
     {
+        s.setComponentID (id);
         s.setSliderStyle (juce::Slider::LinearBar);
         s.setColour (juce::Slider::trackColourId, theme::brass.withAlpha (0.5f));
         s.setColour (juce::Slider::textBoxTextColourId, theme::text);
@@ -266,6 +295,13 @@ Rack::Rack (SourceweaverProcessor& p) : proc (p)
     closeButton.setMouseClickGrabsKeyboardFocus (false);
     closeButton.onClick = [this] { if (onClose) onClose(); };
     addAndMakeVisible (closeButton);
+    modButton.setTooltip ("Recursive's modulators: LFOs, envelope followers, random, AD, drawn shapes, step sequences and "
+                          "macros, and the mod matrix. Tip: right-click any knob to modulate it.");
+    modButton.setClickingTogglesState (false);
+    modButton.setWantsKeyboardFocus (false);
+    modButton.setMouseClickGrabsKeyboardFocus (false);
+    modButton.onClick = [this] { select (selected == kModulationPage ? -1 : kModulationPage); };
+    addAndMakeVisible (modButton);
     startTimerHz (20);
 }
 
@@ -307,7 +343,9 @@ void Rack::resized()
     gains.removeFromLeft (8);
     outLabel.setBounds (gains.removeFromLeft (32));
     outGain.setBounds (gains);
-    area.removeFromBottom (10);
+    area.removeFromBottom (8);
+    modButton.setBounds (area.removeFromBottom (26));
+    area.removeFromBottom (12);
     cardsArea = area;
     layoutCards();
 }
@@ -331,6 +369,7 @@ void Rack::select (int moduleId)
 {
     selected = moduleId;
     for (auto& c : cards) { c->selected = c->moduleId == moduleId; c->repaint(); }
+    modButton.setToggleState (moduleId == kModulationPage, juce::dontSendNotification);
     if (onSelect) onSelect (moduleId);
 }
 
@@ -374,7 +413,8 @@ ModulePage::ModulePage (SourceweaverProcessor& p, int id) : proc (p), moduleId (
             c->label->setJustificationType (juce::Justification::centred);
             c->label->setFont (juce::FontOptions (12.0f));
             addAndMakeVisible (*c->label);
-            c->slider = std::make_unique<juce::Slider> (juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow);
+            c->slider = std::make_unique<ModSlider> (juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow);
+            c->slider->setComponentID (item.id);   // right-click = modulate; the modulation ring finds it
             c->slider->setTextBoxStyle (juce::Slider::TextBoxBelow, false, 76, 15);
             c->slider->setColour (juce::Slider::rotarySliderFillColourId, col);
             addAndMakeVisible (*c->slider);
@@ -467,6 +507,47 @@ ModulePage::ModulePage (SourceweaverProcessor& p, int id) : proc (p), moduleId (
         tempoInfo.setColour (juce::Label::textColourId, col);
         addAndMakeVisible (tempoInfo);
     }
+    if (id == mmfx::MODULE_WARPS)
+    {
+        for (auto* b : { &wtLoad, &wtFromRow })
+        {
+            b->setWantsKeyboardFocus (false);
+            b->setMouseClickGrabsKeyboardFocus (false);
+            addChildComponent (*b);
+        }
+        wtName.setFont (juce::FontOptions (11.5f));
+        wtName.setColour (juce::Label::textColourId, theme::dim);
+        addChildComponent (wtName);
+        wtLoad.setTooltip ("Load a wavetable (a WAV file of single-cycle waves, e.g. 2048 samples each; any other sound is cut into 64 waves).");
+        wtFromRow.setTooltip ("Make a wavetable from one of your rows' sounds (cut into 64 waves). Also saved to Documents\\Sourceweaver\\Wavetables.");
+        wtLoad.onClick = [this]
+        {
+            chooser = std::make_unique<juce::FileChooser> ("Load a wavetable", juce::File(), "*.wav;*.aif;*.aiff;*.flac");
+            chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                                  [safe = juce::Component::SafePointer<ModulePage> (this)] (const juce::FileChooser& fc)
+            {
+                const auto f = fc.getResult();
+                if (safe == nullptr || ! f.existsAsFile()) return;
+                juce::String err;
+                if (! safe->proc.loadWavetable (f, err)) safe->wtName.setText (err, juce::dontSendNotification);
+            });
+        };
+        wtFromRow.onClick = [this]
+        {
+            juce::PopupMenu m;
+            m.addSectionHeader ("Make a wavetable from");
+            for (int r = 0; r < src::kNumSlots; ++r)
+                if (! proc.isSlotEmpty (r)) m.addItem (r + 1, juce::String (r + 1).paddedLeft ('0', 2) + "  " + proc.getSlotName (r));
+            if (m.getNumItems() <= 1) m.addItem (-1, "(no row has a sound yet)", false);
+            m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&wtFromRow),
+                             [safe = juce::Component::SafePointer<ModulePage> (this)] (int r)
+            {
+                if (safe == nullptr || r <= 0) return;
+                juce::String err;
+                if (! safe->proc.wavetableFromRow (r - 1, err)) safe->wtName.setText (err, juce::dontSendNotification);
+            });
+        };
+    }
     if (id == mmfx::MODULE_RINGS) detector = &chain.rings.detector;
     if (id == mmfx::MODULE_WARPS) detector = &chain.warps.detector;
     if (detector != nullptr) lastHits = detector->hits.load();
@@ -508,6 +589,33 @@ void ModulePage::timerCallback()
         const int mode = val ("wrp_mode"), notes = val ("wrp_notes"), carrier = val ("wrp_carrier");
         hitActive = mode != 0;
         dim ([&] (const juce::String& id) { return params::metamorphActive (id, mode, notes, carrier); });
+        if (carrier * 10 + mode != shownCarrier)
+        {
+            shownCarrier = carrier * 10 + mode;
+            const bool wt = carrier == 5;
+            // Algorithm, Pulse Width and WT Position share one knob: Synth mode has no algorithm,
+            // so there it becomes the Square's pulse width or the wavetable position.
+            const juce::String shown = mode != 1 ? "wrp_algo" : carrier == 4 ? "wrp_pw" : wt ? "wrp_wtpos" : "wrp_algo";
+            for (auto& c : controls)
+                if (c->id == "wrp_algo" || c->id == "wrp_pw" || c->id == "wrp_wtpos")
+                {
+                    c->slider->setVisible (c->id == shown);
+                    c->label->setVisible (c->id == shown);
+                }
+            wtLoad.setVisible (wt);
+            wtFromRow.setVisible (wt);
+            wtName.setVisible (wt);
+            resized();
+        }
+        if (carrier == 5)
+        {
+            const auto n = proc.wavetableName();
+            const auto t = n.isEmpty() ? juce::String ("no wavetable yet (plays a saw)") : "wavetable: " + n;
+            const bool showingError = ! wtName.getText().startsWith ("wavetable") && ! wtName.getText().startsWith ("no wavetable")
+                                      && wtName.getText().isNotEmpty() && n == lastWtName;
+            if (! showingError && wtName.getText() != t) wtName.setText (t, juce::dontSendNotification);
+            lastWtName = n;
+        }
     }
     if (detector != nullptr)
     {
@@ -604,6 +712,18 @@ int ModulePage::layout (int width, bool apply)
         if (apply) tempoInfo.setBounds (pad, y, w, 20);
         y += 24;
     }
+    if (moduleId == mmfx::MODULE_WARPS && wtLoad.isVisible())
+    {
+        if (apply)
+        {
+            auto row = juce::Rectangle<int> (pad, y, w, 24);
+            wtLoad.setBounds (row.removeFromLeft (w / 2 - 3));
+            row.removeFromLeft (6);
+            wtFromRow.setBounds (row);
+            wtName.setBounds (pad, y + 26, w, 18);
+        }
+        y += 50;
+    }
     {
         int x = pad;
         bool any = false;
@@ -622,6 +742,8 @@ int ModulePage::layout (int width, bool apply)
     for (auto& c : controls)
     {
         if (c->kind != params::Ctl::Knob) continue;
+        if (c->id == "wrp_pw" || c->id == "wrp_wtpos" || c->id == "wrp_algo")
+            if (! c->slider->isVisible()) continue;   // these three share one place
         auto cell = juce::Rectangle<int> (pad + (i % perRow) * cw, y + (i / perRow) * ch, cw, ch).reduced (3, 2);
         if (apply) { c->label->setBounds (cell.removeFromTop (16)); c->slider->setBounds (cell); }
         ++i;

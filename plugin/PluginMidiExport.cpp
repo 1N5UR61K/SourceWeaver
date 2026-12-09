@@ -421,12 +421,17 @@ juce::String SourceweaverProcessor::renderPattern (int pattern, const ExportOpti
 
     // Recursive's effects (wet / wet only): a copy of the chain with the same knobs, after the sequencer.
     std::unique_ptr<mmfx::Chain> fx;
+    std::unique_ptr<recursive::Modulation> fxMod;   // its own modulators, started from the top like the pattern
     int fxLatency = 0;
     if (opt.fx != ExportOptions::Fx::dry && recursiveOn.load())
     {
         fx = std::make_unique<mmfx::Chain>();
+        fxMod = std::make_unique<recursive::Modulation> (apvts);
+        fxMod->prepare (opt.sampleRate);
+        for (int i = 0; i < kMods; ++i) fxMod->setData (i, modData[(size_t) i]);
         applyRecursiveParams (apvts, *fx, getRecursiveOrder());
         fx->prepare (opt.sampleRate, block);
+        fx->warps.wavetable.store (wtOwned.get());   // Morphic's wavetable (it stays put while we render)
         fxLatency = fx->latency();
         std::vector<float> z ((size_t) block, 0.0f), z2 ((size_t) block, 0.0f);
         fx->process (z.data(), z2.data(), block, {});   // settles the module order before the first note
@@ -479,8 +484,30 @@ juce::String SourceweaverProcessor::renderPattern (int pattern, const ExportOpti
                 ctx.bpm = bpm;
                 ctx.playing = true;
                 ctx.ppq = fxPos;
+                if (fxMod->anyOn())
+                {
+                    // The modulators move the knobs every 64 samples, as when it plays.
+                    for (int o = 0, len = 0; o < n; o += len)
+                    {
+                        len = juce::jmin (64, n - o);
+                        mmfx::ProcessContext c = ctx;
+                        if (o > 0) c.noteOn = false;
+                        c.ppq = fxPos + (double) o * bpm / (60.0 * opt.sampleRate);
+                        mmfx::ModClock mc;
+                        mc.running = true;
+                        mc.bpm = bpm;
+                        mc.ppq = c.ppq;
+                        fxMod->run (len, mc, (ctx.noteOn && o == 0) || (p == 0 && o == 0), false);
+                        applyRecursiveParams (apvts, *fx, getRecursiveOrder(), fxMod.get());
+                        fxMod->listen (L.data() + p + o, R.data() + p + o, len);
+                        fx->process (L.data() + p + o, R.data() + p + o, len, c);
+                    }
+                }
+                else
+                {
+                    fx->process (L.data() + p, R.data() + p, n, ctx);
+                }
                 fxPos += (double) n * bpm / (60.0 * opt.sampleRate);
-                fx->process (L.data() + p, R.data() + p, n, ctx);
             }
         }
     };

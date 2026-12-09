@@ -8,6 +8,7 @@
 #include "PatternStrip.h"
 #include "Look.h"
 #include "recursive/RecursiveUI.h"
+#include "recursive/ModPanel.h"
 
 /** A number you drag up/down or scroll to change, or double-click to type.
     Hold Ctrl for fine steps. */
@@ -122,6 +123,9 @@ public:
     void filesDropped (const juce::StringArray& files, int x, int y) override;
 
     GridView& getGrid() { return grid; }   // for the headless test
+    /** For Recursive's knobs (right-click = modulate): the processor, and a line in the status bar. */
+    SourceweaverProcessor& processor() { return proc; }
+    void showHint (const juce::String& text);
     RowList& getRowList() { return rowList; }   // for the headless test
 
 private:
@@ -242,12 +246,16 @@ private:
     // Recursive, when it has been called out of the void.
     std::unique_ptr<recursive::Rack> rack;
     std::unique_ptr<recursive::ModulePage> modulePage;
+    std::unique_ptr<ModPanel> modPanel;          // Recursive's Modulation page (rack: MOD)
     juce::Viewport pageView;
+    void updateModRings();                       // knobs show where the modulators push them
     void syncRecursive();               // shows / hides the rack to match the processor
     void showModulePage (int moduleId); // -1 = back to the Sound panel
 public:
     recursive::Rack* getRackForTest() { return rack.get(); }
     recursive::ModulePage* getModulePageForTest() { return modulePage.get(); }
+    ModPanel* getModPanelForTest() { return modPanel.get(); }
+    void updateModRingsForTest() { updateModRings(); }
     void showSecretMenuForTest (int choice) { applySecret (choice); }
 private:
     void applySecret (int choice);

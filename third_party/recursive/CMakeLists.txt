@@ -1,5 +1,5 @@
 # Recursive's effect modules (the owner's Strata FX / Recursive plugin), copied from its portable core/:
-# Erosion, Magma, Morphic, Plangent and Sediment. No JUCE. Includes Mutable Instruments DSP (MIT, see mi/MI_LICENSE.txt).
+# Erosion, Magma, Morphic, Plangent and Sediment, and the modulators (v1.0). No JUCE. Includes Mutable Instruments DSP (MIT, see mi/MI_LICENSE.txt).
 set(RC ${CMAKE_CURRENT_LIST_DIR}/core)
 set(MI ${CMAKE_CURRENT_LIST_DIR}/mi)
 
@@ -10,6 +10,7 @@ add_library(recursive_core STATIC
   ${RC}/modules/warps_module.cpp
   ${RC}/modules/rings_module.cpp
   ${RC}/modules/glitch.cpp
+  ${RC}/mod/modulators.cpp
   ${MI}/rings/dsp/fm_voice.cc
   ${MI}/rings/dsp/part.cc
   ${MI}/rings/dsp/resonator.cc

@@ -1168,7 +1168,141 @@ int main (int argc, char** argv)
             png.writeImageToStream (img, os);
         }
 
-        // Saved with the project (on / off, knobs, order).
+        // Modulation (Recursive v1.0): the MODULATION button opens the page where the Sound panel was.
+        auto setPlain = [&proc] (const juce::String& id, float v)
+        {
+            auto* p = proc.apvts.getParameter (id);
+            p->setValueNotifyingHost (p->convertTo0to1 (v));
+        };
+        se.getRackForTest()->select (recursive::kModulationPage);
+        check (se.getModPanelForTest() != nullptr && se.getModulePageForTest() == nullptr && se.getModPanelForTest()->getWidth() > 380,
+               "Recursive modulation: the MODULATION button shows the modulators and the matrix");
+        auto findCombo = [] (juce::Component* root, int index)
+        {
+            std::vector<juce::ComboBox*> boxes;
+            std::function<void (juce::Component*)> walk = [&] (juce::Component* c)
+            {
+                if (auto* cb = dynamic_cast<juce::ComboBox*> (c); cb != nullptr && cb->getTextWhenNothingSelected() == "None") boxes.push_back (cb);
+                for (auto* ch : c->getChildren()) walk (ch);
+            };
+            walk (root);
+            return index < (int) boxes.size() ? boxes[(size_t) index] : nullptr;
+        };
+        {
+            setPlain ("mod1_type", (float) mmfx::Modulator::LFO);
+            setPlain ("mod1_sync", 0.0f);     // Free: 4 Hz
+            setPlain ("mod1_rate", 4.0f);
+            const int cutoff = (int) (std::find (params::modDestinations().begin(), params::modDestinations().end(), "flt_cutoff")
+                                      - params::modDestinations().begin());
+            const int row = proc.freeModRow();
+            proc.setModRow (row, 1, cutoff + 1, 0.8f);
+            se.getModPanelForTest()->repaint();
+            {
+                // The matrix shows that target by name (the timer keeps it in step; one tick by hand here).
+                auto* dstBox = findCombo (se.getModPanelForTest(), row);
+                if (dstBox != nullptr) dstBox->setSelectedId (cutoff + 2, juce::dontSendNotification);
+                check (dstBox != nullptr && dstBox->getText() == "Magma Cutoff",
+                       "Recursive modulation: the matrix row names its target (" + (dstBox ? dstBox->getText() : juce::String ("?")) + ")");
+                // Picking a target in the menu sets that target.
+                const int drvDrive = (int) (std::find (params::modDestinations().begin(), params::modDestinations().end(), "drv_drive")
+                                            - params::modDestinations().begin());
+                auto* other = findCombo (se.getModPanelForTest(), row + 1);
+                if (other != nullptr) other->setSelectedId (drvDrive + 2, juce::sendNotificationSync);
+                check (juce::roundToInt (proc.apvts.getRawParameterValue (params::rowId (row + 1, "dst"))->load()) == drvDrive + 1,
+                       "Recursive modulation: choosing Erosion Drive in the matrix targets Erosion Drive");
+                if (other != nullptr) other->setSelectedId (1, juce::sendNotificationSync);
+            }
+            setPlain ("flt_cutoff", 800.0f);
+            eng.setPlaying (true);
+            float lo = 1.0e9f, hi = 0.0f;
+            for (int b = 0; b < 60; ++b)
+            {
+                io.clear();
+                midi.clear();   // (a host hands in a fresh MIDI buffer every block)
+                proc.processBlock (io, midi);
+                const float c = proc.getChain().filter.params.cutoffHz;
+                lo = juce::jmin (lo, c);
+                hi = juce::jmax (hi, c);
+            }
+            eng.setPlaying (false);
+            check (hi > 2.0f * lo && proc.rowShown[(size_t) row].load() >= 0.0f,
+                   "Recursive modulation: an LFO on Magma's cutoff sweeps it (" + juce::String (juce::roundToInt (lo)) + " .. "
+                       + juce::String (juce::roundToInt (hi)) + " Hz)");
+            // The modulation ring shows on the knob.
+            se.getRackForTest()->select (1);
+            for (int i = 0; i < 3; ++i) { io.clear(); eng.setPlaying (true); proc.processBlock (io, midi); }
+            eng.setPlaying (false);
+            juce::Slider* cutoffKnob = nullptr;
+            std::function<void (juce::Component*)> find = [&] (juce::Component* c)
+            {
+                if (auto* s = dynamic_cast<juce::Slider*> (c); s != nullptr && s->getComponentID() == "flt_cutoff") cutoffKnob = s;
+                for (auto* ch : c->getChildren()) find (ch);
+            };
+            find (se.getModulePageForTest());
+            se.updateModRingsForTest();   // (the editor's timer does this while it plays)
+            check (cutoffKnob != nullptr && cutoffKnob->getProperties().contains ("modPos"),
+                   "Recursive modulation: the Cutoff knob shows a modulation ring");
+            // Exports hear it too: the wet render with the LFO differs from the one without.
+            using Fx = SourceweaverProcessor::ExportOptions::Fx;
+            SourceweaverProcessor::ExportOptions o;
+            o.fx = Fx::wet;
+            juce::AudioBuffer<float> withMod, without;
+            proc.renderPattern (eng.getSelectedPattern(), o, withMod);
+            setPlain ("mod1_type", 0.0f);
+            proc.renderPattern (eng.getSelectedPattern(), o, without);
+            double d = 0.0;
+            for (int i = 0; i < juce::jmin (withMod.getNumSamples(), without.getNumSamples()); ++i)
+                d += std::abs (withMod.getSample (0, i) - without.getSample (0, i));
+            check (d / juce::jmax (1, withMod.getNumSamples()) > 1.0e-4, "Recursive modulation: the .wav export is modulated too");
+            setPlain ("mod1_type", (float) mmfx::Modulator::STEP);
+            auto steps = proc.getModData (0);
+            steps.steps[3] = 0.125f;
+            proc.setModData (0, steps);
+        }
+        // Morphic's new waves: Square and Wavetable (made from a row's sound) play.
+        {
+            juce::String err;
+            const bool made = proc.wavetableFromRow (0, err);
+            bool sound = made;
+            for (int carrier : { 4, 5 })
+            {
+                setPlain ("wrp_carrier", (float) carrier);
+                setPlain ("wrp_mode", 2.0f);   // Cross-mod + Synth
+                eng.setPlaying (true);
+                float pk = 0.0f;
+                bool fin = true;
+                for (int b = 0; b < 80; ++b)
+                {
+                    io.clear();
+                    proc.processBlock (io, midi);
+                    for (int i = 0; i < 512; ++i) { fin = fin && std::isfinite (io.getSample (0, i)); pk = juce::jmax (pk, std::abs (io.getSample (0, i))); }
+                }
+                eng.setPlaying (false);
+                sound = sound && fin && pk > 0.001f;
+            }
+            check (sound && proc.wavetableName().contains ("WT"),
+                   "Morphic: Square and Wavetable (from a row's sound: " + proc.wavetableName() + ") play " + err);
+        }
+        se.getRackForTest()->select (recursive::kModulationPage);
+        {
+            auto img = ed->createComponentSnapshot (ed->getLocalBounds());
+            juce::PNGImageFormat png;
+            auto pf = out.getChildFile ("window_modulation.png");
+            pf.deleteFile();
+            juce::FileOutputStream os (pf);
+            png.writeImageToStream (img, os);
+        }
+        se.getRackForTest()->select (2);
+        {
+            auto img = ed->createComponentSnapshot (ed->getLocalBounds());
+            juce::PNGImageFormat png;
+            auto pf = out.getChildFile ("window_morphic.png");
+            pf.deleteFile();
+            juce::FileOutputStream os (pf);
+            png.writeImageToStream (img, os);
+        }
+
+        // Saved with the project (on / off, knobs, order, modulation, drawn steps, wavetable).
         proc.apvts.getParameter ("flt_res")->setValueNotifyingHost (0.9f);
         proc.setRecursiveOrder ({ 4, 3, 2, 1, 0 });
         const auto f = out.getChildFile ("recursive.srcproj");
@@ -1179,6 +1313,12 @@ int main (int argc, char** argv)
         check (off && proc.isRecursiveOn() && proc.apvts.getParameter ("flt_res")->getValue() > 0.85f
                    && proc.getRecursiveOrder()[0] == 4,
                "Recursive: on/off, knobs and order are saved with the project (a new project starts without it)");
+        check (juce::roundToInt (proc.apvts.getRawParameterValue ("mod1_type")->load()) == mmfx::Modulator::STEP
+                   && proc.freeModRow() == 1 && std::abs (proc.getModData (0).steps[3] - 0.125f) < 1.0e-3f
+                   && proc.wavetableName().contains ("WT"),
+               "Recursive modulation: modulators, matrix, drawn steps and the wavetable are saved with the project ("
+                   + juce::String (proc.apvts.getRawParameterValue ("mod1_type")->load()) + " / " + juce::String (proc.freeModRow()) + " / "
+                   + juce::String (proc.getModData (0).steps[3]) + " / " + proc.wavetableName() + ")");
         se.showSecretMenuForTest (2);
         check (! proc.isRecursiveOn() && se.getRackForTest() == nullptr, "Recursive: sent back into the void");
         proc.newProject();

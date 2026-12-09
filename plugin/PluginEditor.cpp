@@ -7,6 +7,7 @@ namespace
 constexpr int kPatternBar = 50;   // the logo row (with the pattern buttons)
 constexpr int kMinVoid = 150;     // narrower than this, the space next to the grid stays plain
 constexpr int kTopBar = 54, kToolBar = 50, kStatusBar = 28, kRowListWidth = 240, kMargin = 10, kSoundPanelWidth = 290;
+constexpr int kModPanelWidth = 430, kModPanelHeight = 740;   // Recursive's Modulation page
 constexpr int kCaption = 14;   // the small spaced-capitals caption above each group of controls
 
 void styleLabel (juce::Label& l, const juce::String& text)
@@ -688,13 +689,15 @@ void SourceweaverEditor::resized()
         monoButton.setBounds (status.removeFromRight (52));
         statusTextRight = status.getRight() - 8;
     }
-    soundPanel.setBounds (area.removeFromRight (kSoundPanelWidth));
-    if (modulePage != nullptr)
+    // The Modulation page needs more room than the Sound panel (its rows are wide).
+    soundPanel.setBounds (area.removeFromRight (modPanel != nullptr ? kModPanelWidth : kSoundPanelWidth));
+    if (modulePage != nullptr || modPanel != nullptr)
     {
         // A Recursive module's controls take the Sound panel's place (scrolling if the window is short).
         pageView.setBounds (soundPanel.getBounds().reduced (4, 6));
         const int w = pageView.getWidth() - pageView.getScrollBarThickness();
-        modulePage->setSize (w, juce::jmax (pageView.getHeight(), modulePage->heightFor (w)));
+        if (modulePage != nullptr) modulePage->setSize (w, juce::jmax (pageView.getHeight(), modulePage->heightFor (w)));
+        if (modPanel != nullptr) modPanel->setSize (w, juce::jmax (pageView.getHeight(), kModPanelHeight));
     }
     // The names get the room the square grid doesn't need (or the width dragged by hand).
     int rowsWidth;
@@ -870,10 +873,21 @@ void SourceweaverEditor::showModulePage (int moduleId)
 {
     pageView.setViewedComponent (nullptr, false);
     modulePage.reset();
+    modPanel.reset();
     if (moduleId >= 0)
     {
-        modulePage = std::make_unique<recursive::ModulePage> (proc, moduleId);
-        pageView.setViewedComponent (modulePage.get(), false);
+        juce::Component* page = nullptr;
+        if (moduleId == recursive::kModulationPage)
+        {
+            modPanel = std::make_unique<ModPanel> (proc);
+            page = modPanel.get();
+        }
+        else
+        {
+            modulePage = std::make_unique<recursive::ModulePage> (proc, moduleId);
+            page = modulePage.get();
+        }
+        pageView.setViewedComponent (page, false);
         pageView.setScrollBarsShown (true, false);
         pageView.setScrollBarThickness (8);
         addAndMakeVisible (pageView);
@@ -883,8 +897,59 @@ void SourceweaverEditor::showModulePage (int moduleId)
         pageView.setVisible (false);
         if (rack != nullptr && rack->getSelected() >= 0) rack->select (-1);
     }
-    soundPanel.setVisible (modulePage == nullptr);
+    soundPanel.setVisible (modulePage == nullptr && modPanel == nullptr);
     resized();
+}
+
+void SourceweaverEditor::showHint (const juce::String& text)
+{
+    statusText = text;
+    repaint (getLocalBounds().removeFromBottom (kStatusBar));
+}
+
+// Modulation rings: Recursive's knobs whose parameter is a matrix target show where the modulators push them now.
+void SourceweaverEditor::updateModRings()
+{
+    std::map<juce::String, std::pair<float, juce::uint32>> live;
+    const auto& dests = params::modDestinations();
+    for (int r = 0; r < SourceweaverProcessor::kRows; ++r)
+    {
+        const float v = proc.rowShown[(size_t) r].load (std::memory_order_relaxed);
+        if (v < 0.0f) continue;
+        const int d = juce::roundToInt (proc.apvts.getRawParameterValue (params::rowId (r, "dst"))->load()) - 1;
+        const int s = juce::roundToInt (proc.apvts.getRawParameterValue (params::rowId (r, "src"))->load()) - 1;
+        if (d < 0 || d >= (int) dests.size() || s < 0) continue;
+        live[dests[(size_t) d]] = { v, ModPanel::slotColour (s).getARGB() };
+    }
+    std::function<void (juce::Component*)> walk = [&] (juce::Component* c)
+    {
+        if (c == nullptr) return;
+        if (auto* sl = dynamic_cast<juce::Slider*> (c); sl != nullptr && sl->getComponentID().isNotEmpty())
+        {
+            auto& props = sl->getProperties();
+            auto it = live.find (sl->getComponentID());
+            if (it != live.end())
+            {
+                const float old = props["modPos"].isVoid() ? -2.0f : (float) (double) props["modPos"];
+                if (std::abs (old - it->second.first) > 0.002f)
+                {
+                    props.set ("modPos", it->second.first);
+                    props.set ("modCol", (int) it->second.second);
+                    sl->repaint();
+                }
+            }
+            else if (props.contains ("modPos"))
+            {
+                props.remove ("modPos");
+                sl->repaint();
+            }
+            return;
+        }
+        for (auto* ch : c->getChildren()) walk (ch);
+    };
+    walk (modulePage.get());
+    walk (modPanel.get());
+    walk (rack.get());
 }
 
 bool SourceweaverEditor::keyPressed (const juce::KeyPress& key)
@@ -1475,6 +1540,7 @@ void SourceweaverEditor::timerCallback()
                                  + juce::String (secs % 60).paddedLeft ('0', 2));
     }
     if (proc.getRecordNotes()) grid.repaint();   // notes arriving from MIDI
+    if (rack != nullptr) updateModRings();
     auto& e = proc.getEngine();
     if (e.getSelectedPattern() != shownPattern || e.isUsingHostTempo() != shownHostTempo || e.isUsingHostTempo())
         refreshPatternControls();

@@ -40,7 +40,8 @@ target_sources(Sourceweaver PRIVATE
   CellEditor.cpp
   SoundPanel.cpp ToolPanels.cpp PatternStrip.cpp PluginMidiExport.cpp
   StandaloneApp.cpp PluginRecursive.cpp
-  recursive/RecursiveParams.cpp recursive/RecursiveUI.cpp recursive/Visualizers.cpp)
+  recursive/RecursiveParams.cpp recursive/RecursiveUI.cpp recursive/Visualizers.cpp
+  recursive/RecursiveMod.cpp recursive/ModPanel.cpp)
 target_include_directories(Sourceweaver PRIVATE ${CMAKE_CURRENT_LIST_DIR}/recursive)
 
 target_compile_definitions(Sourceweaver PUBLIC

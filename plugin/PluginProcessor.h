@@ -7,6 +7,8 @@
 #include "PatternHistory.h"
 #include "recursive/RecursiveParams.h"
 #include "chain.h"
+#include "common/wavetable.h"
+#include "recursive/RecursiveMod.h"
 
 #include <array>
 
@@ -277,6 +279,25 @@ public:
     std::atomic<float> hostBpm { 0.0f }, activeBpm { 120.0f };   // for the Sediment page
     std::atomic<bool>  hostHasTempo { false };
 
+    //--- Recursive's modulation: 4 modulators + a 32-row matrix ("mod<i>_*" / "mm<r>_*" knobs) ---
+    static constexpr int kMods = params::kMods, kRows = params::kModRows;
+    int  freeModRow() const;                         // first unused matrix row, -1 = full
+    /** Sets a matrix row (source 0..4, target = modDestinations index + 1). */
+    void setModRow (int row, int src, int dst, float amount, const juce::String& undoName = {});
+    mmfx::Modulator& modulator (int i)              { return modulation.modulator (i); }
+    const mmfx::ModData& getModData (int i) const   { return modData[(size_t) i]; }
+    void setModData (int i, const mmfx::ModData&);  // a drawn curve / step pattern (saved with the project)
+    void previewModData (int i, const mmfx::ModData& d) { setModData (i, d); }
+    void commitModData (int, const mmfx::ModData&, const juce::String&) {}   // (Sourceweaver: no undo for Recursive)
+    /** Each matrix row's target right now (normalised 0..1, -1 = idle): for the knob rings. */
+    std::array<std::atomic<float>, kRows>& rowShown { modulation.rowShown };
+
+    //--- Morphic's wavetable ---------------------------------------------------------------
+    bool loadWavetable (const juce::File&, juce::String& error);
+    /** Makes a wavetable from a row's sample (cut into 64 waves; also saved as a .wav). */
+    bool wavetableFromRow (int row, juce::String& error);
+    juce::String wavetableName() const              { return wtName; }
+
     //--- recording the output (standalone) -------------------------------------------
     juce::String startRecording (const juce::File&);
     void stopRecording();
@@ -317,6 +338,15 @@ private:
     void prepareTakeBuffers();
 
     mmfx::Chain chain;
+    recursive::Modulation modulation { apvts };
+    std::array<mmfx::ModData, kMods> modData;        // message thread copy (the audio thread gets it through modulation)
+    bool modWasPaused = false;
+    void writeModDataToState (int i);
+    void modStateLoaded();
+    std::unique_ptr<mmfx::Wavetable> wtOwned;
+    juce::String wtPath, wtName;
+    void installWavetable (std::unique_ptr<mmfx::Wavetable>, const juce::String& path, const juce::String& name);
+    void loadWavetableFromState();
     std::atomic<bool> recursiveOn { false };
     std::array<std::atomic<int>, mmfx::Chain::kSlots> recursiveOrder;
     int fxMaxBlock = 512;
@@ -330,7 +360,8 @@ private:
     double fxFreeBpm = 120.0;
     void pullRecursiveParams() noexcept;
     static void applyRecursiveParams (juce::AudioProcessorValueTreeState&, mmfx::Chain&,
-                                      const std::array<int, mmfx::Chain::kSlots>& order) noexcept;
+                                      const std::array<int, mmfx::Chain::kSlots>& order,
+                                      const recursive::Modulation* mod = nullptr) noexcept;
     int exportFxMode = 1;
     bool exportStems = false;
     void fxMidi (const juce::MidiMessage&) noexcept;
