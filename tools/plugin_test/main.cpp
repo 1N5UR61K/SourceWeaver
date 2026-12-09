@@ -52,6 +52,42 @@ int main (int argc, char** argv)
     check (s0 != nullptr && s31 != nullptr && s0->numFrames == s31->numFrames && s0->numFrames > 1000,
            "slice: all slices the same length (" + juce::String (s0 ? s0->numFrames : 0) + " frames)");
     check (proc.getSlotName (4) == "long 05", "slice: slots named after the file (" + proc.getSlotName (4) + ")");
+    {
+        // A ladder: row r has one step, on step r, with default volume / pan / pitch, as long as the slice sounds.
+        const auto& pat = proc.getEngine().getPattern();
+        const double sliceSec = (double) (s0 ? s0->numFrames : 0) / (s0 ? s0->sampleRate : 48000.0);
+        const double stepSec = proc.getEngine().getSamplesPerStep() / proc.getEngine().getSampleRate();
+        const float wantLen = juce::jlimit (src::kMinCellLength, src::kMaxCellLength, (float) (std::round (sliceSec / stepSec * 4.0) / 4.0));
+        bool ladder = true;
+        for (int r = 0; r < src::kNumRows; ++r)
+            for (int c = 0; c < src::kDefaultSteps; ++c)
+            {
+                const auto v = pat.get (r, c);
+                if (v.active != (r == c)) ladder = false;
+                if (r == c && (std::abs (v.volume - 0.8f) > 1.0e-4f || v.pan != 0.0f || v.pitch != 0.0f || std::abs (v.length - wantLen) > 1.0e-4f))
+                    ladder = false;
+            }
+        check (ladder, "slice: writes a ladder (row 1 on step 1 ... row 32 on step 32), plain steps as long as the slices ("
+                           + juce::String (wantLen, 2) + " steps)");
+        proc.getHistory().undo();
+    }
+    {
+        // At random places: 32 slices of the same length, from different places in the file.
+        errors.clear();
+        proc.sliceFileIntoSource (in.getChildFile ("long.wav"), errors, out, true);
+        const auto* r0 = proc.getEngine().getSample (0);
+        const auto* r1 = proc.getEngine().getSample (1);
+        bool differ = r0 != nullptr && r1 != nullptr && r0->numFrames == r1->numFrames;
+        if (differ)
+        {
+            double d = 0.0;
+            for (long long i = 0; i < r0->numFrames; ++i) d += std::abs (r0->channel[0][(size_t) i] - r1->channel[0][(size_t) i]);
+            differ = d > 1.0e-3;
+        }
+        check (differ && errors.isEmpty() && proc.getEngine().getPattern().get (7, 7).active,
+               "slice at random places: 32 equal slices from different places, and the same ladder");
+        proc.getHistory().undo();
+    }
 
     // 3. Add files when full, then clear.
     errors.clear();
@@ -268,7 +304,7 @@ int main (int argc, char** argv)
     }
     {
         std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
-        ed->setSize (1220, 800);
+        ed->setSize (1270, 800);
         src::Selection shown;
         shown.addArea ({ 0, 8, 5, 8 });
         dynamic_cast<SourceweaverEditor&> (*ed).getGrid().setSelection (shown);
@@ -695,7 +731,7 @@ int main (int argc, char** argv)
         // MIDI Learn mode on screen.
         {
             std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
-            ed->setSize (1220, 800);
+            ed->setSize (1270, 800);
             auto& se = dynamic_cast<SourceweaverEditor&> (*ed);
             proc.learn (SourceweaverProcessor::LearnTarget::tempo);
             se.startLearnForTest();
@@ -807,7 +843,7 @@ int main (int argc, char** argv)
         // The Sound panel's MIDI controls.
         {
             std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
-            ed->setSize (1220, 800);
+            ed->setSize (1270, 800);
             SoundPanel sp (proc);
             sp.setSize (280, 760);
             sp.setSlot (20);
@@ -855,7 +891,7 @@ int main (int argc, char** argv)
         proc.newProject();
         auto& pat = proc.getEngine().getPattern();
         std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
-        ed->setSize (1220, 800);
+        ed->setSize (1270, 800);
         auto& se = dynamic_cast<SourceweaverEditor&> (*ed);
         auto& grid = se.getGrid();
         using KP = juce::KeyPress;
@@ -899,7 +935,7 @@ int main (int argc, char** argv)
         auto& eng = proc.getEngine();
         auto& pat = eng.getPattern();
         std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
-        ed->setSize (1220, 800);
+        ed->setSize (1270, 800);
         auto& se = dynamic_cast<SourceweaverEditor&> (*ed);
         auto& grid = se.getGrid();
         using KP = juce::KeyPress;
@@ -1065,7 +1101,7 @@ int main (int argc, char** argv)
         }
         check (pages, "Recursive: every module's page opens where the Sound panel was");
 
-        // Exports: dry, wet (as heard) and stem (a dry file + Recursive alone).
+        // Exports: dry, wet (as heard), wet-only, and stems (one file per row).
         {
             using Fx = SourceweaverProcessor::ExportOptions::Fx;
             SourceweaverProcessor::ExportOptions o;
@@ -1089,14 +1125,37 @@ int main (int argc, char** argv)
             check (diff (sum, wet) < 1.0e-5, "export: the wet stem plus the dry file is exactly what you hear");
             juce::StringArray written;
             const auto target = out.getChildFile ("stem test.wav");
-            const auto err = proc.exportWavWithFx (eng.getSelectedPattern(), o, 2, target, written);
-            check (err.isEmpty() && written.size() == 2 && out.getChildFile ("stem test dry.wav").existsAsFile()
-                       && out.getChildFile ("stem test wet.wav").existsAsFile(),
-                   "export: Stem writes a dry file and a wet file");
-            proc.setExportFxMode (2);
+            out.getChildFile ("stem test stems").deleteRecursively();
+            const auto stemRows = proc.stemRows (eng.getSelectedPattern());
+            const auto err = proc.exportWavWithFx (eng.getSelectedPattern(), o, 1, true, target, written);
+            check (err.isEmpty() && ! stemRows.empty() && written.size() == (int) stemRows.size()
+                       && out.getChildFile ("stem test stems").getNumberOfChildFiles (juce::File::findFiles) == (int) stemRows.size(),
+                   "export: Stems writes one file per row that plays (" + juce::String ((int) stemRows.size()) + " rows)");
+            // A stem is that row alone: every stem summed (dry) is the whole pattern (dry).
+            {
+                juce::AudioBuffer<float> sumStems (2, dry.getNumSamples());
+                sumStems.clear();
+                bool lengths = true;
+                for (int r : stemRows)
+                {
+                    SourceweaverProcessor::ExportOptions so;
+                    so.fx = Fx::dry;
+                    so.onlyRow = r;
+                    juce::AudioBuffer<float> one;
+                    proc.renderPattern (eng.getSelectedPattern(), so, one);
+                    lengths = lengths && one.getNumSamples() == dry.getNumSamples();
+                    for (int ch = 0; ch < 2; ++ch) sumStems.addFrom (ch, 0, one, ch, 0, juce::jmin (one.getNumSamples(), dry.getNumSamples()));
+                }
+                check (lengths && diff (sumStems, dry) < 2.0e-3, "export: the stems add up to the whole pattern, all the same length");
+            }
+            juce::StringArray written2;
+            const auto err2 = proc.exportWavWithFx (eng.getSelectedPattern(), o, 0, false, out.getChildFile ("all test.wav"), written2);
+            check (err2.isEmpty() && written2.size() == 1 && out.getChildFile ("all test.wav").existsAsFile(), "export: All writes one file");
+            proc.setExportStems (true);
             juce::String dragErr;
             const auto dragged = proc.makeDragWavFiles (eng.getSelectedPattern(), dragErr);
-            check (dragErr.isEmpty() && dragged.size() == 2, "export: dragging out in Stem mode drops two files");
+            check (dragErr.isEmpty() && dragged.size() == (int) stemRows.size(), "export: dragging out in Stems mode drops one file per row");
+            proc.setExportStems (false);
             proc.setExportFxMode (1);
         }
         se.getRackForTest()->select (3);

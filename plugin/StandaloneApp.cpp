@@ -73,13 +73,42 @@ public:
         resized();
     }
 
+    /** Full screen: no title bar, the whole monitor (taskbar included). Esc or F11 leaves it.
+        (Done by hand: JUCE's kiosk mode swaps in the system title bar on the way out.) */
     void toggleFullScreen()
     {
-        auto& desktop = juce::Desktop::getInstance();
-        const bool full = desktop.getKioskModeComponent() == this;
-        desktop.setKioskModeComponent (full ? nullptr : this, false);
-        fullScreen.isFull = ! full;
+        if (! isFull)
+        {
+            normalBounds = getBounds();
+            normalTitleBar = getTitleBarHeight();
+            wasResizable = isResizable();
+            const auto* display = juce::Desktop::getInstance().getDisplays().getDisplayForRect (getScreenBounds());
+            if (display == nullptr) return;
+            isFull = true;
+            setTitleBarHeight (0);
+            setResizable (false, false);
+            setBounds (display->totalArea);
+        }
+        else
+        {
+            isFull = false;
+            setTitleBarHeight (normalTitleBar);
+            setResizable (wasResizable, wasResizable);
+            setBounds (normalBounds);
+        }
+        // The editor asks this property whether Esc should leave full screen.
+        getProperties().set ("sourceweaverFullScreen", isFull);
+        fullScreen.isFull = isFull;
         fullScreen.repaint();
+    }
+
+    /** Messages from the editor: 1 = leave full screen (Esc), 2 = toggle (F11), 3 = close the app. */
+    void handleCommandMessage (int id) override
+    {
+        if (id == 1 && isFull) toggleFullScreen();
+        else if (id == 2) toggleFullScreen();
+        else if (id == 3) closeButtonPressed();
+        else juce::StandaloneFilterWindow::handleCommandMessage (id);
     }
 
     void resized() override
@@ -96,12 +125,15 @@ public:
 
     void maximiseButtonPressed() override
     {
-        if (juce::Desktop::getInstance().getKioskModeComponent() == this) toggleFullScreen();
+        if (isFull) toggleFullScreen();
         juce::StandaloneFilterWindow::maximiseButtonPressed();
     }
 
 private:
     FullScreenButton fullScreen;
+    bool isFull = false, wasResizable = true;
+    int normalTitleBar = 26;
+    juce::Rectangle<int> normalBounds;
 };
 
 class SourceweaverApp : public juce::JUCEApplication

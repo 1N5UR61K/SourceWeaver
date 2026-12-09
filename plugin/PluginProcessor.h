@@ -43,6 +43,9 @@ public:
     /** Everything (Source, 16 patterns, settings) is saved inside the DAW project / standalone settings. */
     void getStateInformation (juce::MemoryBlock&) override;
     void setStateInformation (const void*, int) override;
+    /** Standalone: the app opens fresh, and the session from last time can be loaded from the File menu. */
+    bool hasLastState() const          { return lastState.isValid(); }
+    juce::String loadLastState();
 
     //--- patterns (message thread) -------------------------------------------------
     /** Shows / edits a pattern; while playing, playback moves to it at the end of the current pass.
@@ -107,10 +110,11 @@ public:
     /** Replaces the whole Source with sounds picked at random from a folder and all its
         subfolders. Returns how many slots were filled. */
     int randomFromFolderTree (const juce::File& folder, juce::StringArray& errors);
-    /** Cuts one long file into 32 equal slices, saves them as .wav files (in
-        Documents/Sourceweaver/Waves) and loads them into the 32 rows. */
+    /** Cuts one long file into 32 equal slices (in order, or from random places), saves them as .wav files
+        (in Documents/Sourceweaver/Waves), loads slice 1 into row 1, slice 2 into row 2..., and writes a
+        ladder into the pattern (row 1 on step 1, row 2 on step 2...) so Play runs through them in order. */
     int sliceFileIntoSource (const juce::File& file, juce::StringArray& errors,
-                             const juce::File& outputRoot = getSlicesFolder());
+                             const juce::File& outputRoot = getSlicesFolder(), bool randomPlaces = false);
     static juce::File getSlicesFolder();
     bool isAudioFile (const juce::File& f) const;
     juce::String getAudioWildcard() const { return "*.wav;*.aif;*.aiff;*.flac"; }
@@ -130,6 +134,8 @@ public:
     /** Window preferences (kept between sessions, not saved in projects). */
     bool getPreListen() const          { return preListen; }
     void setPreListen (bool on)        { preListen = on; savePreferences(); }
+    bool getShowTooltips() const       { return showTooltips; }
+    void setShowTooltips (bool on)     { showTooltips = on; savePreferences(); }
     int  getRowListWidth() const       { return rowListWidth; }
     void setRowListWidth (int w)       { rowListWidth = w <= 0 ? 0 : juce::jlimit (160, 520, w); }   // 0 = automatic
     void saveWindowPreferences()       { savePreferences(); }
@@ -202,6 +208,7 @@ public:
         /** Recursive's effects (only while Recursive is on): none, as heard, or the wet stem
             (what you hear minus the dry pattern). */
         enum class Fx { dry, wet, wetOnly } fx = Fx::dry;
+        int    onlyRow = -1;         // >= 0: render just this row (a stem)
     };
     /** Renders one pattern offline (faster than real time) into a buffer. */
     juce::String renderPattern (int pattern, const ExportOptions&, juce::AudioBuffer<float>& out);
@@ -209,13 +216,19 @@ public:
     juce::String exportMidi (int pattern, const juce::File&);
     /** A ready-to-drag file in Documents/Sourceweaver/Output (made fresh). */
     juce::File makeDragFile (int pattern, bool midi, juce::String& error);
-    /** How .wav files come out while Recursive is on: 0 = dry, 1 = wet, 2 = stem (a dry file and a 100 % wet file). */
+    /** How .wav files come out while Recursive is on: 0 = dry, 1 = wet (as you hear it). */
     int  getExportFxMode() const       { return exportFxMode; }
-    void setExportFxMode (int m)       { exportFxMode = juce::jlimit (0, 2, m); }
-    /** Exports with the chosen mode. Stem writes "<name> dry.wav" and "<name> wet.wav" next to `file`.
-        Returns an error, or empty; `written` gets every file made. */
-    juce::String exportWavWithFx (int pattern, ExportOptions opt, int fxMode, const juce::File& file, juce::StringArray& written);
-    /** The ready-to-drag .wav file(s) (two for a stem). */
+    void setExportFxMode (int m)       { exportFxMode = juce::jlimit (0, 1, m); }
+    /** Stems: one .wav per row that plays (instead of all rows in one file). */
+    bool getExportStems() const        { return exportStems; }
+    void setExportStems (bool on)      { exportStems = on; }
+    /** The rows a stem export writes: rows with steps in the pattern that you can hear. */
+    std::vector<int> stemRows (int pattern);
+    /** Exports with the chosen Recursive mode (0 dry, 1 wet). With stems, writes one file per row into
+        a "<name> stems" folder next to `file`. Returns an error, or empty; `written` gets every file made. */
+    juce::String exportWavWithFx (int pattern, ExportOptions opt, int fxMode, bool stems, const juce::File& file,
+                                  juce::StringArray& written);
+    /** The ready-to-drag .wav file(s) (one per row for stems). */
     juce::StringArray makeDragWavFiles (int pattern, juce::String& error);
     juce::String suggestedExportName (int pattern) const;
 
@@ -284,7 +297,7 @@ private:
     std::atomic<int>  midiRowMode { 0 }, midiLowestNote { 36 }, midiBank { 0 };
     std::atomic<bool> midiVelocity { true }, recordNotes { false };
     std::atomic<int>  midiCcVolume { 16 }, midiCcPan { 17 }, midiCcPitch { 18 };
-    bool preListen = false;
+    bool preListen = false, showTooltips = true;
     int  rowListWidth = 0;   // 0 = automatic
     int  gridColumns = src::kDefaultSteps;
 
@@ -296,7 +309,8 @@ private:
     std::atomic<int> takeState { 0 };
     std::vector<float> takeBuf[2];
     std::atomic<long long> takeFrames { 0 }, takeTarget { 0 };
-    std::atomic<int> takePattern { 0 }, takeSteps { 0 };
+    std::atomic<int> takePattern { 0 }, takeSteps { 0 }, takeStartColumn { 0 };
+    int blockBeatStart = -1, blockBeatColumn = 0;   // audio thread: where in this block a step on a beat started
     std::atomic<juce::uint32> takeRows { 0 };   // the rows the current take goes into (set when it starts)
     int blockPassStart = -1;     // audio thread: where in this block the playing pattern started over
     double takeRate = 48000.0;
@@ -318,6 +332,7 @@ private:
     static void applyRecursiveParams (juce::AudioProcessorValueTreeState&, mmfx::Chain&,
                                       const std::array<int, mmfx::Chain::kSlots>& order) noexcept;
     int exportFxMode = 1;
+    bool exportStems = false;
     void fxMidi (const juce::MidiMessage&) noexcept;
     void processRecursive (juce::AudioBuffer<float>&, int numSamples, const src::HostPosition&) noexcept;
     juce::ValueTree recursiveToTree() const;
@@ -369,6 +384,8 @@ private:
     static std::array<int, src::kNumSlots> makeAutoRoles() { std::array<int, src::kNumSlots> a; a.fill (kAutoRole); return a; }
     std::vector<Missing> missing;
     juce::File projectFile;
+    juce::ValueTree lastState;          // standalone: the session saved when the app last closed
+    bool applyingLastState = false;
     SliceToGrid sliceToGrid = SliceToGrid::off;
     std::vector<float> scratch;   // only used if a host gives us a mono output
     juce::MidiBuffer midiOutBuffer;   // notes sent by the MIDI sequencer (reserved in prepareToPlay)

@@ -140,7 +140,7 @@ private:
     void chooseFolder();
     void chooseRandomFolder();
     void rerollRandom();
-    void chooseFileToSlice();
+    void chooseFileToSlice (bool randomPlaces);
     void chooseFileForRow (int row);
     void reportErrors (const juce::StringArray& errors, const juce::String& title = "Some files were not loaded");
     void confirm (const juce::String& title, const juce::String& message, const juce::String& okText,
@@ -159,15 +159,20 @@ private:
     juce::TextButton guideButton { "Guide" };
     juce::TextButton preListenButton { "Pre-listen" };
     juce::Label quantizeLabel, tempoLabel, volumeLabel;
-    juce::ComboBox quantize;           // Speed: how long one column lasts
+    juce::Slider quantize;             // Speed: how long one column lasts (a slider over the note lengths)
+    juce::TextButton tapButton { "Tap" };
+    std::vector<double> tapTimes;      // Tap tempo: the last few taps (ms)
+    void tapTempo();
     juce::Label drawGridLabel;
     juce::ComboBox drawGrid;           // Grid: what new steps snap to, and the guide lines
     NumberBox tempo { src::kMinTempo, src::kMaxTempo, 0.5, 0.02 };
-    juce::TextButton sourceButton { "Source" };
+    juce::TextButton sourceButton { "Create source" };
     juce::Slider volume;
 
     juce::TextButton drawButton { "Draw" }, lineButton { "Line" }, eraseButton { "Eraser" }, selectButton { "Select" },
-                     moveButton { "Move" }, timingButton { "Timing" }, chanceButton { "Chance" }, monoButton { "Mono" };
+                     moveButton { "Move" }, timingButton { "Timing" }, chanceButton { "Chance" }, monoButton { "Mono" },
+                     tooltipsButton { "Tooltips" };
+    void setTooltipsOn (bool on);
     juce::Label eraserLabel, variationLabel, timingToolLabel, chanceToolLabel, moveHint;
     juce::Slider eraserSize, variation, chanceValue;
     juce::ComboBox timingChoice;
@@ -199,14 +204,16 @@ private:
     MutatePanel::State mutateState;
     src::CurveSettings curveSettings;
     src::GenSettings genSettings;
-    juce::TextButton generateButton { "Generate" };
+    juce::TextButton generateButton { "Pattern" };
     void showGenerateMenu();
 
     // Phase 6: MIDI, export, recording.
     juce::TextButton midiButton { "MIDI" }, recButton { "Rec" };
     juce::Label exportLabel;
     DragOutButton wavButton { ".wav" }, midButton { ".mid" };
-    juce::TextButton fxModeButton;   // DRY / WET / STEM: shown while Recursive is on
+    juce::TextButton fxModeButton;   // DRY / WET: shown while Recursive is on
+    juce::TextButton stemsButton;    // ALL (one file) / STEMS (one file per row)
+    void updateStemsButton();
     void updateFxModeButton();
     std::unique_ptr<LearnOverlay> learnOverlay;
     void showMidiMenu();
@@ -231,7 +238,7 @@ private:
     void showSecretMenu (juce::Component* target);
     juce::Image backdrop;                      // the textured wall behind everything
     juce::Rectangle<int> sigilArea;
-    VoidPad voidPad, brandPad { false };
+    VoidPad voidPad, brandPad { false }, smallPlus;   // smallPlus: the way in when the void is taken
     // Recursive, when it has been called out of the void.
     std::unique_ptr<recursive::Rack> rack;
     std::unique_ptr<recursive::ModulePage> modulePage;
@@ -251,12 +258,13 @@ private:
     SoundPanel soundPanel;
     juce::String statusText;
     std::vector<std::pair<juce::String, juce::Rectangle<int>>> captions;   // group captions (set in resized)
-    juce::Rectangle<int> brandArea;
+    juce::Rectangle<int> brandArea, smallPlusArea;
+    int statusTextRight = 0;   // where the status text must stop (the option buttons start)
     int lastVoiceCount = -1;
 
     juce::File lastFolder, randomFolder;
     std::unique_ptr<juce::FileChooser> chooser;
-    juce::TooltipWindow tooltips { this, 600 };
+    std::unique_ptr<juce::TooltipWindow> tooltips;   // none while tooltips are switched off
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SourceweaverEditor)
 };

@@ -111,6 +111,7 @@ void SourceweaverProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         for (int ch = 0; ch < buffer.getNumChannels(); ++ch) buffer.clear (ch, 0, n);
     }
     blockPassStart = -1;
+    blockBeatStart = -1;
     for (const auto meta : midi)
     {
         const auto m = meta.getMessage();
@@ -169,6 +170,11 @@ void SourceweaverProcessor::renderSegment (juce::AudioBuffer<float>& buffer, int
         engine.process (buffer.getWritePointer (0) + start, buffer.getWritePointer (1) + start, len);
         collectMidiOut (start);
         if (blockPassStart < 0 && engine.getPassStartOffset() >= 0) blockPassStart = start + engine.getPassStartOffset();
+        if (blockBeatStart < 0 && engine.getBeatStartOffset() >= 0)
+        {
+            blockBeatStart = start + engine.getBeatStartOffset();
+            blockBeatColumn = engine.getBeatStartColumn();
+        }
     }
     else if (channels == 1)
     {
@@ -182,6 +188,11 @@ void SourceweaverProcessor::renderSegment (juce::AudioBuffer<float>& buffer, int
             engine.process (out + pos, scratch.data(), l);
             collectMidiOut (start + pos);
             if (blockPassStart < 0 && engine.getPassStartOffset() >= 0) blockPassStart = start + pos + engine.getPassStartOffset();
+            if (blockBeatStart < 0 && engine.getBeatStartOffset() >= 0)
+            {
+                blockBeatStart = start + pos + engine.getBeatStartOffset();
+                blockBeatColumn = engine.getBeatStartColumn();
+            }
             for (int i = 0; i < l; ++i) out[pos + i] = 0.5f * (out[pos + i] + scratch[(size_t) i]);
         }
     }
@@ -350,7 +361,8 @@ juce::File SourceweaverProcessor::getSlicesFolder()
         .getChildFile ("Sourceweaver").getChildFile ("Waves");
 }
 
-int SourceweaverProcessor::sliceFileIntoSource (const juce::File& file, juce::StringArray& errors, const juce::File& outputRoot)
+int SourceweaverProcessor::sliceFileIntoSource (const juce::File& file, juce::StringArray& errors, const juce::File& outputRoot,
+                                                bool randomPlaces)
 {
     std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
     if (reader == nullptr) { errors.add (file.getFileName() + ": not a readable audio file."); return 0; }
@@ -361,7 +373,7 @@ int SourceweaverProcessor::sliceFileIntoSource (const juce::File& file, juce::St
     if (sliceLen < 64) { errors.add (file.getFileName() + ": too short to cut into " + juce::String (src::kNumSlots) + " slices."); return 0; }
 
     const int channels = juce::jmin (2, (int) reader->numChannels);
-    const auto outDir = outputRoot.getChildFile (file.getFileNameWithoutExtension() + " slices");
+    const auto outDir = outputRoot.getChildFile (file.getFileNameWithoutExtension() + (randomPlaces ? " random slices" : " slices"));
     if (! outDir.createDirectory())
     {
         errors.add ("Could not create the folder " + outDir.getFullPathName());
@@ -373,12 +385,41 @@ int SourceweaverProcessor::sliceFileIntoSource (const juce::File& file, juce::St
     int loaded = 0;
     for (int s = 0; s < src::kNumSlots; ++s)
     {
-        const auto out = outDir.getChildFile (file.getFileNameWithoutExtension() + " "
+        // In order: slice s is the s-th piece. At random: a piece of the same length from anywhere in the file.
+        const auto start = randomPlaces ? (juce::int64) (random.nextDouble() * (double) (total - sliceLen))
+                                        : (juce::int64) s * sliceLen;
+        const auto out = outDir.getChildFile (file.getFileNameWithoutExtension() + (randomPlaces ? " random " : " ")
                                               + juce::String (s + 1).paddedLeft ('0', 2) + ".wav");
-        if (! writeWavSlice (*reader, (juce::int64) s * sliceLen, sliceLen, out, errors)) continue;
+        if (! writeWavSlice (*reader, start, sliceLen, out, errors)) { clearSlot (s); continue; }
         const auto err = loadIntoSlot (s, out);
-        if (err.isEmpty()) ++loaded; else errors.add (err);
+        if (err.isEmpty())
+        {
+            engine.setSlotSettings (s, {});   // plain playback: no trim, gain, fades or slicing left from before
+            ++loaded;
+        }
+        else errors.add (err);
     }
+
+    // A descending ladder: row 1 on step 1, row 2 on step 2, ... so Play runs through the slices in order.
+    // Each step is as long as its slice sounds; every step has the default volume, pan and pitch.
+    const double sliceSeconds = (double) sliceLen / reader->sampleRate;
+    const double stepSeconds = engine.getSamplesPerStep() / juce::jmax (1.0, engine.getSampleRate());
+    const float stepLen = juce::jlimit (src::kMinCellLength, src::kMaxCellLength,
+                                        (float) (std::round (sliceSeconds / juce::jmax (1.0e-6, stepSeconds) * 4.0) / 4.0));
+    history.begin();
+    auto& pat = engine.getPattern();
+    pat.clear();
+    for (int s = 0; s < src::kNumSlots && s < gridColumns; ++s)
+    {
+        if (isSlotEmpty (s)) continue;
+        src::CellValue v;
+        v.active = true;
+        v.length = stepLen;
+        pat.set (s, s, v);
+    }
+    if (engine.getPatternLength() < src::kNumSlots) engine.setPatternLength (juce::jmin (gridColumns, src::kNumSlots));
+    history.commit();
+    sendChangeMessage();
     return loaded;
 }
 
@@ -893,7 +934,9 @@ void SourceweaverProcessor::newProject()
 
 void SourceweaverProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
-    if (const auto xml = projectToTree().createXml())
+    auto t = projectToTree();
+    if (projectFile != juce::File()) t.setProperty ("openProject", projectFile.getFullPathName(), nullptr);
+    if (const auto xml = t.createXml())
         copyXmlToBinary (*xml, dest);
 }
 
@@ -902,6 +945,12 @@ void SourceweaverProcessor::setStateInformation (const void* data, int size)
     const auto xml = getXmlFromBinary (data, size);
     if (xml == nullptr) return;
     const auto t = juce::ValueTree::fromXml (*xml);
+    if (wrapperType == wrapperType_Standalone && ! applyingLastState)
+    {
+        // The app starts fresh; what was open last time waits for File > Load last state.
+        lastState = t;
+        return;
+    }
     // Loading reads sample files, so do it on the message thread.
     if (juce::MessageManager::getInstance()->isThisTheMessageThread())
         applyState (t);
@@ -912,6 +961,20 @@ void SourceweaverProcessor::setStateInformation (const void* data, int size)
 void SourceweaverProcessor::applyState (const juce::ValueTree& state)
 {
     loadProjectTree (state);
+    const juce::File open (state.getProperty ("openProject").toString());
+    projectFile = open.existsAsFile() ? open : juce::File();
+}
+
+juce::String SourceweaverProcessor::loadLastState()
+{
+    if (! lastState.isValid()) return "There is no earlier session to load.";
+    const auto err = loadProjectTree (lastState);
+    if (err.isEmpty())
+    {
+        const juce::File open (lastState.getProperty ("openProject").toString());
+        projectFile = open.existsAsFile() ? open : juce::File();
+    }
+    return err;
 }
 
 //==============================================================================
@@ -993,18 +1056,20 @@ void SourceweaverProcessor::recordInput (const juce::AudioBuffer<float>&, int n)
     int from = 0;
     if (state == TakeState::waiting)
     {
-        if (blockPassStart < 0 || armedRows.load() == 0) return;
-        // The pattern starts over here: record exactly one pass of it.
+        // Armed while stopped: starts with the transport. Armed while playing: starts on the next beat.
+        // Either way it records exactly one pass of the pattern from there.
+        if (blockBeatStart < 0 || armedRows.load() == 0) return;
         const int steps = juce::jlimit (1, src::kNumSteps, engine.getPlayingLength());
         const auto cap = (long long) takeBuf[0].size();
         takeRows.store (armedRows.load());
         takePattern.store (engine.getPlayingIndex());
         takeSteps.store (steps);
+        takeStartColumn.store (juce::jlimit (0, steps - 1, blockBeatColumn));
         takeTarget.store (juce::jmin (cap, (long long) std::llround ((double) steps * engine.getPlayingSamplesPerStep())));
         takeFrames.store (0);
         takeState.store ((int) TakeState::recording);
         state = TakeState::recording;
-        from = blockPassStart;
+        from = blockBeatStart;
     }
     const auto target = takeTarget.load();
     auto pos = takeFrames.load();
@@ -1025,7 +1090,7 @@ void SourceweaverProcessor::collectTake()
     if (getTakeState() != TakeState::done) return;
     const auto frames = (int) takeFrames.load();
     const auto rows = takeRows.load();
-    const int steps = takeSteps.load(), pattern = takePattern.load();
+    const int steps = takeSteps.load(), pattern = takePattern.load(), firstColumn = takeStartColumn.load();
     armedRows.fetch_and (~rows);
     takeState.store ((int) (armedRows.load() != 0 ? TakeState::waiting : TakeState::idle));
     if (frames < 64 || rows == 0) { sendChangeMessage(); return; }
@@ -1058,12 +1123,13 @@ void SourceweaverProcessor::collectTake()
         engine.setSlotSettings (r, s);
         auto m = engine.getRowMidi (r);
         if (m.output == src::RowOutput::midi) { m.output = src::RowOutput::automatic; engine.setRowMidi (r, m); }
-        for (int c = 0; c < steps; ++c)
+        // The take starts at the column it began on (a beat), so slice k belongs to the k-th step from there.
+        for (int k = 0; k < steps; ++k)
         {
             src::CellValue v;
             v.active = true;
-            v.slice = c;
-            pat.set (r, c, v);
+            v.slice = k;
+            pat.set (r, (firstColumn + k) % steps, v);
         }
     }
     if (shown) history.commit();

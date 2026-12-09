@@ -251,6 +251,9 @@ public:
     //--- recording into rows (audio thread, right after process()) ----------------
     /** Where (sample offset) the playing pattern started a new pass during the last process() call, or -1. */
     int    getPassStartOffset() const noexcept    { return passStartOffset; }
+    /** Where (sample offset) a step on a whole beat started during the last process() call, or -1, and its column. */
+    int    getBeatStartOffset() const noexcept    { return beatStartOffset; }
+    int    getBeatStartColumn() const noexcept    { return beatStartColumn; }
     /** The pattern being played, its length and its step size (audio thread). */
     int    getPlayingIndex() const noexcept       { return playIdx; }
     int    getPlayingLength() const noexcept      { return patLength[(size_t) playIdx].load (std::memory_order_relaxed); }
@@ -330,7 +333,8 @@ private:
 
     static int clampIndex (int i) { return i < 0 ? 0 : (i >= kNumPatterns ? kNumPatterns - 1 : i); }
     void handleTransport (int numSamples) noexcept;
-    void resyncToHost (double sps) noexcept;
+    /** Puts the playhead where `beats` (quarter notes from the pattern's start) falls at the current speed. */
+    void resyncToBeat (double beats, double sps) noexcept;
     double playingSamplesPerStep() const noexcept;
     void fireColumn (int column, double samplesPerStep) noexcept;
     void triggerCell (int row, const CellValue& c, double stretchFactor, long long gate, bool gateOneShots = false) noexcept;
@@ -368,6 +372,7 @@ private:
     bool midiOutDone = false;              // the list belongs to the last process() call
     int segmentOffset = 0;                 // where in the current process() call events land
     std::array<HeldNote, kMaxMidiNotes> held {};
+    std::array<int, 16> lastModWheel = [] { std::array<int, 16> a {}; a.fill (-1); return a; }();
     std::atomic<bool> midiPanic { false };
     std::atomic<int>  heldMidiPublic { 0 };
 
@@ -412,8 +417,12 @@ private:
     double effectiveTempo = kDefaultTempo;
     int    column = -1;
     int    passStartOffset = -1;
+    int    beatStartOffset = -1, beatStartColumn = 0;
     double samplesToNextStep = 0.0;
     double lastSamplesPerStep = 0.0;
+    double freeBeats = 0.0;             // beats played since Play (the beat clock when not following the DAW)
+    double passBeat = 0.0;              // freeBeats when the current pass of the pattern started
+    int    lastQuantize = -1;           // the playing pattern's speed last block
     std::array<Voice, kMaxVoices> voices {};
     std::array<Ratchet, kNumRows> ratchets {};
     std::array<int, kNumRows> skipColumn = [] { std::array<int, kNumRows> a {}; a.fill (-1); return a; }();

@@ -155,19 +155,23 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
     styleLabel (quantizeLabel, "Speed");
     addAndMakeVisible (quantizeLabel);
     for (int i = 0; i < src::getNumNoteLengths(); ++i)
-    {
-        quantize.addItem (src::getNoteLength (i).name, i + 1);
         drawGrid.addItem (src::getNoteLength (i).name, i + 1);
-    }
-    quantize.setSelectedId (engine.getQuantizeIndex() + 1, juce::dontSendNotification);
-    quantize.setScrollWheelEnabled (true);
-    quantize.setTooltip ("Speed: how long one step (one column) lasts. At 1/16 the 32 steps are 2 bars.\n"
-                         "Slower or faster playback of the whole pattern; stretched steps follow it.\n"
-                         "T = triplet, D = dotted. Scroll the mouse wheel over it to change quickly.");
-    quantize.onChange = [this]
+    quantize.setSliderStyle (juce::Slider::LinearHorizontal);
+    quantize.setRange (0.0, (double) (src::getNumNoteLengths() - 1), 1.0);
+    quantize.setTextBoxStyle (juce::Slider::TextBoxRight, true, 40, 22);
+    quantize.textFromValueFunction = [] (double v) { return juce::String (src::getNoteLength ((int) std::lround (v)).name); };
+    quantize.setValue (engine.getQuantizeIndex(), juce::dontSendNotification);
+    quantize.setDoubleClickReturnValue (true, src::getDefaultQuantizeIndex());
+    quantize.updateText();
+    quantize.setTooltip ("Speed: how long one step (one column) lasts, slow on the left, fast on the right.\n"
+                         "At 1/16 the 32 steps are 2 bars. Stretched steps follow it. T = triplet, D = dotted.\n"
+                         "While playing, it stays on the beat: wherever you stop it, it is in time with the BPM.\n"
+                         "Double-click for 1/16.");
+    quantize.onValueChange = [this]
     {
         auto& e = proc.getEngine();
-        const int was = e.getQuantizeIndex(), now = quantize.getSelectedId() - 1;
+        const int was = e.getQuantizeIndex(), now = (int) std::lround (quantize.getValue());
+        if (now == was) return;
         e.setQuantizeIndex (now);
         if (proc.getDrawGridIndex() == was) proc.setDrawGridIndex (now);   // a Grid matching the Speed keeps matching it
         drawGrid.setSelectedId (proc.getDrawGridIndex() + 1, juce::dontSendNotification);
@@ -194,6 +198,9 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
                       "Double-click to type a value. Alt-click goes back to 120.");
     tempo.onValueChange = [this] { proc.getEngine().setTempo ((float) tempo.getValue()); };
     addAndMakeVisible (tempo);
+    tapButton.setTooltip ("Tap tempo: click it in time (at least twice); the BPM follows your taps.");
+    tapButton.onClick = [this] { tapTempo(); };
+    addAndMakeVisible (tapButton);
 
     styleLabel (lengthLabel, "Steps");
     addAndMakeVisible (lengthLabel);
@@ -227,12 +234,12 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
     patternStrip.onLoadRequest = [this] (int i) { loadPatternFile (i); };
     addAndMakeVisible (patternStrip);
 
-    sourceButton.setTooltip ("Fill the Source (the 32 sounds, one per row): add files or a folder,\n"
-                             "pick at random from a folder tree, or slice one long file.");
+    sourceButton.setTooltip ("Create a source of sounds (the 32 sounds, one per row): add files or a folder,\n"
+                             "pick at random from a folder tree, or slice one long file (in order or at random places).");
     sourceButton.onClick = [this] { showSourceMenu(); };
     addAndMakeVisible (sourceButton);
 
-    generateButton.setTooltip ("Generate steps: drum patterns, Euclidean rhythms, Fibonacci / golden ratio,\n"
+    generateButton.setTooltip ("Generate a pattern: drum patterns, Euclidean rhythms, Fibonacci / golden ratio,\n"
                                "random walks, density, cellular automata, 'learn from this', polymeters and scales.\n"
                                "They write into the selection or the chosen rows, live, as one Undo step.");
     generateButton.onClick = [this] { showGenerateMenu(); };
@@ -269,16 +276,19 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
         if (err.isNotEmpty()) reportErrors ({ err }, "Export failed");
         return files;
     };
-    fxModeButton.setTooltip ("Recursive in exports and drags:\nDRY = without the effects, WET = as you hear it,\n"
-                             "STEM = two files: the dry pattern, and everything the effects add (what you hear minus the dry).\n"
-                             "Click to change.");
+    fxModeButton.setTooltip ("Recursive in exports and drags:\nDRY = without the effects, WET = as you hear it.\nClick to change.");
     fxModeButton.onClick = [this]
     {
-        proc.setExportFxMode ((proc.getExportFxMode() + 1) % 3);
+        proc.setExportFxMode ((proc.getExportFxMode() + 1) % 2);
         updateFxModeButton();
     };
     addChildComponent (fxModeButton);
     updateFxModeButton();
+    stemsButton.setTooltip (".wav exports and drags:\nALL = every row in one file,\n"
+                            "STEMS = one file per row that plays (in a \"stems\" folder; dragging takes them all).\nClick to change.");
+    stemsButton.onClick = [this] { proc.setExportStems (! proc.getExportStems()); updateStemsButton(); };
+    addAndMakeVisible (stemsButton);
+    updateStemsButton();
     midButton.onDragOut = [dragFile] { return dragFile (true); };
     addAndMakeVisible (wavButton);
     addAndMakeVisible (midButton);
@@ -288,7 +298,7 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
     styleLabel (volumeLabel, "Volume");
     addAndMakeVisible (volumeLabel);
     volume.setSliderStyle (juce::Slider::LinearHorizontal);
-    volume.setTextBoxStyle (juce::Slider::TextBoxRight, false, 44, 22);
+    volume.setTextBoxStyle (juce::Slider::TextBoxRight, false, 40, 22);
     volume.setRange (0.0, 1.0, 0.01);
     volume.setValue (engine.getMasterVolume(), juce::dontSendNotification);
     volume.setDoubleClickReturnValue (true, 0.8);
@@ -301,13 +311,14 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
 
     //--- tool bar -------------------------------------------------------------
     drawButton.setTooltip ("Draw: click or drag to place steps. Right-click erases.\n"
-                           "Drag an existing step: up/down = volume, left/right = pan, Alt + drag = pitch,\n"
-                           "add Shift for fine moves. Ctrl-click opens the step's settings.");
+                           "Drag an existing step: up/down = volume, left/right = pan, Ctrl + drag = pitch,\n"
+                           "add Shift for fine moves. Alt-click opens the step's settings.\n"
+                           "MIDI rows: volume = velocity, pan = mod wheel, pitch = the note.");
     lineButton.setTooltip ("Line: drag to draw a straight line of steps (uses the Variation).\n"
                            "Hold Shift for a perfectly horizontal, vertical or diagonal line.");
     eraseButton.setTooltip ("Eraser: click or drag to remove steps. Set the size next to it.");
-    selectButton.setTooltip ("Select: drag a rectangle (Shift adds to the selection).\n"
-                             "Drag a selected step to change volume/pan of all selected steps (Alt = pitch).\n"
+    selectButton.setTooltip ("Select: drag a rectangle. Ctrl (or Shift) + click / drag adds to the selection.\n"
+                             "Drag a selected step to change volume/pan of all selected steps (hold Ctrl while dragging = pitch).\n"
                              "Ctrl+C / X / V copy, cut, paste. Ctrl+D duplicates. Delete removes. Esc selects nothing.\n"
                              "Right-click for more. Function, Mutate and Curve work on the selection.");
     moveButton.setTooltip ("Move: drag to slide the selection (or, with nothing selected, the whole grid).\n"
@@ -357,6 +368,13 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
                            "in that column, so each moment plays a single sound (good for melodies and wave sequences).");
     monoButton.onClick = [this] { grid.setMono (monoButton.getToggleState()); };
     addAndMakeVisible (monoButton);
+    tooltipsButton.setClickingTogglesState (true);
+    tooltipsButton.setToggleState (proc.getShowTooltips(), juce::dontSendNotification);
+    tooltipsButton.setTooltip ("Show these tips when the mouse rests on a control.");
+    tooltipsButton.onClick = [this] { setTooltipsOn (tooltipsButton.getToggleState()); };
+    addAndMakeVisible (tooltipsButton);
+    for (auto* b : { &monoButton, &tooltipsButton, &preListenButton }) b->getProperties().set ("small", true);
+    setTooltipsOn (proc.getShowTooltips());
 
     styleLabel (eraserLabel, "Size");
     addChildComponent (eraserLabel);
@@ -435,6 +453,7 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
 
     grid.onHover = [this] (int row, int col) { setHoverText (row, col); };
     grid.onEdited = [this] { updateUndoButtons(); };
+    grid.onLengthChanged = [this] { lengthBox.setValue (proc.getEngine().getPatternLength(), juce::dontSendNotification); };
     grid.onCursorMoved = [this] (int row, int col)
     {
         // Up / Down: the row becomes the selected one (settings on the right), and Pre-listen plays it.
@@ -459,6 +478,9 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
     brandPad.setTooltip (juce::String ("Sourceweaver v") + JucePlugin_VersionString + juce::String::fromUTF8 ("  \xc2\xb7  the Trickster"));
     brandPad.onClick = [this] { showSecretMenu (&brandPad); };
     addAndMakeVisible (brandPad);
+    smallPlus.setTooltip (juce::String::fromUTF8 ("\xe2\x80\xa6the weave goes deeper"));
+    smallPlus.onClick = [this] { showSecretMenu (&smallPlus); };
+    addChildComponent (smallPlus);
 
     proc.addChangeListener (this);
     updatePlayButton();
@@ -536,7 +558,8 @@ void SourceweaverEditor::paint (juce::Graphics& g)
     g.setFont (look::captionFont (10.0f));
     g.setColour (held > 0 ? look::phosphor : look::textDim);
     g.drawText (voices, s.removeFromRight (190), juce::Justification::centredRight, false);
-    if (getWidth() > 1300)
+    if (statusTextRight > s.getX()) s.setRight (statusTextRight);   // the Mono / Tooltips buttons sit here
+    if (getWidth() > 1900)
     {
         g.setColour (look::textDim.withAlpha (0.8f));
         g.drawText (juce::String::fromUTF8 ("BRIGHT = VOLUME   COLOUR = PITCH   TICK = PAN   DOT = CHANCE   BASE = TIMING   GREEN = MIDI"),
@@ -567,65 +590,68 @@ void SourceweaverEditor::resized()
     fileButton.setBounds (top.removeFromLeft (52));   // first thing, top-left (right under the window's Options)
     group ("PROJECT", { &fileButton });
     top.removeFromLeft (gapG);
-    playButton.setBounds (top.removeFromLeft (64));
-    if (recButton.isVisible()) { top.removeFromLeft (3); recButton.setBounds (top.removeFromLeft (58)); }
+    playButton.setBounds (top.removeFromLeft (58));
+    if (recButton.isVisible()) { top.removeFromLeft (3); recButton.setBounds (top.removeFromLeft (54)); }
     top.removeFromLeft (3);
-    undoButton.setBounds (top.removeFromLeft (52));
+    undoButton.setBounds (top.removeFromLeft (48));
     top.removeFromLeft (3);
-    redoButton.setBounds (top.removeFromLeft (52));
+    redoButton.setBounds (top.removeFromLeft (48));
     group ("TRANSPORT", { &playButton, &recButton, &undoButton, &redoButton });
     top.removeFromLeft (gapG - 6);
-    quantizeLabel.setBounds (top.removeFromLeft (46));
-    quantize.setBounds (top.removeFromLeft (72));
-    drawGridLabel.setBounds (top.removeFromLeft (36));
-    drawGrid.setBounds (top.removeFromLeft (72));
-    tempoLabel.setBounds (top.removeFromLeft (38));
-    tempo.setBounds (top.removeFromLeft (66));
-    lengthLabel.setBounds (top.removeFromLeft (44));
-    lengthBox.setBounds (top.removeFromLeft (50));
-    if (syncButton.isVisible()) { top.removeFromLeft (4); syncButton.setBounds (top.removeFromLeft (50)); }
-    group ("TIME", { &quantizeLabel, &quantize, &drawGridLabel, &drawGrid, &tempoLabel, &tempo, &lengthLabel, &lengthBox, &syncButton });
+    quantizeLabel.setBounds (top.removeFromLeft (40));
+    quantize.setBounds (top.removeFromLeft (112));
+    drawGridLabel.setBounds (top.removeFromLeft (32));
+    drawGrid.setBounds (top.removeFromLeft (64));
+    tempoLabel.setBounds (top.removeFromLeft (32));
+    tempo.setBounds (top.removeFromLeft (52));
+    top.removeFromLeft (2);
+    tapButton.setBounds (top.removeFromLeft (34));
+    lengthLabel.setBounds (top.removeFromLeft (40));
+    lengthBox.setBounds (top.removeFromLeft (44));
+    if (syncButton.isVisible()) { top.removeFromLeft (3); syncButton.setBounds (top.removeFromLeft (44)); }
+    group ("TIME", { &quantizeLabel, &quantize, &drawGridLabel, &drawGrid, &tempoLabel, &tempo, &tapButton, &lengthLabel, &lengthBox, &syncButton });
     top.removeFromLeft (gapG);
-    sourceButton.setBounds (top.removeFromLeft (70));
+    generateButton.setBounds (top.removeFromLeft (60));
     top.removeFromLeft (3);
-    generateButton.setBounds (top.removeFromLeft (78));
-    group ("CREATE", { &sourceButton, &generateButton });
+    curveButton.setBounds (top.removeFromLeft (50));
+    group ("GENERATE", { &generateButton, &curveButton });
     top.removeFromLeft (gapG);
-    midiButton.setBounds (top.removeFromLeft (52));
+    midiButton.setBounds (top.removeFromLeft (46));
     group ("MIDI", { &midiButton });
     top.removeFromLeft (gapG);
     exportLabel.setBounds ({});
-    wavButton.setBounds (top.removeFromLeft (46));
+    wavButton.setBounds (top.removeFromLeft (42));
     top.removeFromLeft (3);
-    midButton.setBounds (top.removeFromLeft (48));
-    if (fxModeButton.isVisible()) { top.removeFromLeft (3); fxModeButton.setBounds (top.removeFromLeft (54)); }
-    group ("EXPORT / DRAG", { &wavButton, &midButton, &fxModeButton });
-    volume.setBounds (top.removeFromRight (124));
+    midButton.setBounds (top.removeFromLeft (42));
+    top.removeFromLeft (3);
+    stemsButton.setBounds (top.removeFromLeft (54));
+    if (fxModeButton.isVisible()) { top.removeFromLeft (3); fxModeButton.setBounds (top.removeFromLeft (42)); }
+    group ("EXPORT / DRAG", { &wavButton, &midButton, &stemsButton, &fxModeButton });
+    volume.setBounds (top.removeFromRight (juce::jlimit (84, 124, top.getWidth() - 10)));
     volumeLabel.setBounds ({});
     group ("OUTPUT", { &volume });
 
     auto toolBar = area.removeFromTop (kToolBar);
     toolBar.removeFromTop (kCaption + 2);
     auto tools = toolBar.reduced (kMargin, 0).withTrimmedBottom (6);
+    sourceButton.setBounds (tools.removeFromLeft (104));
+    group ("SOURCE", { &sourceButton });
+    tools.removeFromLeft (gapG);
     for (auto* b : { &drawButton, &lineButton, &eraseButton, &selectButton, &moveButton, &timingButton, &chanceButton })
     {
         b->setBounds (tools.removeFromLeft (54));
         tools.removeFromLeft (3);
     }
-    tools.removeFromLeft (3);
-    monoButton.setBounds (tools.removeFromLeft (50));
-    group ("TOOLS", { &drawButton, &lineButton, &eraseButton, &selectButton, &moveButton, &timingButton, &chanceButton, &monoButton });
+    group ("TOOLS", { &drawButton, &lineButton, &eraseButton, &selectButton, &moveButton, &timingButton, &chanceButton });
     clearGridButton.setBounds (tools.removeFromRight (80));
     tools.removeFromRight (3);
     guideButton.setBounds (tools.removeFromRight (56));
     group ("GRID", { &guideButton, &clearGridButton });
     tools.removeFromRight (gapG);
-    curveButton.setBounds (tools.removeFromRight (56));
-    tools.removeFromRight (3);
     mutateButton.setBounds (tools.removeFromRight (62));
     tools.removeFromRight (3);
     functionButton.setBounds (tools.removeFromRight (70));
-    group ("TRANSFORM", { &functionButton, &mutateButton, &curveButton });
+    group ("WEAVE", { &functionButton, &mutateButton });
     tools.removeFromRight (gapG);
 
     // The options area shows the settings of the selected tool.
@@ -653,7 +679,15 @@ void SourceweaverEditor::resized()
     }
     moveHint.setBounds (options);
 
-    area.removeFromBottom (kStatusBar);
+    {
+        // The status bar: what is under the mouse on the left; options and the voice count on the right.
+        auto status = area.removeFromBottom (kStatusBar).reduced (kMargin, 4);
+        status.removeFromRight (190);   // the voice count (painted)
+        tooltipsButton.setBounds (status.removeFromRight (68));
+        status.removeFromRight (4);
+        monoButton.setBounds (status.removeFromRight (52));
+        statusTextRight = status.getRight() - 8;
+    }
     soundPanel.setBounds (area.removeFromRight (kSoundPanelWidth));
     if (modulePage != nullptr)
     {
@@ -674,10 +708,14 @@ void SourceweaverEditor::resized()
         auto left = pb.removeFromLeft (rowsWidth - 62);
         brandArea = left.removeFromLeft (156).reduced (0, 1);
         brandPad.setBounds (brandArea);
-        preListenButton.setBounds (left.reduced (4, 0).withSizeKeepingCentre (juce::jmin (left.getWidth() - 8, 84), 24));
+        smallPlusArea = pb.removeFromRight (30);
         patternStrip.setBounds (pb.withSizeKeepingCentre (pb.getWidth(), 26));
     }
     area.reduce (kMargin, kMargin);
+    // Under the row names: the Pre-listen option.
+    auto underRows = area.removeFromBottom (24).withWidth (rowsWidth);
+    preListenButton.setBounds (underRows.removeFromLeft (84).withTrimmedTop (4));
+    area.removeFromBottom (2);
     auto rows = area.removeFromLeft (rowsWidth);
     {
         // The grid: square cells. With 64 columns it takes all the width it can (cells get narrower if needed).
@@ -690,6 +728,9 @@ void SourceweaverEditor::resized()
         area.removeFromLeft (kMargin);
         voidPad.setVisible (rack == nullptr && cols == src::kDefaultSteps && area.getWidth() >= kMinVoid);
         voidPad.setBounds (area);
+        // With the void taken (64 columns, or Recursive), a small plus keeps the way in.
+        smallPlus.setVisible (! voidPad.isVisible());
+        smallPlus.setBounds (smallPlusArea.withSizeKeepingCentre (26, 26));
         if (rack != nullptr) rack->setBounds (area.withWidth (juce::jmin (area.getWidth(), 340)).withHeight (juce::jmin (area.getHeight(), 660)));
     }
 
@@ -761,10 +802,38 @@ void SourceweaverEditor::applySecret (int choice)
     repaint();
 }
 
+void SourceweaverEditor::updateStemsButton()
+{
+    stemsButton.setButtonText (proc.getExportStems() ? "STEMS" : "ALL");
+    stemsButton.setWantsKeyboardFocus (false);
+    stemsButton.setMouseClickGrabsKeyboardFocus (false);
+}
+
+void SourceweaverEditor::setTooltipsOn (bool on)
+{
+    proc.setShowTooltips (on);
+    tooltipsButton.setToggleState (on, juce::dontSendNotification);
+    if (on && tooltips == nullptr) tooltips = std::make_unique<juce::TooltipWindow> (this, 600);
+    if (! on) tooltips.reset();
+}
+
+void SourceweaverEditor::tapTempo()
+{
+    // The tempo from the average gap between the last few taps; a pause of 2 s starts over.
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    if (! tapTimes.empty() && now - tapTimes.back() > 2000.0) tapTimes.clear();
+    tapTimes.push_back (now);
+    if (tapTimes.size() > 6) tapTimes.erase (tapTimes.begin());
+    if (tapTimes.size() < 2 || proc.getEngine().isUsingHostTempo()) return;
+    const double gap = (tapTimes.back() - tapTimes.front()) / (double) (tapTimes.size() - 1);
+    if (gap <= 0.0) return;
+    tempo.setValue (juce::jlimit ((double) src::kMinTempo, (double) src::kMaxTempo, std::round (60000.0 / gap * 10.0) / 10.0));
+}
+
 void SourceweaverEditor::updateFxModeButton()
 {
-    static const char* names[] = { "DRY", "WET", "STEM" };
-    fxModeButton.setButtonText (names[proc.getExportFxMode()]);
+    static const char* names[] = { "DRY", "WET" };
+    fxModeButton.setButtonText (names[juce::jlimit (0, 1, proc.getExportFxMode())]);
     fxModeButton.setVisible (proc.isRecursiveOn());
     fxModeButton.setWantsKeyboardFocus (false);
     fxModeButton.setMouseClickGrabsKeyboardFocus (false);
@@ -860,7 +929,20 @@ bool SourceweaverEditor::keyPressed (const juce::KeyPress& key)
         updateUndoButtons();
         return true;
     }
-    if (key == juce::KeyPress::escapeKey) { grid.clearSelection(); return true; }
+    if (key == juce::KeyPress::escapeKey)
+    {
+        // Esc leaves full screen first (standalone), then selects nothing.
+        if (auto* top = getTopLevelComponent(); top != this && (bool) top->getProperties()["sourceweaverFullScreen"])
+            top->postCommandMessage (1);
+        else
+            grid.clearSelection();
+        return true;
+    }
+    if (key == juce::KeyPress::F11Key && proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
+    {
+        if (auto* top = getTopLevelComponent(); top != this) top->postCommandMessage (2);
+        return true;
+    }
     if (key.isKeyCode (juce::KeyPress::returnKey)) { grid.toggleAtCursor(); return true; }
 
     // Arrow keys: Up / Down pick the row, Left / Right the column (the cursor on the grid).
@@ -1095,10 +1177,11 @@ void SourceweaverEditor::exportWavDialog()
     w->addComboBox ("bits", { "16-bit", "24-bit", "32-bit float" }, "Bit depth");
     w->getComboBoxComponent ("bits")->setSelectedItemIndex (1);
     w->addComboBox ("end", { "Ends cleanly: ready to loop (tails continue at the start)", "Let sounds ring out at the end" }, "Ending");
+    w->addComboBox ("what", { "All rows in one file", "Stems: one file per row that plays" }, "Export");
+    w->getComboBoxComponent ("what")->setSelectedItemIndex (proc.getExportStems() ? 1 : 0);
     if (proc.isRecursiveOn())
     {
-        w->addComboBox ("fx", { "Dry: without Recursive", "Wet: with Recursive, as you hear it",
-                                "Stem: two files, dry + the effects (what you hear minus the dry)" }, "Recursive");
+        w->addComboBox ("fx", { "Dry: without Recursive", "Wet: with Recursive, as you hear it" }, "Recursive");
         w->getComboBoxComponent ("fx")->setSelectedItemIndex (proc.getExportFxMode());
     }
     w->addButton ("Export...", 1, juce::KeyPress (juce::KeyPress::returnKey));
@@ -1115,21 +1198,30 @@ void SourceweaverEditor::exportWavDialog()
             proc.setExportFxMode (fxBox->getSelectedItemIndex());
             updateFxModeButton();
         }
+        proc.setExportStems (w->getComboBoxComponent ("what")->getSelectedItemIndex() == 1);
+        updateStemsButton();
+        const bool stems = proc.getExportStems();
         const int fxMode = proc.isRecursiveOn() ? proc.getExportFxMode() : 0;
         const int pattern = proc.getEngine().getSelectedPattern();
         chooser = std::make_unique<juce::FileChooser> ("Export WAV", SourceweaverProcessor::getUserFolder ("Output")
                                                                          .getChildFile (proc.suggestedExportName (pattern) + ".wav"), "*.wav");
         chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
                                   | juce::FileBrowserComponent::warnAboutOverwriting,
-                              [this, opt, pattern, fxMode] (const juce::FileChooser& fc)
+                              [this, opt, pattern, fxMode, stems] (const juce::FileChooser& fc)
                               {
                                   auto f = fc.getResult();
                                   if (f == juce::File()) return;
                                   f = f.withFileExtension ("wav");
                                   juce::StringArray written;
-                                  const auto err = proc.exportWavWithFx (pattern, opt, fxMode, f, written);
+                                  const auto err = proc.exportWavWithFx (pattern, opt, fxMode, stems, f, written);
                                   if (err.isNotEmpty()) reportErrors ({ err }, "Export failed");
-                                  else { statusText = "Saved " + written.joinIntoString ("  +  "); repaint(); }
+                                  else
+                                  {
+                                      statusText = written.size() > 1 ? "Saved " + juce::String (written.size()) + " stems in "
+                                                                            + juce::File (written[0]).getParentDirectory().getFullPathName()
+                                                                      : "Saved " + written.joinIntoString ("  +  ");
+                                      repaint();
+                                  }
                               });
     }), true);
 }
@@ -1347,7 +1439,8 @@ void SourceweaverEditor::fillTimingChoices()
 void SourceweaverEditor::setHoverText (int row, int col)
 {
     if (row < 0)
-        statusText = "Click a row name to hear it. Drop audio files or folders anywhere to add them.";
+        statusText = "Create a source of sounds. Create a pattern. Weave it. Click a row name to hear it. "
+                     "Drop audio files/folders anywhere to add them. With no audio, sends MIDI.";
     else
     {
         const auto name = ! proc.isSlotEmpty (row) ? proc.getSlotName (row)
@@ -1357,7 +1450,7 @@ void SourceweaverEditor::setHoverText (int row, int col)
         {
             statusText << "    Step " << (col + 1);
             const auto c = proc.getEngine().getPattern().get (row, col);
-            if (c.active) statusText << "    " << look::describeCell (c);
+            if (c.active) statusText << "    " << look::describeCell (c, proc.rowSendsMidi (row) && ! proc.getEngine().rowPlaysSample (row));
         }
     }
     const int selected = grid.getSelection().count();
@@ -1429,7 +1522,7 @@ void SourceweaverEditor::refreshPatternControls()
     {
         // A different pattern: its grid step and length, and a fresh selection.
         shownPattern = e.getSelectedPattern();
-        quantize.setSelectedId (e.getQuantizeIndex() + 1, juce::dontSendNotification);
+        quantize.setValue (e.getQuantizeIndex(), juce::dontSendNotification);
         drawGrid.setSelectedId (proc.getDrawGridIndex() + 1, juce::dontSendNotification);
         lengthBox.setRange (1, proc.getGridColumns());
         lengthBox.setValue (e.getPatternLength(), juce::dontSendNotification);
@@ -1459,7 +1552,8 @@ void SourceweaverEditor::showSourceMenu()
     m.addItem (3, "Random from folder tree...  (replaces all)");
     if (randomFolder.isDirectory())
         m.addItem (4, "Re-roll random from \"" + randomFolder.getFileName() + "\"");
-    m.addItem (5, "Slice one long file into " + juce::String (src::kNumSlots) + "...  (replaces all)");
+    m.addItem (5, "Slice one long file into " + juce::String (src::kNumSlots) + ", in order...  (replaces all, writes a ladder)");
+    m.addItem (9, "Slice one long file into " + juce::String (src::kNumSlots) + " at random places...  (replaces all, writes a ladder)");
     using S = SourceweaverProcessor::SliceToGrid;
     const auto slice = proc.getSliceToGrid();
     juce::PopupMenu sliceMenu;
@@ -1490,7 +1584,8 @@ void SourceweaverEditor::showSourceMenu()
                              case 2: chooseFolder(); break;
                              case 3: chooseRandomFolder(); break;
                              case 4: rerollRandom(); break;
-                             case 5: chooseFileToSlice(); break;
+                             case 5: chooseFileToSlice (false); break;
+                             case 9: chooseFileToSlice (true); break;
                              case 6:
                                  confirm ("Clear Source", "Remove all samples from the Source?\nThe steps on the grid are kept.",
                                           "Clear", [this] { proc.clearSource(); });
@@ -1521,12 +1616,32 @@ void SourceweaverEditor::showFileMenu()
     m.addItem (8, "Load Source...");
     m.addSeparator();
     m.addItem (9, "Show the Sourceweaver folder");
+    const bool standalone = proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone;
+    if (standalone)
+    {
+        m.addSeparator();
+        m.addItem (10, "Load last state   (what was open when the app last closed)", proc.hasLastState());
+        m.addItem (11, "Close");
+    }
 
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&fileButton), [this] (int r)
     {
         const int p = proc.getEngine().getSelectedPattern();
         switch (r)
         {
+            case 10:
+                confirm ("Load last state", "Load what was open when Sourceweaver last closed?\nAnything not saved now is lost.", "Load",
+                         [this]
+                         {
+                             juce::MouseCursor::showWaitCursor();
+                             const auto err = proc.loadLastState();
+                             juce::MouseCursor::hideWaitCursor();
+                             afterLoad (err);
+                         });
+                break;
+            case 11:
+                if (auto* top = getTopLevelComponent()) top->postCommandMessage (3);
+                break;
             case 1:
                 confirm ("New project", "Start a new, empty project?\nAnything not saved in the current one is lost.", "New",
                          [this] { proc.newProject(); afterLoad ({}); });
@@ -1781,20 +1896,22 @@ void SourceweaverEditor::rerollRandom()
     reportErrors (errors, "Random Source");
 }
 
-void SourceweaverEditor::chooseFileToSlice()
+void SourceweaverEditor::chooseFileToSlice (bool randomPlaces)
 {
     chooser = std::make_unique<juce::FileChooser> ("Pick one long file to cut into " + juce::String (src::kNumSlots) + " slices",
                                                    lastFolder, proc.getAudioWildcard());
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                          [this] (const juce::FileChooser& fc)
+                          [this, randomPlaces] (const juce::FileChooser& fc)
                           {
                               const auto file = fc.getResult();
                               if (! file.existsAsFile()) return;
                               lastFolder = file.getParentDirectory();
                               juce::StringArray errors;
                               juce::MouseCursor::showWaitCursor();
-                              proc.sliceFileIntoSource (file, errors);
+                              proc.sliceFileIntoSource (file, errors, SourceweaverProcessor::getSlicesFolder(), randomPlaces);
                               juce::MouseCursor::hideWaitCursor();
+                              grid.repaint();
+                              updateUndoButtons();
                               reportErrors (errors, "Slicing");
                           });
 }

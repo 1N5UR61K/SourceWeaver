@@ -885,6 +885,7 @@ std::vector<MidiEv> renderMidi (Engine& e, long long total, int block)
         for (int k = 0; k < e.getNumMidiOut(); ++k)
         {
             const auto& m = e.getMidiOut()[k];
+            if ((m.status & 0xf0) == 0xB0 && m.data1 == 1) continue;   // the mod wheel (step pan) is checked on its own
             ev.push_back ({ p + m.offset, m.status, m.data1, m.data2 });
         }
     }
@@ -976,8 +977,55 @@ void testMidiOut (double sr)
     b.process (L2.data(), R2.data(), 256);
     b.setPlaying (true);
     b.process (L2.data(), R2.data(), 256);
-    bool both = b.getNumMidiOut() == 1 && b.getMidiOut()[0].status == 0x90 && rms (Stereo { L2, R2 }) > 0.0f;
+    bool both = b.getNumMidiOut() == 2 && b.getMidiOut()[0].status == 0xB0 && b.getMidiOut()[1].status == 0x90
+                && rms (Stereo { L2, R2 }) > 0.0f;
     check (evA.empty() && both, "MIDI out: rows with a sample stay audio-only unless set to Both");
+
+    // A MIDI step's pan is the mod wheel: CC 1 right before the note, only when it changes.
+    {
+        Engine w;
+        w.prepare (sr, 512);
+        auto c0 = on(); c0.pan = 1.0f;
+        auto c1 = on(); c1.pan = 1.0f;
+        auto c2 = on(); c2.pan = -1.0f;
+        w.getPattern().set (0, 0, c0);
+        w.getPattern().set (0, 1, c1);
+        w.getPattern().set (0, 2, c2);
+        w.setPlaying (true);
+        std::vector<int> mods;
+        std::vector<float> L3 (256), R3 (256);
+        const auto stepSamples = (long long) w.getSamplesPerStep();
+        for (long long p = 0; p < stepSamples * 3 + 256; p += 256)
+        {
+            w.process (L3.data(), R3.data(), 256);
+            for (int k = 0; k < w.getNumMidiOut(); ++k)
+                if ((w.getMidiOut()[k].status & 0xf0) == 0xB0 && w.getMidiOut()[k].data1 == 1) mods.push_back (w.getMidiOut()[k].data2);
+        }
+        check (mods.size() == 2 && mods[0] == 127 && mods[1] == 0, "MIDI out: step pan = mod wheel (CC 1), sent when it changes");
+    }
+
+    // Speed changed while playing: the playhead jumps to where the new speed is on the beat clock.
+    {
+        Engine s;
+        s.prepare (sr, 512);
+        s.setTempo (120.0f);
+        s.setQuantizeIndex (findNoteLength ("1/16"));
+        s.setPlaying (true);
+        std::vector<float> L4 (100), R4 (100);
+        const auto beat = (long long) (sr * 0.5);   // 120 BPM
+        long long done = 0;
+        while (done < beat * 3 + 100) { const int n = (int) std::min<long long> (100, beat * 3 + 100 - done); s.process (L4.data(), R4.data(), n); done += n; }
+        const int before = s.getPlayheadColumn();   // 1/16: beat 3 = step 12
+        s.setQuantizeIndex (findNoteLength ("1/8"));
+        s.process (L4.data(), R4.data(), 100);
+        const int after = s.getPlayheadColumn();    // 1/8: beat 3 = step 6
+        s.setQuantizeIndex (findNoteLength ("1/16"));
+        s.process (L4.data(), R4.data(), 100);
+        const int back = s.getPlayheadColumn();     // and back: step 12 again
+        check (before == 12 && after == 6 && back == 12,
+               "speed change while playing stays on the beat (" + std::to_string (before) + " -> " + std::to_string (after)
+                   + " -> " + std::to_string (back) + ")");
+    }
 
     // Clicking a MIDI row's name sends a short note.
     Engine a;

@@ -55,12 +55,16 @@ inline juce::Colour cellColour (const src::CellValue& c, bool midiRow = false)
     return cellOff.interpolatedWith (base, bright);
 }
 
-inline juce::String describeCell (const src::CellValue& c)
+inline juce::String describeCell (const src::CellValue& c, bool midi = false)
 {
     const juce::String pan = std::abs (c.pan) < 0.005f ? "C"
                            : (c.pan < 0 ? "L" : "R") + juce::String (juce::roundToInt (std::abs (c.pan) * 100.0f));
-    juce::String s = "VOLUME " + juce::String (juce::roundToInt (c.volume * 100.0f)) + "%    PAN " + pan
-                   + "    PITCH " + (c.pitch >= 0 ? "+" : "") + juce::String (c.pitch, 2) + " st";
+    // MIDI rows: volume is the velocity, pan the mod wheel, pitch the note.
+    juce::String s = midi ? "VELOCITY " + juce::String (juce::jlimit (1, 127, juce::roundToInt (c.volume * 127.0f)))
+                              + "    MOD WHEEL " + juce::String (juce::jlimit (0, 127, juce::roundToInt ((c.pan + 1.0f) * 63.5f)))
+                              + "    PITCH " + (c.pitch >= 0 ? "+" : "") + juce::String (juce::roundToInt (c.pitch)) + " st"
+                          : "VOLUME " + juce::String (juce::roundToInt (c.volume * 100.0f)) + "%    PAN " + pan
+                              + "    PITCH " + (c.pitch >= 0 ? "+" : "") + juce::String (c.pitch, 2) + " st";
     s << "    CHANCE " << juce::roundToInt (c.probability * 100.0f) << "%";
     s << "    TIMING " << (c.timing >= 0 ? juce::String (src::getNoteLength (c.timing).name) : juce::String ("grid"));
     if (std::abs (c.length - 1.0f) > 1.0e-4f) s << "    LENGTH " << juce::String (c.length, 2) << " cells";

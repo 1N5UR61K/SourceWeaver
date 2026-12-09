@@ -82,7 +82,10 @@ public:
     /** The cursor moved to (row, column). */
     std::function<void (int, int)> onCursorMoved;
 
-    /** Ctrl-click on a cell. */
+    /** The end line was dragged to a new number of steps. */
+    std::function<void()> onLengthChanged;
+
+    /** Alt-click on a cell. */
     std::function<void (int, int, juce::Rectangle<int>)> onCellDialog;
 
     juce::Rectangle<int> getCellBounds (int row, int col) const;
@@ -102,7 +105,7 @@ public:
 
 private:
     enum class Gesture { none, paint, erase, editAxes, setTiming, resetTiming, setChance, resetChance,
-                         line, selectRect, editSelection, moveAll, moveRow, moveColumn, resizeLength };
+                         line, selectRect, editSelection, moveAll, moveRow, moveColumn, resizeLength, dragEnd };
 
     void timerCallback() override;
     bool cellAt (juce::Point<float> p, int& row, int& col) const;
@@ -118,6 +121,9 @@ private:
     void paintSelection (juce::Graphics&);
     /** The active step whose right end (its length) is under the point, or false. */
     bool lengthEdgeAt (juce::Point<float> p, int& row, int& col) const;
+    /** True when the point is on the pattern's end line (which can be dragged). */
+    bool overEndLine (juce::Point<float> p) const;
+    bool hoverEnd = false;
 
     SourceweaverProcessor& proc;
     src::Pattern& pat() { return proc.getEngine().getPattern(); }

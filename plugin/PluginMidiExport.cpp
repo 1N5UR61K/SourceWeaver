@@ -31,6 +31,7 @@ void SourceweaverProcessor::loadPreferences()
     midiCcPan.store (juce::jlimit (0, 127, p.getIntValue ("midiCcPan", 17)));
     midiCcPitch.store (juce::jlimit (0, 127, p.getIntValue ("midiCcPitch", 18)));
     preListen = p.getBoolValue ("preListen", false);
+    showTooltips = p.getBoolValue ("showTooltips", true);
     rowListWidth = p.getIntValue ("rowListWidth", 0);
     if (rowListWidth != 0) rowListWidth = juce::jlimit (160, 520, rowListWidth);
 }
@@ -45,6 +46,7 @@ void SourceweaverProcessor::savePreferences()
     p.setValue ("midiCcPan", midiCcPan.load());
     p.setValue ("midiCcPitch", midiCcPitch.load());
     p.setValue ("preListen", preListen);
+    p.setValue ("showTooltips", showTooltips);
     p.setValue ("rowListWidth", rowListWidth);
     p.saveIfNeeded();
 }
@@ -404,8 +406,8 @@ juce::String SourceweaverProcessor::renderPattern (int pattern, const ExportOpti
     }
     for (int r = 0; r < src::kNumRows; ++r)   // exports sound as you hear it: muted rows stay quiet
     {
-        off->setRowMute (r, engine.getRowMute (r));
-        off->setRowSolo (r, engine.getRowSolo (r));
+        off->setRowMute (r, opt.onlyRow >= 0 ? r != opt.onlyRow : engine.getRowMute (r));
+        off->setRowSolo (r, opt.onlyRow >= 0 ? false : engine.getRowSolo (r));
         off->setRowMidi (r, engine.getRowMidi (r));
     }
     off->getPattern (0).restore (engine.getPattern (pattern).capture());
@@ -558,6 +560,8 @@ juce::String SourceweaverProcessor::exportMidi (int pattern, const juce::File& f
     const auto& pat = engine.getPattern (pattern);
     for (int row = 0; row < src::kNumRows; ++row)
     {
+        std::array<int, 16> lastMod;   // the mod wheel last sent on each channel (-1 = not yet)
+        lastMod.fill (-1);
         juce::MidiMessageSequence track;
         const auto trackName = isSlotEmpty (row) && getSlotName (row).isEmpty() ? "Row " + juce::String (row + 1) : getSlotName (row);
         track.addEvent (juce::MidiMessage::textMetaEvent (3, trackName), 0.0);
@@ -584,9 +588,16 @@ juce::String SourceweaverProcessor::exportMidi (int pattern, const juce::File& f
             len *= cellLen;
             const double rowLen = (double) engine.getRowMidi (row).length;
             const double gate = engine.rowSendsMidi (row) ? (cellLen > 1.0 ? len - (1.0 - rowLen) * unit : len * rowLen) : len - 1.0;
+            // MIDI rows: the step's pan is the mod wheel (sent just before the note).
+            const int mod = juce::jlimit (0, 127, (int) std::lround ((c.pan + 1.0f) * 63.5f));
             for (int h = 0; h < hits; ++h)
             {
                 const double on = start + h * unit;
+                if (engine.rowSendsMidi (row) && mod != lastMod[(size_t) (channel - 1)])
+                {
+                    track.addEvent (juce::MidiMessage::controllerEvent (channel, 1, mod), on);
+                    lastMod[(size_t) (channel - 1)] = mod;
+                }
                 track.addEvent (juce::MidiMessage::noteOn (channel, note, vel), on);
                 track.addEvent (juce::MidiMessage::noteOff (channel, note), on + std::max (1.0, gate));
             }
@@ -613,35 +624,50 @@ juce::File SourceweaverProcessor::makeDragFile (int pattern, bool midi, juce::St
     return error.isEmpty() ? file : juce::File();
 }
 
-juce::String SourceweaverProcessor::exportWavWithFx (int pattern, ExportOptions opt, int fxMode, const juce::File& file,
-                                                     juce::StringArray& written)
+std::vector<int> SourceweaverProcessor::stemRows (int pattern)
+{
+    std::vector<int> rows;
+    const auto& pat = engine.getPattern (pattern);
+    const int length = engine.getPatternLength (pattern);
+    for (int r = 0; r < src::kNumRows; ++r)
+    {
+        if (! engine.rowAudible (r) || (isSlotEmpty (r) && ! engine.rowSendsMidi (r))) continue;
+        for (int c = 0; c < length; ++c)
+            if (pat.get (r, c).active) { rows.push_back (r); break; }
+    }
+    return rows;
+}
+
+juce::String SourceweaverProcessor::exportWavWithFx (int pattern, ExportOptions opt, int fxMode, bool stems,
+                                                     const juce::File& file, juce::StringArray& written)
 {
     using Fx = ExportOptions::Fx;
-    if (! recursiveOn.load() || fxMode == 0)
+    opt.fx = recursiveOn.load() && fxMode == 1 ? Fx::wet : Fx::dry;
+    if (! stems)
     {
-        opt.fx = Fx::dry;
+        opt.onlyRow = -1;
         const auto err = exportWav (pattern, opt, file);
         if (err.isEmpty()) written.add (file.getFullPathName());
         return err;
     }
-    if (fxMode == 1)
-    {
-        opt.fx = Fx::wet;
-        const auto err = exportWav (pattern, opt, file);
-        if (err.isEmpty()) written.add (file.getFullPathName());
-        return err;
-    }
-    // Stem: the dry pattern and the effects alone, the same length, side by side.
+    // Stems: one file per row, all the same length, in a folder named after the file.
+    const auto rows = stemRows (pattern);
+    if (rows.empty()) return "No row plays in this pattern, so there are no stems to export.";
     const auto base = file.getFileNameWithoutExtension();
-    const auto dry = file.getSiblingFile (base + " dry.wav"), wet = file.getSiblingFile (base + " wet.wav");
-    opt.fx = Fx::dry;
-    auto err = exportWav (pattern, opt, dry);
-    if (err.isNotEmpty()) return err;
-    written.add (dry.getFullPathName());
-    opt.fx = Fx::wetOnly;
-    err = exportWav (pattern, opt, wet);
-    if (err.isEmpty()) written.add (wet.getFullPathName());
-    return err;
+    const auto dir = file.getSiblingFile (base + " stems");
+    if (! dir.createDirectory()) return "Could not create the folder " + dir.getFullPathName();
+    for (int r : rows)
+    {
+        auto name = getSlotName (r);
+        if (name.isEmpty()) name = "MIDI " + rowMidiText (r);
+        name = juce::File::createLegalFileName (base + " row " + juce::String (r + 1).paddedLeft ('0', 2) + " " + name);
+        const auto f = dir.getChildFile (name + ".wav");
+        opt.onlyRow = r;
+        const auto err = exportWav (pattern, opt, f);
+        if (err.isNotEmpty()) return err;
+        written.add (f.getFullPathName());
+    }
+    return {};
 }
 
 juce::StringArray SourceweaverProcessor::makeDragWavFiles (int pattern, juce::String& error)
@@ -651,14 +677,14 @@ juce::StringArray SourceweaverProcessor::makeDragWavFiles (int pattern, juce::St
     const int mode = recursiveOn.load() ? exportFxMode : 0;
     const auto tag = mode == 1 ? juce::String (" wet") : juce::String();
     auto file = dir.getChildFile (name + tag + ".wav");
-    if (mode == 2)
-        for (auto suffix : { " dry.wav", " wet.wav" }) dir.getChildFile (name + suffix).deleteFile();
+    if (exportStems)
+        dir.getChildFile (name + tag + " stems").deleteRecursively();   // fresh stems each time
     else if (file.exists() && ! file.deleteFile())
         file = dir.getNonexistentChildFile (name + tag, ".wav");
     ExportOptions opt;
     opt.sampleRate = engine.getSampleRate() > 0.0 ? engine.getSampleRate() : 48000.0;
     juce::StringArray written;
-    error = exportWavWithFx (pattern, opt, mode, file, written);
+    error = exportWavWithFx (pattern, opt, mode, exportStems, file, written);
     return written;
 }
 

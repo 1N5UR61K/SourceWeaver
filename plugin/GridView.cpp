@@ -67,6 +67,13 @@ bool GridView::lengthEdgeAt (juce::Point<float> p, int& row, int& col) const
     return false;
 }
 
+bool GridView::overEndLine (juce::Point<float> p) const
+{
+    const float x = juce::jmin (origin.x + (float) proc.getEngine().getPatternLength() * cellW - 1.0f, (float) getWidth() - 2.0f);
+    const float grab = juce::jmax (4.0f, cellW * 0.25f);
+    return std::abs (p.x - x) <= grab && p.y >= origin.y - 2.0f && p.y <= origin.y + cellH * (float) kNumRows + 2.0f;
+}
+
 void GridView::updateCursor()
 {
     switch (tool)
@@ -236,14 +243,23 @@ void GridView::paint (juce::Graphics& g)
         }
     }
 
-    // Steps after the pattern's end are kept but don't play: shade them.
-    if (length < cols)
+    // Steps after the pattern's end are kept but don't play: shade them. The end line is always there
+    // (drag it to change the number of steps), with a small handle at the top and the bottom.
     {
-        const float x0 = origin.x + (float) length * cellW - 1.0f;
-        g.setColour (look::background.withAlpha (0.62f));
-        g.fillRect (x0, origin.y, cellW * (float) (cols - length) + 1.0f, usedH);
-        g.setColour (look::accent.withAlpha (0.7f));
-        g.fillRect (x0, origin.y, 2.0f, usedH);
+        const float x0 = juce::jmin (origin.x + (float) length * cellW - 1.0f, (float) getWidth() - 2.0f);
+        if (length < cols)
+        {
+            g.setColour (look::background.withAlpha (0.62f));
+            g.fillRect (x0, origin.y, cellW * (float) (cols - length) + 1.0f, usedH);
+        }
+        const bool hot = gesture == Gesture::dragEnd || hoverEnd;
+        g.setColour (look::accent.withAlpha (hot ? 1.0f : 0.7f));
+        g.fillRect (x0, origin.y, hot ? 3.0f : 2.0f, usedH);
+        const float hw = juce::jmax (3.0f, juce::jmin (6.0f, cellW * 0.45f));
+        juce::Path handle;
+        handle.addTriangle (x0 + 1.0f - hw, origin.y, x0 + 1.0f + hw, origin.y, x0 + 1.0f, origin.y + hw * 1.4f);
+        handle.addTriangle (x0 + 1.0f - hw, origin.y + usedH, x0 + 1.0f + hw, origin.y + usedH, x0 + 1.0f, origin.y + usedH - hw * 1.4f);
+        g.fillPath (handle);
     }
 
     if (playCol >= 0)
@@ -636,7 +652,15 @@ void GridView::mouseDown (const juce::MouseEvent& e)
     gesture = Gesture::none;
 
     // Grabbing the right end of a step changes its length (all selected steps together if it is selected).
-    if (! e.mods.isPopupMenu() && ! e.mods.isCtrlDown() && ! e.mods.isCommandDown() && lengthEdgeAt (e.position, row, col))
+    const bool onStepEdge = ! e.mods.isPopupMenu() && ! e.mods.isCtrlDown() && ! e.mods.isCommandDown()
+                            && lengthEdgeAt (e.position, row, col);
+    // The pattern's end line: drag it to change the number of steps.
+    if (! onStepEdge && ! e.mods.isPopupMenu() && overEndLine (e.position))
+    {
+        gesture = Gesture::dragEnd;
+        return;
+    }
+    if (onStepEdge)
     {
         proc.getHistory().begin();
         gesture = Gesture::resizeLength;
@@ -699,17 +723,18 @@ void GridView::mouseDown (const juce::MouseEvent& e)
             return;
         }
 
-        if (selection.get (row, col) && pat().get (row, col).active && ! e.mods.isShiftDown())
+        const bool adding = e.mods.isShiftDown() || ctrl;   // Ctrl (or Shift) + click / drag adds to the selection
+        if (selection.get (row, col) && pat().get (row, col).active && ! adding)
         {
-            // Drag a selected step: changes volume / pan (Alt = pitch) of all selected steps together.
+            // Drag a selected step: changes volume / pan (hold Ctrl = pitch) of all selected steps together.
             gesture = Gesture::editSelection;
             baseGrid = src::readGrid (pat());
-            editPitchMode = e.mods.isAltDown();
+            editPitchMode = false;
         }
         else
         {
             gesture = Gesture::selectRect;
-            baseSelection = e.mods.isShiftDown() ? selection : src::Selection();
+            baseSelection = adding ? selection : src::Selection();
             selection = baseSelection;
             selection.addArea (src::Area::between (row, col, row, col));
             selectionChanged();
@@ -733,18 +758,20 @@ void GridView::mouseDown (const juce::MouseEvent& e)
         lineSeed = random.nextInt64();
         drawLinePreview (row, col, false);
     }
-    else if (ctrl)
+    else if (e.mods.isAltDown())
     {
+        // Alt-click: the step's settings (on an empty cell a new step is placed first).
         placeCell (row, col);
         history.commit();   // the settings pop-up records its own undo step
         if (onCellDialog) onCellDialog (row, col, getCellBounds (row, col));
     }
     else if (pat().get (row, col).active)
     {
+        // Drag a step: up/down = volume, left/right = pan; Ctrl + drag = pitch.
         gesture = Gesture::editAxes;
         editRow = row; editCol = col;
         editStart = pat().get (row, col);
-        editPitchMode = e.mods.isAltDown();
+        editPitchMode = ctrl;
     }
     else
     {
@@ -767,7 +794,7 @@ void GridView::mouseDrag (const juce::MouseEvent& e)
     {
         case Gesture::editAxes:
         {
-            const bool pitchMode = e.mods.isAltDown();
+            const bool pitchMode = e.mods.isCtrlDown() || e.mods.isCommandDown();
             if (pitchMode != editPitchMode)
             {
                 // Switching between volume/pan and pitch mid-drag: continue from where we are.
@@ -792,7 +819,7 @@ void GridView::mouseDrag (const juce::MouseEvent& e)
 
         case Gesture::editSelection:
         {
-            const bool pitchMode = e.mods.isAltDown();
+            const bool pitchMode = e.mods.isCtrlDown() || e.mods.isCommandDown();
             if (pitchMode != editPitchMode)
             {
                 editPitchMode = pitchMode;
@@ -844,6 +871,18 @@ void GridView::mouseDrag (const juce::MouseEvent& e)
                 stretch (editRow, editCol);
             src::writeGrid (pat(), g);
             if (onHover) onHover (editRow, editCol);
+            break;
+        }
+
+        case Gesture::dragEnd:
+        {
+            // The end line follows the mouse, on column edges (at least 1 step).
+            const int len = juce::jlimit (1, getColumns(), (int) std::lround ((e.position.x - origin.x) / cellW));
+            if (len != proc.getEngine().getPatternLength())
+            {
+                proc.getEngine().setPatternLength (len);
+                if (onLengthChanged) onLengthChanged();
+            }
             break;
         }
 
@@ -908,7 +947,9 @@ void GridView::mouseMove (const juce::MouseEvent& e)
 {
     int row, col;
     int er, ec;
-    const bool edge = lengthEdgeAt (e.position, er, ec);
+    const bool overEnd = ! lengthEdgeAt (e.position, er, ec) && overEndLine (e.position);
+    const bool edge = overEnd || lengthEdgeAt (e.position, er, ec);
+    if (overEnd != hoverEnd) { hoverEnd = overEnd; repaint(); }
     if (edge != overLengthEdge)
     {
         overLengthEdge = edge;
@@ -928,6 +969,7 @@ void GridView::mouseMove (const juce::MouseEvent& e)
 void GridView::mouseExit (const juce::MouseEvent&)
 {
     hoverRow = hoverCol = -1;
+    hoverEnd = false;
     if (onHover) onHover (-1, -1);
     repaint();
 }
