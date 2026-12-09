@@ -2,6 +2,7 @@
 // occult-geometry line work. Shared by the editor, the visuals and the sampler.
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "../LogoPath.h"
 
 namespace theme {
 
@@ -48,51 +49,10 @@ inline void glowStroke(juce::Graphics& g, const juce::Path& p, juce::Colour c, f
   g.strokePath(p, juce::PathStrokeType(width, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 
-// The Recursive sigil: a circle holding a hexagram holding a circle holding a
-// triangle... drawn `depth` times (it is recursive, after all).
-inline void sigil(juce::Graphics& g, juce::Point<float> c, float r, juce::Colour col, float width, int depth = 3) {
-  juce::Path p;
-  float rad = r;
-  for (int d = 0; d < depth; ++d) {
-    p.addEllipse(c.x - rad, c.y - rad, rad * 2, rad * 2);
-    for (int t = 0; t < 2; ++t) {
-      juce::Path tri;
-      for (int k = 0; k < 3; ++k) {
-        const float a = juce::MathConstants<float>::pi * (2.0f * k / 3.0f + (t ? 1.0f / 3.0f : 0.0f)) -
-                        juce::MathConstants<float>::halfPi;
-        auto pt = c + juce::Point<float>(std::cos(a), std::sin(a)) * rad;
-        if (k == 0) tri.startNewSubPath(pt); else tri.lineTo(pt);
-      }
-      tri.closeSubPath();
-      p.addPath(tri);
-      if (d == depth - 1) break;  // innermost level: a single triangle
-    }
-    rad *= 0.5f;  // inscribed circle of the hexagram
-  }
-  p.addEllipse(c.x - 1.2f, c.y - 1.2f, 2.4f, 2.4f);
-  glowStroke(g, p, col, width);
-}
-
-// The logo mark: a stem falling into a downward triangle, with a hooked second
-// stroke on the left (after the owner's mood board). `s` = overall height.
+// The Recursive mark (the owner's "recursive logo idea"; shared with Sourceweaver). `s` = overall height.
 inline void logoMark(juce::Graphics& g, juce::Point<float> c, float s, juce::Colour col, float width) {
-  juce::Path p;
-  const float h = s * 0.5f;
-  // Triangle, apex down.
-  p.startNewSubPath(c.x - h * 0.78f, c.y + h * 0.08f);
-  p.lineTo(c.x + h * 0.78f, c.y + h * 0.08f);
-  p.lineTo(c.x, c.y + h);
-  p.closeSubPath();
-  // Main stem, from the top into the apex.
-  p.startNewSubPath(c.x, c.y - h);
-  p.lineTo(c.x, c.y + h * 0.82f);
-  // Hook: down on the left, then back up into the stem.
-  p.startNewSubPath(c.x - h * 0.38f, c.y - h * 0.78f);
-  p.lineTo(c.x - h * 0.38f, c.y - h * 0.12f);
-  p.lineTo(c.x, c.y - h * 0.4f);
-  glowStroke(g, p, col, width);
+  glowStroke(g, logo::path(c, s * 0.5f), col, width);
 }
-
 // One sigil per module (by module id; 5 = the sampler), drawn in a circle of radius r.
 inline void moduleGlyph(juce::Graphics& g, int moduleId, juce::Point<float> c, float r, juce::Colour col, float width) {
   juce::Path p;
@@ -242,7 +202,7 @@ inline juce::Image backdrop(int w, int h) {
         const auto col = pick();
         if (kind < 6) moduleGlyph(g, kind, c, r, col, 1.4f);
         else if (kind == 6) logoMark(g, c, r * 2.0f, col, 1.4f);
-        else sigil(g, c, r, col, 1.2f, 2);
+        else logoMark(g, c, r * 1.6f, col, 1.2f);
       }
       // Scribbled tags: quick looping strokes.
       for (int i = 0; i < 7; ++i) {

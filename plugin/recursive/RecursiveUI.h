@@ -67,7 +67,10 @@ public:
 
     std::function<void (int)> onSelect;    // a module was clicked
     std::function<void()> onModulation;    // the MODULATION button: shows / hides the Modulation panel
-    void setModulationShown (bool on)      { modButton.setToggleState (on, juce::dontSendNotification); }
+    /** Modulation on: the cards get compact and the room under the MODULATION button is handed to onExtraArea
+        (Sourceweaver puts MOD PAGE and the mod matrix there). */
+    void setModulationShown (bool on)      { modButton.setToggleState (on, juce::dontSendNotification); modOpen = on; resized(); }
+    std::function<void (juce::Rectangle<int>)> onExtraArea;
     std::function<void()> onClose;         // the small x: Recursive leaves the void
 
 private:
@@ -85,6 +88,7 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> aIn, aOut;
     std::array<int, mmfx::Chain::kSlots> shownOrder {};
     juce::Rectangle<int> cardsArea;
+    bool modOpen = false;
 };
 
 /** The selected module's controls: its screens on top, then choices, then knobs (three per row). */

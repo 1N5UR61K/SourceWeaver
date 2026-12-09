@@ -2,6 +2,7 @@
 // Sourceweaver look: occult minimalism. Matte charcoal surfaces, bone-white text,
 // brass for what you touch, phosphor green for MIDI / what is sounding, thin monoline glyphs.
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "LogoPath.h"
 #include "source/Engine.h"
 #include "source/Timing.h"
 
@@ -84,29 +85,12 @@ inline void glowStroke (juce::Graphics& g, const juce::Path& p, juce::Colour c, 
     g.strokePath (p, curved (width));
 }
 
-/** The Sourceweaver glyph, the same mark Recursive uses (drawn from the Sourceweaver mood board):
-    a stem falling into a downward triangle, with a hooked second stroke on the left, monoline with a glow. */
+/** The Sourceweaver / Recursive mark (see LogoPath.h), monoline with a glow. */
 inline void drawSigil (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c, float stroke = 1.2f)
 {
     const float s = juce::jmin (r.getWidth(), r.getHeight()) - stroke * 4.0f;
-    const auto ctr = r.getCentre();
-    const float h = s * 0.5f;
-    juce::Path p;
-    // Triangle, apex down.
-    p.startNewSubPath (ctr.x - h * 0.78f, ctr.y + h * 0.08f);
-    p.lineTo (ctr.x + h * 0.78f, ctr.y + h * 0.08f);
-    p.lineTo (ctr.x, ctr.y + h);
-    p.closeSubPath();
-    // Main stem, from the top into the apex.
-    p.startNewSubPath (ctr.x, ctr.y - h);
-    p.lineTo (ctr.x, ctr.y + h * 0.82f);
-    // Hook: down on the left, then back up into the stem.
-    p.startNewSubPath (ctr.x - h * 0.38f, ctr.y - h * 0.78f);
-    p.lineTo (ctr.x - h * 0.38f, ctr.y - h * 0.12f);
-    p.lineTo (ctr.x, ctr.y - h * 0.4f);
-    glowStroke (g, p, c, stroke);
+    glowStroke (g, logo::path (r.getCentre(), s * 0.5f), c, stroke);
 }
-
 /** A caption in spaced capitals followed by a thin rule up to the right edge. */
 inline void drawCaption (juce::Graphics& g, const juce::String& caption, juce::Rectangle<int> r,
                          juce::Colour c = textDim, juce::Colour rule = lineBar)

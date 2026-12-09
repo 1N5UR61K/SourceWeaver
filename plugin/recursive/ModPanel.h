@@ -116,10 +116,13 @@ class ModSlotEditor : public juce::Component, private juce::Timer {
   std::vector<juce::Component*> visibleNow;
 };
 
-// The whole sidebar.
+// The Modulation panel. In Sourceweaver it comes in two parts: the matrix (under the rack's MODULATION
+// button) and the modulators (their own column on a big window, or in the module page's place via MOD PAGE).
 class ModPanel : public juce::Component, private juce::Timer {
  public:
-  explicit ModPanel(SourceweaverProcessor& p);
+  enum class Part { all, modulators, matrix };
+  explicit ModPanel(SourceweaverProcessor& p, Part part = Part::all);
+  ~ModPanel() override { setLookAndFeel(nullptr); }
   void paint(juce::Graphics&) override;
   void resized() override;
   void mouseDown(const juce::MouseEvent&) override;
@@ -128,7 +131,11 @@ class ModPanel : public juce::Component, private juce::Timer {
  private:
   void timerCallback() override;
   juce::Rectangle<int> tabArea(int s) const;
+  recursive::Look look;   // drawn as in Recursive (knobs, menus, buttons)
   SourceweaverProcessor& proc;
+  Part part;
+  bool hasMods() const { return part != Part::matrix; }
+  bool hasMatrix() const { return part != Part::modulators; }
   int current = 0;
   std::unique_ptr<ModSlotEditor> editor;
   juce::Rectangle<int> tabsArea, matrixArea;

@@ -523,8 +523,10 @@ void ModSlotEditor::layoutForType() {
         show(k->slider, b.withSizeKeepingCentre(std::min(b.getWidth(), b.getHeight()), std::min(b.getWidth(), b.getHeight())));
       }
   };
-  const int type = shownType < 0 ? typeOf(proc, slot) : shownType;
-  const bool sync = juce::roundToInt(valOf(proc, slot, "sync")) == 1;
+  shownType = typeOf(proc, slot);   // always lay out for what is set now
+  shownSync = juce::roundToInt(valOf(proc, slot, "sync"));
+  const int type = shownType;
+  const bool sync = shownSync == 1;
   auto r = getLocalBounds();
   // Type | Timing
   {
@@ -621,9 +623,10 @@ void ModSlotEditor::layoutForType() {
 
 // ---- Panel ----------------------------------------------------------------------------------
 
-ModPanel::ModPanel(SourceweaverProcessor& p) : proc(p) {
+ModPanel::ModPanel(SourceweaverProcessor& p, Part pt) : proc(p), part(pt) {
+  setLookAndFeel(&look);
   const auto& dests = params::modDestinations();
-  for (int r = 0; r < SourceweaverProcessor::kRows; ++r) {
+  for (int r = 0; r < (hasMatrix() ? SourceweaverProcessor::kRows : 0); ++r) {
     auto row = std::make_unique<Row>();
     const juce::String src = params::rowId(r, "src"), dst = params::rowId(r, "dst"), amt = params::rowId(r, "amt");
     row->src.addItemList({ "-", "Mod 1", "Mod 2", "Mod 3", "Mod 4" }, 1);
@@ -674,8 +677,8 @@ ModPanel::ModPanel(SourceweaverProcessor& p) : proc(p) {
   matrixView.setScrollBarThickness(8);
   matrixView.getVerticalScrollBar().setColour(juce::ScrollBar::thumbColourId, theme::accent(5));  // the sampler's green
   matrixView.setSingleStepSizes(0, 28);
-  addAndMakeVisible(matrixView);
-  selectSlot(int(proc.apvts.state.getProperty("modSlot", 0)));
+  if (hasMatrix()) addAndMakeVisible(matrixView);
+  if (hasMods()) selectSlot(int(proc.apvts.state.getProperty("modSlot", 0)));
   startTimerHz(30);
 }
 
@@ -694,6 +697,7 @@ juce::Rectangle<int> ModPanel::tabArea(int s) const {
 }
 
 void ModPanel::mouseDown(const juce::MouseEvent& e) {
+  if (!hasMods()) return;
   for (int s = 0; s < SourceweaverProcessor::kMods; ++s)
     if (tabArea(s).contains(e.getPosition())) { if (s != current) selectSlot(s); return; }
 }
@@ -705,8 +709,9 @@ void ModPanel::timerCallback() {
     if (typeOf(proc, s) == Modulator::OFF) v = 0.0f;
     meter[size_t(s)] = v;
   }
-  repaint(tabsArea);
+  if (hasMods()) repaint(tabsArea);
   for (int r = 0; r < SourceweaverProcessor::kRows; ++r) {  // amount bar in the colour of its source
+    if (rows[size_t(r)] == nullptr) continue;
     auto& row = *rows[size_t(r)];
     const int dstId = juce::roundToInt(proc.apvts.getRawParameterValue(params::rowId(r, "dst"))->load()) + 1;
     if (row.dst.getSelectedId() != dstId) row.dst.setSelectedId(dstId, juce::dontSendNotification);
@@ -727,11 +732,13 @@ void ModPanel::paint(juce::Graphics& g) {
   g.drawRoundedRectangle(r.reduced(0.5f), 10.0f, 1.0f);
   g.setColour(theme::brass);
   g.fillRoundedRectangle(r.withWidth(3.0f).reduced(0.0f, 12.0f), 1.5f);
-  g.setColour(theme::text);
-  g.setFont(juce::FontOptions(20.0f, juce::Font::bold));
-  g.drawText("MODULATION", 20, 10, 300, 26, juce::Justification::left);
+  if (hasMods()) {
+    g.setColour(theme::text);
+    g.setFont(juce::FontOptions(20.0f, juce::Font::bold));
+    g.drawText(part == Part::modulators ? "MODULATORS" : "MODULATION", 20, 10, 300, 26, juce::Justification::left);
+  }
   // Slot tabs: number, type and a live level bar.
-  for (int s = 0; s < SourceweaverProcessor::kMods; ++s) {
+  for (int s = 0; s < (hasMods() ? SourceweaverProcessor::kMods : 0); ++s) {
     auto a = tabArea(s).toFloat();
     const auto col = slotColour(s);
     const bool sel = s == current;
@@ -753,45 +760,55 @@ void ModPanel::paint(juce::Graphics& g) {
     g.setColour(col);
     g.fillRoundedRectangle(bar.withWidth(bar.getWidth() * juce::jlimit(0.0f, 1.0f, meter[size_t(s)])), 1.5f);
   }
+  if (!hasMatrix()) return;
   // Matrix header.
   g.setColour(theme::brass);
   g.setFont(juce::FontOptions(11.5f, juce::Font::bold));
   auto h = matrixArea.toFloat().removeFromTop(18.0f);
-  g.drawText("MOD MATRIX  (" + juce::String(SourceweaverProcessor::kRows) + " rows, scroll)", h, juce::Justification::left);
+  const bool narrow = matrixArea.getWidth() < 360;
+  g.drawText(narrow ? juce::String("MOD MATRIX") : "MOD MATRIX  (" + juce::String(SourceweaverProcessor::kRows) + " rows, scroll)", h, juce::Justification::left);
   g.setColour(theme::dim);
   g.setFont(juce::FontOptions(10.5f));
-  g.drawText("or right-click any knob", h, juce::Justification::right);
+  g.drawText(narrow ? "32 rows, scroll" : "or right-click any knob", h, juce::Justification::right);
 }
 
 void ModPanel::MatrixList::paint(juce::Graphics& g) {
   g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
+  const int nw = getWidth() < 340 ? 14 : numW;   // narrow (in the rack): smaller row numbers
   for (int r = 0; r < SourceweaverProcessor::kRows; ++r) {
-    const auto line = juce::Rectangle<int>(0, r * (rowH + gap), numW, rowH);
+    const auto line = juce::Rectangle<int>(0, r * (rowH + gap), nw, rowH);
     g.setColour(theme::dim);
     g.drawText(juce::String(r + 1), line, juce::Justification::centredRight);
   }
 }
 
 void ModPanel::resized() {
-  auto r = getLocalBounds().reduced(14, 10);
-  r.removeFromTop(32);
-  tabsArea = r.removeFromTop(50);
-  r.removeFromTop(10);
-  const int rowH = matrixList.rowH, gap = matrixList.gap, shown = 8;  // 8 rows visible, the rest scroll
-  matrixArea = r.removeFromBottom(18 + 6 + shown * (rowH + gap));
-  r.removeFromBottom(10);
-  if (editor) editor->setBounds(r);
+  const int rowH = matrixList.rowH, gap = matrixList.gap;
+  if (part == Part::matrix) {
+    matrixArea = getLocalBounds().reduced(8, 8);   // the matrix alone: all of it, scrolling
+  } else {
+    auto r = getLocalBounds().reduced(14, 10);
+    r.removeFromTop(32);
+    tabsArea = r.removeFromTop(50);
+    r.removeFromTop(10);
+    const int shown = 8;  // 8 rows visible, the rest scroll
+    if (hasMatrix()) { matrixArea = r.removeFromBottom(18 + 6 + shown * (rowH + gap)); r.removeFromBottom(10); }
+    if (editor) editor->setBounds(r);
+  }
+  if (!hasMatrix()) return;
+  const bool narrow = matrixArea.getWidth() < 360;
   matrixView.setBounds(matrixArea.withTrimmedTop(24));
   matrixList.setSize(matrixView.getWidth() - matrixView.getScrollBarThickness() - 2, SourceweaverProcessor::kRows * (rowH + gap));
   auto m = matrixList.getLocalBounds();
   for (auto& row : rows) {
     auto line = m.removeFromTop(rowH);
     m.removeFromTop(gap);
-    line.removeFromLeft(matrixList.numW + 5);
-    row->src.setBounds(line.removeFromLeft(70));
-    line.removeFromLeft(5);
-    row->amt.setBounds(line.removeFromRight(84));
-    line.removeFromRight(5);
+    if (row == nullptr) continue;
+    line.removeFromLeft(narrow ? 16 : matrixList.numW + 5);
+    row->src.setBounds(line.removeFromLeft(narrow ? 70 : 70));
+    line.removeFromLeft(narrow ? 3 : 5);
+    row->amt.setBounds(line.removeFromRight(narrow ? 46 : 84));
+    line.removeFromRight(narrow ? 3 : 5);
     row->dst.setBounds(line);
   }
 }

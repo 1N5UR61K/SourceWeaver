@@ -211,6 +211,7 @@ private:
     src::CurveSettings curveSettings;
     src::GenSettings genSettings;
     juce::TextButton generateButton { "Pattern" };
+    juce::TextButton clearSourceButton { "Clear" }, saveSourceButton { "Save" }, loadSourceButton { "Load" };
     void showGenerateMenu();
 
     // Phase 6: MIDI, export, recording.
@@ -249,8 +250,12 @@ private:
     std::unique_ptr<recursive::Rack> rack;
     std::unique_ptr<recursive::ModulePage> modulePage;
     std::unique_ptr<ModPanel> modPanel;          // Recursive's Modulation panel (rack: MODULATION), beside the module page
+    std::unique_ptr<ModPanel> modMatrix;         // the mod matrix, inside the rack under MODULATION
+    juce::TextButton modPageButton { "MOD PAGE" };   // shows the modulators in the module page's place
+    bool modPageOpen = false, modColumnShown = false;
     juce::Viewport pageView, modView;
     void showModulation (bool show);
+    void closeModulation();
     void updateModRings();                       // knobs show where the modulators push them
     void syncRecursive();               // shows / hides the rack to match the processor
     void showModulePage (int moduleId); // -1 = back to the Sound panel
@@ -261,6 +266,8 @@ public:
     bool pageShownForTest() const { return pageView.isVisible(); }
     recursive::ModulePage* getModulePageForTest() { return modulePage.get(); }
     ModPanel* getModPanelForTest() { return modPanel.get(); }
+    ModPanel* getModMatrixForTest() { return modMatrix.get(); }
+    juce::TextButton& getModPageButtonForTest() { return modPageButton; }
     void showModulationForTest (bool show) { showModulation (show); }
     void updateModRingsForTest() { updateModRings(); }
     void showSecretMenuForTest (int choice) { applySecret (choice); }

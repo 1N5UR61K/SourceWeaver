@@ -949,7 +949,6 @@ int main (int argc, char** argv)
         proc.getHistory().undo();
         check (pat.get (4, 9).active, "keys: ...and Undo brings it back");
 
-        // The secret 64-column grid.
         check (proc.getGridColumns() == 32 && grid.getColumns() == 32, "grid: 32 columns to begin with");
         se.setSize (1900, 1050);
         auto snap = [&] (const char* name)
@@ -962,26 +961,19 @@ int main (int argc, char** argv)
             png.writeImageToStream (img, os);
         };
         snap ("window_wide.png");
+        // The 64-step grid is gone: asking for it keeps 32, and a project saved with 64 opens at 32.
         proc.setGridColumns (64);
         se.resized();
-        eng.setPatternLength (64);
-        src::Selection all;
-        all.selectAll();
-        check (grid.getColumns() == 64 && all.count() == 32 * 64 && eng.getPatternLength() == 64
-                   && grid.getWidth() > 1000,
-               "grid: widened to 64 columns, patterns up to 64 steps");
-        pat.set (3, 50, { true, 0.6f });
-        snap ("window_64.png");
+        check (proc.getGridColumns() == 32 && grid.getColumns() == 32, "grid: always 32 columns (the 64-step grid was discarded)");
         const auto f = out.getChildFile ("wide.srcproj");
-        proc.saveToFile (proc.projectToTree (f), f);
-        proc.newProject();
-        const bool reset = proc.getGridColumns() == 32;
-        proc.loadFile (f);
-        check (reset && proc.getGridColumns() == 64 && eng.getPattern().get (3, 50).active && eng.getPatternLength() == 64,
-               "grid: the width and the steps past 32 are saved with the project");
-        proc.setGridColumns (32);
-        check (eng.getPatternLength() == 32 && eng.getPattern().get (3, 50).active, "grid: back to 32 (the steps past it are kept)");
-
+        {
+            auto tree = proc.projectToTree (f);
+            tree.setProperty ("gridColumns", 64, nullptr);   // as an older 64-step project
+            proc.saveToFile (tree, f);
+            proc.newProject();
+            proc.loadFile (f);
+            check (proc.getGridColumns() == 32 && eng.getPatternLength() <= 32, "grid: an older 64-step project opens at 32");
+        }
         // Step lengths: saved, and randomised by Mutate.
         proc.newProject();
         src::CellValue lv { true, 0.8f };
@@ -1183,6 +1175,36 @@ int main (int argc, char** argv)
                    && se.getModulePageForTest()->isVisible()
                    && ! se.getModPanelForTest()->getScreenBounds().intersects (se.getModulePageForTest()->getScreenBounds()),
                "Recursive modulation: the MODULATION panel shows beside the module page (both at once)");
+        {
+            // The matrix sits in the rack, under the MODULATION button; on a big window MOD PAGE is not needed.
+            auto* mx = se.getModMatrixForTest();
+            check (mx != nullptr && mx->getParentComponent() == se.getRackForTest() && mx->getHeight() > 120
+                       && ! se.getModPageButtonForTest().isVisible(),
+                   "Recursive modulation: the matrix shows in the rack under MODULATION (" + juce::String (mx != nullptr ? mx->getHeight() : 0) + " px tall)");
+            // A smaller window: no column for the modulators, so MOD PAGE shows them in the module page's place.
+            ed->setSize (1500, 900);
+            const bool rackShown = se.getRackForTest()->isVisible();
+            const bool pageBtn = se.getModPageButtonForTest().isVisible();
+            se.getModPageButtonForTest().triggerClick();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+            const bool modsInPage = se.modShownForTest() == false && se.getModPanelForTest()->isVisible()
+                                    && se.getModPanelForTest()->getParentComponent() != nullptr
+                                    && se.pageShownForTest() && se.getModPanelForTest()->getWidth() > 200;
+            {
+                auto img = ed->createComponentSnapshot (ed->getLocalBounds());
+                juce::PNGImageFormat png;
+                auto pf = out.getChildFile ("window_modpage.png");
+                pf.deleteFile();
+                juce::FileOutputStream os (pf);
+                png.writeImageToStream (img, os);
+            }
+            se.getRackForTest()->select (2);   // clicking a module goes back to its page
+            const bool backToModule = se.getModulePageForTest() != nullptr && ! se.getModPageButtonForTest().getToggleState();
+            check (rackShown && pageBtn && modsInPage && backToModule,
+                   "Recursive modulation: on a smaller window MOD PAGE shows the modulators in the module page's place, a module click goes back");
+            ed->setSize (1900, 1050);
+            se.getRackForTest()->select (1);
+        }
         auto findCombo = [] (juce::Component* root, int index)
         {
             std::vector<juce::ComboBox*> boxes;
@@ -1206,14 +1228,14 @@ int main (int argc, char** argv)
             se.getModPanelForTest()->repaint();
             {
                 // The matrix shows that target by name (the timer keeps it in step; one tick by hand here).
-                auto* dstBox = findCombo (se.getModPanelForTest(), row);
+                auto* dstBox = findCombo (se.getModMatrixForTest(), row);
                 if (dstBox != nullptr) dstBox->setSelectedId (cutoff + 2, juce::dontSendNotification);
                 check (dstBox != nullptr && dstBox->getText() == "Magma Cutoff",
                        "Recursive modulation: the matrix row names its target (" + (dstBox ? dstBox->getText() : juce::String ("?")) + ")");
                 // Picking a target in the menu sets that target.
                 const int drvDrive = (int) (std::find (params::modDestinations().begin(), params::modDestinations().end(), "drv_drive")
                                             - params::modDestinations().begin());
-                auto* other = findCombo (se.getModPanelForTest(), row + 1);
+                auto* other = findCombo (se.getModMatrixForTest(), row + 1);
                 if (other != nullptr) other->setSelectedId (drvDrive + 2, juce::sendNotificationSync);
                 check (juce::roundToInt (proc.apvts.getRawParameterValue (params::rowId (row + 1, "dst"))->load()) == drvDrive + 1,
                        "Recursive modulation: choosing Erosion Drive in the matrix targets Erosion Drive");
@@ -1527,6 +1549,24 @@ int main (int argc, char** argv)
         png.writeImageToStream (img, os);
         ed.reset();
         proc.newProject();
+    }
+
+    // The app icon, drawn from the same mark (copied into plugin/resources by hand when the mark changes).
+    for (int size : { 1024, 256 })
+    {
+        juce::Image icon (juce::Image::ARGB, size, size, true, juce::SoftwareImageType());
+        {
+            juce::Graphics g (icon);   // (finished before the file is written)
+            const float s = (float) size;
+            g.setColour (juce::Colour (0xffd6ac52));
+            g.strokePath (logo::path ({ s * 0.5f, s * 0.5f }, s * 0.43f),
+                          juce::PathStrokeType (s * 0.068f, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded));
+        }
+        juce::PNGImageFormat png;
+        auto pf = out.getChildFile (size == 1024 ? "icon.png" : "icon_small.png");
+        pf.deleteFile();
+        juce::FileOutputStream os (pf);
+        png.writeImageToStream (icon, os);
     }
 
     proc.getEngine().setPlaying (false);

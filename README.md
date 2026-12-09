@@ -207,6 +207,18 @@ Not in yet: Strata FX (Phase 8). See `PLAN.md`, section 13.
   (or a module's mix, IN, OUT) to modulate it; right-click + drag sets how much. Modulated knobs show a ring.
   .wav exports are modulated too. All of it is saved with the project.
 
+## Update 2 (2026-12-09)
+- **WEAVE** now holds Pattern, Curve, Function and Mutate (GENERATE is gone).
+- **SOURCE:** Create source, plus **Clear**, **Save** and **Load** buttons (no longer inside the Create source menu).
+- The **64-step grid is gone**: the grid is always 32. Older 64-step projects open at 32.
+- **Mono** is a tool option of Draw and Line.
+- The Recursive star is replaced by the new mark (also Sourceweaver's mark and the app icon).
+- **Small windows:** the grid keeps its size; Recursive steps aside (still playing) and comes back when the window
+  grows. The **+** only appears in the void, on a big window.
+- **MODULATION:** the mod matrix opens inside the Recursive column, under the button. The modulators get their own
+  column on a big window; otherwise **MOD PAGE** shows them in place of the module page (click a module to go back).
+  Each modulator has a **Unipolar / Bipolar** switch; modulated knobs show the range as a green band.
+
 ## Mac and Linux (Phase 7)
 The Mac and Linux versions are built on GitHub's computers each time the project is pushed (see
 `.github/workflows/build.yml`). On the GitHub page of the project: **Actions** → the latest run → **Artifacts** at

@@ -260,15 +260,18 @@ void Card::paint (juce::Graphics& g)
     else { g.setColour (col.withAlpha (0.6f)); g.strokePath (left, juce::PathStrokeType (1.4f)); }
 
     static const char* numerals[] = { "I", "II", "III", "IV", "V" };
+    const bool compact = getHeight() < 80;   // Modulation on: number, glyph and name on one line
     g.setColour (theme::brass.withAlpha (0.8f));
     g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
-    g.drawText (numerals[juce::jlimit (0, 4, position)], 12, 8, 26, 16, juce::Justification::left);
-    theme::moduleGlyph (g, moduleId, { 46.0f, 16.0f }, 7.5f, selected ? col : col.withAlpha (0.75f), 1.0f);
+    g.drawText (numerals[juce::jlimit (0, 4, position)], 12, compact ? 6 : 8, 26, 16, juce::Justification::left);
+    theme::moduleGlyph (g, moduleId, { compact ? 38.0f : 46.0f, compact ? 14.0f : 16.0f }, compact ? 6.5f : 7.5f,
+                        selected ? col : col.withAlpha (0.75f), 1.0f);
     g.setColour (theme::text);
-    g.setFont (juce::FontOptions (16.0f, juce::Font::bold));
-    g.drawText (juce::String (Chain::moduleName (moduleId)).toUpperCase(), 12, 25, getWidth() - 50, 20, juce::Justification::left);
+    g.setFont (juce::FontOptions (compact ? 14.0f : 16.0f, juce::Font::bold));
+    if (compact) g.drawText (juce::String (Chain::moduleName (moduleId)).toUpperCase(), 52, 4, getWidth() - 90, 20, juce::Justification::left);
+    else         g.drawText (juce::String (Chain::moduleName (moduleId)).toUpperCase(), 12, 25, getWidth() - 50, 20, juce::Justification::left);
 
-    const auto meter = juce::Rectangle<float> (12.0f, 48.0f, (float) getWidth() - 24.0f, 3.0f);
+    const auto meter = juce::Rectangle<float> (12.0f, compact ? 27.0f : 48.0f, (float) getWidth() - 24.0f, 3.0f);
     g.setColour (theme::screen);
     g.fillRoundedRectangle (meter, 1.5f);
     const float lv = juce::jlimit (0.0f, 1.0f, level);
@@ -278,7 +281,7 @@ void Card::paint (juce::Graphics& g)
 
 void Card::resized()
 {
-    power.setBounds (getWidth() - 32, 10, 22, 22);
+    power.setBounds (getWidth() - 32, getHeight() < 80 ? 4 : 10, 22, 22);
     auto b = getLocalBounds().reduced (10, 6);
     auto bottom = b.removeFromBottom (22);
     down.setBounds (bottom.removeFromRight (22));
@@ -344,7 +347,7 @@ void Rack::paint (juce::Graphics& g)
     g.fillRoundedRectangle (r, 8.0f);
     g.setColour (theme::brass.withAlpha (0.25f));
     g.drawRoundedRectangle (r.reduced (0.5f), 8.0f, 1.0f);
-    theme::sigil (g, { 26.0f, 26.0f }, 15.0f, theme::brass, 1.0f, 3);
+    theme::logoMark (g, { 26.0f, 26.0f }, 30.0f, theme::brass, 1.4f);
     g.setColour (theme::text);
     g.setFont (juce::FontOptions (17.0f, juce::Font::bold).withKerningFactor (0.18f));
     g.drawText ("RECURSIVE", 50, 10, getWidth() - 80, 20, juce::Justification::left);
@@ -364,6 +367,25 @@ void Rack::resized()
     auto area = getLocalBounds().reduced (10);
     closeButton.setBounds (getWidth() - 30, 8, 22, 22);
     area.removeFromTop (44);
+    if (modOpen)
+    {
+        // Compact cards, then IN / OUT, then the MODULATION button; the rest is for MOD PAGE and the matrix.
+        const int gap = 6, ch = 60;
+        cardsArea = area.removeFromTop (Chain::kSlots * ch + (Chain::kSlots - 1) * gap);
+        area.removeFromTop (10);
+        auto g2 = area.removeFromTop (24);
+        inLabel.setBounds (g2.removeFromLeft (28));
+        inGain.setBounds (g2.removeFromLeft (g2.getWidth() / 2 - 20));
+        g2.removeFromLeft (8);
+        outLabel.setBounds (g2.removeFromLeft (32));
+        outGain.setBounds (g2);
+        area.removeFromTop (8);
+        modButton.setBounds (area.removeFromTop (26));
+        area.removeFromTop (6);
+        layoutCards();
+        if (onExtraArea) onExtraArea (area);
+        return;
+    }
     auto gains = area.removeFromBottom (24);
     inLabel.setBounds (gains.removeFromLeft (28));
     inGain.setBounds (gains.removeFromLeft (gains.getWidth() / 2 - 20));
@@ -381,7 +403,7 @@ void Rack::layoutCards()
 {
     const auto order = proc.getRecursiveOrder();
     shownOrder = order;
-    const int gap = 8;
+    const int gap = modOpen ? 6 : 8;
     const int h = juce::jmin (96, (cardsArea.getHeight() - gap * (Chain::kSlots - 1)) / Chain::kSlots);
     for (int pos = 0; pos < Chain::kSlots; ++pos)
     {

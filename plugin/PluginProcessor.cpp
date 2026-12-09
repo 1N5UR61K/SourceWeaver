@@ -858,7 +858,7 @@ juce::String SourceweaverProcessor::loadProjectTree (const juce::ValueTree& t, c
     engine.setSyncToHost ((bool) t.getProperty ("syncToHost", true));
     sliceToGrid = (SliceToGrid) juce::jlimit (0, 3, (int) t.getProperty ("sliceToGrid", 0));
     loadMappings (t.getChildWithName ("MidiMap"));   // a project without mappings keeps the current ones
-    gridColumns = (int) t.getProperty ("gridColumns", src::kDefaultSteps) > src::kDefaultSteps ? src::kNumSteps : src::kDefaultSteps;
+    gridColumns = src::kDefaultSteps;   // the 64-step grid is gone: older 64-step projects open at 32 (later steps kept, unplayed)
     src::setGridColumns (gridColumns);
     {
         const int dg = src::findNoteLength (t.getProperty ("drawGrid", "").toString().toRawUTF8());
@@ -988,7 +988,8 @@ double SourceweaverProcessor::drawGridColumns() const
 
 void SourceweaverProcessor::setGridColumns (int columns)
 {
-    gridColumns = columns > src::kDefaultSteps ? src::kNumSteps : src::kDefaultSteps;
+    juce::ignoreUnused (columns);
+    gridColumns = src::kDefaultSteps;   // always 32 now (the 64-step grid was discarded)
     src::setGridColumns (gridColumns);
     // Back to 32: patterns that were longer end at the edge again (their steps are kept).
     for (int p = 0; p < src::kNumPatterns; ++p)

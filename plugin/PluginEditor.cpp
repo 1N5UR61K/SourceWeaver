@@ -7,7 +7,7 @@ namespace
 constexpr int kPatternBar = 50;   // the logo row (with the pattern buttons)
 constexpr int kMinVoid = 150;     // narrower than this, the space next to the grid stays plain
 constexpr int kTopBar = 54, kToolBar = 50, kStatusBar = 28, kRowListWidth = 240, kMargin = 10, kSoundPanelWidth = 290;
-constexpr int kModPanelWidth = 430, kModPanelHeight = 800;   // Recursive's Modulation page
+constexpr int kModPanelWidth = 430, kModulatorsHeight = 520;   // Recursive's modulators (MOD 1-4 and the selected one)
 constexpr int kCaption = 14;   // the small spaced-capitals caption above each group of controls
 
 void styleLabel (juce::Label& l, const juce::String& text)
@@ -239,6 +239,16 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
                              "pick at random from a folder tree, or slice one long file (in order or at random places).");
     sourceButton.onClick = [this] { showSourceMenu(); };
     addAndMakeVisible (sourceButton);
+    clearSourceButton.setTooltip ("Remove all 32 sounds from the Source (the steps on the grid are kept).");
+    clearSourceButton.onClick = [this]
+    {
+        confirm ("Clear Source", "Remove all samples from the Source?\nThe steps on the grid are kept.", "Clear", [this] { proc.clearSource(); });
+    };
+    saveSourceButton.setTooltip ("Save the Source (the 32 sounds and their settings) to a file, to load into other projects.");
+    saveSourceButton.onClick = [this] { saveSourceFile(); };
+    loadSourceButton.setTooltip ("Load a saved Source (replaces all 32 sounds; the patterns are kept).");
+    loadSourceButton.onClick = [this] { loadSourceFile(); };
+    for (auto* b : { &clearSourceButton, &saveSourceButton, &loadSourceButton }) addAndMakeVisible (*b);
 
     generateButton.setTooltip ("Generate a pattern: drum patterns, Euclidean rhythms, Fibonacci / golden ratio,\n"
                                "random walks, density, cellular automata, 'learn from this', polymeters and scales.\n"
@@ -374,7 +384,7 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
     tooltipsButton.setTooltip ("Show these tips when the mouse rests on a control.");
     tooltipsButton.onClick = [this] { setTooltipsOn (tooltipsButton.getToggleState()); };
     addAndMakeVisible (tooltipsButton);
-    for (auto* b : { &monoButton, &tooltipsButton, &preListenButton }) b->getProperties().set ("small", true);
+    for (auto* b : { &tooltipsButton, &preListenButton }) b->getProperties().set ("small", true);
     setTooltipsOn (proc.getShowTooltips());
 
     styleLabel (eraserLabel, "Size");
@@ -488,7 +498,18 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
 
     setWantsKeyboardFocus (true);
     keepKeyboardHere (*this);
-    addChildComponent (pageView);
+    for (auto* v : { &pageView, &modView })
+    {
+        v->setScrollBarsShown (true, false);
+        v->setScrollBarThickness (8);
+        addChildComponent (*v);
+    }
+    modPageButton.setClickingTogglesState (false);
+    modPageButton.setWantsKeyboardFocus (false);
+    modPageButton.setMouseClickGrabsKeyboardFocus (false);
+    modPageButton.setTooltip ("Show the modulators (MOD 1-4) in place of the module page. Click a module, or MOD PAGE again, "
+                              "to go back. On a big enough window they get their own column instead.");
+    modPageButton.onClick = [this] { modPageOpen = ! modPageOpen; resized(); };
     syncRecursive();
     setResizable (true, true);
     setResizeLimits (1270, 640, 2600, 1800);
@@ -609,11 +630,6 @@ void SourceweaverEditor::resized()
     if (syncButton.isVisible()) { top.removeFromLeft (3); syncButton.setBounds (top.removeFromLeft (44)); }
     group ("TIME", { &quantizeLabel, &quantize, &drawGridLabel, &drawGrid, &tempoLabel, &tempo, &tapButton, &lengthLabel, &lengthBox, &syncButton });
     top.removeFromLeft (gapG);
-    generateButton.setBounds (top.removeFromLeft (60));
-    top.removeFromLeft (3);
-    curveButton.setBounds (top.removeFromLeft (50));
-    group ("GENERATE", { &generateButton, &curveButton });
-    top.removeFromLeft (gapG);
     midiButton.setBounds (top.removeFromLeft (46));
     group ("MIDI", { &midiButton });
     top.removeFromLeft (gapG);
@@ -632,35 +648,45 @@ void SourceweaverEditor::resized()
     auto toolBar = area.removeFromTop (kToolBar);
     toolBar.removeFromTop (kCaption + 2);
     auto tools = toolBar.reduced (kMargin, 0).withTrimmedBottom (6);
-    sourceButton.setBounds (tools.removeFromLeft (104));
-    group ("SOURCE", { &sourceButton });
-    tools.removeFromLeft (gapG);
+    const int gapT = 10;   // between groups on this row (it is full on the smallest window)
+    sourceButton.setBounds (tools.removeFromLeft (100));
+    for (auto [b, w] : std::initializer_list<std::pair<juce::Button*, int>> { { &clearSourceButton, 44 }, { &saveSourceButton, 40 }, { &loadSourceButton, 40 } })
+    {
+        tools.removeFromLeft (3);
+        b->setBounds (tools.removeFromLeft (w));
+    }
+    group ("SOURCE", { &sourceButton, &clearSourceButton, &saveSourceButton, &loadSourceButton });
+    tools.removeFromLeft (gapT);
     for (auto* b : { &drawButton, &lineButton, &eraseButton, &selectButton, &moveButton, &timingButton, &chanceButton })
     {
-        b->setBounds (tools.removeFromLeft (54));
+        b->setBounds (tools.removeFromLeft (50));
         tools.removeFromLeft (3);
     }
     group ("TOOLS", { &drawButton, &lineButton, &eraseButton, &selectButton, &moveButton, &timingButton, &chanceButton });
-    clearGridButton.setBounds (tools.removeFromRight (80));
+    clearGridButton.setBounds (tools.removeFromRight (74));
     tools.removeFromRight (3);
-    guideButton.setBounds (tools.removeFromRight (56));
+    guideButton.setBounds (tools.removeFromRight (52));
     group ("GRID", { &guideButton, &clearGridButton });
-    tools.removeFromRight (gapG);
-    mutateButton.setBounds (tools.removeFromRight (62));
-    tools.removeFromRight (3);
-    functionButton.setBounds (tools.removeFromRight (70));
-    group ("WEAVE", { &functionButton, &mutateButton });
-    tools.removeFromRight (gapG);
+    tools.removeFromRight (gapT);
+    for (auto [b, w] : std::initializer_list<std::pair<juce::Button*, int>> {
+             { &mutateButton, 56 }, { &functionButton, 64 }, { &curveButton, 46 }, { &generateButton, 56 } })
+    {
+        b->setBounds (tools.removeFromRight (w));
+        tools.removeFromRight (3);
+    }
+    group ("WEAVE", { &generateButton, &curveButton, &functionButton, &mutateButton });
+    tools.removeFromRight (gapT - 3);
 
     // The options area shows the settings of the selected tool.
-    auto options = tools.withTrimmedLeft (gapG);
+    auto options = tools.withTrimmedLeft (gapT);
     captions.push_back ({ "TOOL OPTIONS", options });
     {
         auto o = options;
         const auto optLabel = o.removeFromLeft (52);
         for (auto* l : { &variationLabel, &eraserLabel, &timingToolLabel, &chanceToolLabel }) l->setBounds (optLabel);
         const int w = o.getWidth();
-        variation.setBounds (o.withWidth (juce::jmin (w, 180)));
+        variation.setBounds (o.withWidth (juce::jmin (w - 56, 160)));
+        monoButton.setBounds (juce::Rectangle<int> (variation.getRight() + 6, o.getY() + 1, 50, o.getHeight() - 2));
         eraserSize.setBounds (o.withWidth (juce::jmin (w, 150)));
         timingChoice.setBounds (o.withWidth (juce::jmin (w, 210)));
         chanceValue.setBounds (o.withWidth (juce::jmin (w, 180)));
@@ -668,8 +694,8 @@ void SourceweaverEditor::resized()
     {
         auto o = options;
         for (auto [c, w] : std::initializer_list<std::pair<juce::Component*, int>> {
-                 { &copyButton, 42 }, { &cutButton, 36 }, { &pasteButton, 44 }, { &duplicateButton, 36 },
-                 { &repeatButton, 52 }, { &repeatCount, 38 } })
+                 { &copyButton, 40 }, { &cutButton, 34 }, { &pasteButton, 42 }, { &duplicateButton, 34 },
+                 { &repeatButton, 50 }, { &repeatCount, 36 } })
         {
             c->setBounds (o.removeFromLeft (w));
             o.removeFromLeft (2);
@@ -682,13 +708,11 @@ void SourceweaverEditor::resized()
         auto status = area.removeFromBottom (kStatusBar).reduced (kMargin, 4);
         status.removeFromRight (190);   // the voice count (painted)
         tooltipsButton.setBounds (status.removeFromRight (68));
-        status.removeFromRight (4);
-        monoButton.setBounds (status.removeFromRight (52));
         statusTextRight = status.getRight() - 8;
     }
     // The grid comes first: Recursive (its rack, module page and Modulation panel) only shows in the room the
     // grid leaves over, so on a small window it steps aside (still playing) and comes back when the window grows.
-    constexpr int kRackWidth = 250;
+    const int kRackWidth = modMatrix != nullptr ? 300 : 250;   // wider with the mod matrix in it
     const int cols = proc.getGridColumns();
     bool showRack = false, showMod = false;
     {
@@ -703,25 +727,40 @@ void SourceweaverEditor::resized()
         showRack = rack != nullptr && avail >= need;
         showMod = showRack && modPanel != nullptr && avail - kModPanelWidth >= need;
     }
-    // Recursive's Modulation panel (when shown) at the far right, the module page (or the Sound panel) beside it.
+    // Where the modulators show: their own column at the far right on a big window; otherwise, with
+    // MOD PAGE pressed, in the module page's place. The module page (or the Sound panel) sits beside them.
+    modColumnShown = showMod;
+    const bool modsInPage = ! showMod && showRack && modPanel != nullptr && modPageOpen;
+    {
+        juce::Component* inCol = showMod ? modPanel.get() : nullptr;
+        juce::Component* inPage = modsInPage ? (juce::Component*) modPanel.get() : (showRack ? (juce::Component*) modulePage.get() : nullptr);
+        if (modView.getViewedComponent() != inCol) modView.setViewedComponent (nullptr, false);
+        if (pageView.getViewedComponent() != inPage) pageView.setViewedComponent (nullptr, false);
+        if (inCol != nullptr && modView.getViewedComponent() != inCol) modView.setViewedComponent (inCol, false);
+        if (inPage != nullptr && pageView.getViewedComponent() != inPage) pageView.setViewedComponent (inPage, false);
+    }
     modView.setVisible (showMod);
     if (showMod)
     {
         modView.setBounds (area.removeFromRight (kModPanelWidth).reduced (4, 6));
         const int w = modView.getWidth() - modView.getScrollBarThickness();
-        modPanel->setSize (w, juce::jmax (modView.getHeight(), kModPanelHeight));
+        modPanel->setSize (w, juce::jmax (modView.getHeight(), kModulatorsHeight));
     }
     soundPanel.setBounds (area.removeFromRight (kSoundPanelWidth));
-    soundPanel.setVisible (modulePage == nullptr || ! showRack);
-    pageView.setVisible (modulePage != nullptr && showRack);
+    const bool pageShown = pageView.getViewedComponent() != nullptr;
+    soundPanel.setVisible (! pageShown);
+    pageView.setVisible (pageShown);
     if (rack != nullptr) rack->setVisible (showRack);
+    modPageButton.setVisible (modMatrix != nullptr && ! showMod);   // only needed when the modulators have no column
+    modPageButton.setToggleState (modsInPage, juce::dontSendNotification);
     const int reserve = showRack ? kRackWidth + kMargin : 0;   // the rack's room, kept from the names and the grid
-    if (modulePage != nullptr && showRack)
+    if (pageShown)
     {
-        // A Recursive module's controls take the Sound panel's place (scrolling if the window is short).
+        // A Recursive module's controls (or the modulators) take the Sound panel's place (scrolling if the window is short).
         pageView.setBounds (soundPanel.getBounds().reduced (4, 6));
         const int w = pageView.getWidth() - pageView.getScrollBarThickness();
-        modulePage->setSize (w, juce::jmax (pageView.getHeight(), modulePage->heightFor (w)));
+        if (modsInPage) modPanel->setSize (w, juce::jmax (pageView.getHeight(), kModulatorsHeight));
+        else modulePage->setSize (w, juce::jmax (pageView.getHeight(), modulePage->heightFor (w)));
     }
     // The names get the room the square grid doesn't need (or the width dragged by hand).
     int rowsWidth;
@@ -753,7 +792,9 @@ void SourceweaverEditor::resized()
         // The void (and its plus, the way into Recursive) only appears when the window is big enough.
         voidPad.setVisible (rack == nullptr && cols == src::kDefaultSteps && area.getWidth() >= kMinVoid);
         voidPad.setBounds (area);
-        if (showRack) rack->setBounds (area.withWidth (juce::jmin (area.getWidth(), 340)).withHeight (juce::jmin (area.getHeight(), 660)));
+        if (showRack)   // with the mod matrix in it, the rack takes the full height
+            rack->setBounds (area.withWidth (juce::jmin (area.getWidth(), 340))
+                                 .withHeight (modMatrix != nullptr ? area.getHeight() : juce::jmin (area.getHeight(), 660)));
     }
 
     // Line the sample names up with the grid's rows.
@@ -793,11 +834,8 @@ void SourceweaverEditor::mouseDown (const juce::MouseEvent&)
 
 void SourceweaverEditor::showSecretMenu (juce::Component* target)
 {
-    const int cols = proc.getGridColumns();
     juce::PopupMenu m;
     m.addSectionHeader (juce::String::fromUTF8 ("\xe2\x80\xa6the weave goes deeper"));
-    m.addItem (1, cols == src::kNumSteps ? juce::String::fromUTF8 ("Back to 32 \xc3\x97 32")
-                                         : juce::String::fromUTF8 ("Make grid 64 \xc3\x97 32  (up to 64 steps per pattern)"));
     m.addItem (2, proc.isRecursiveOn() ? juce::String ("Send Recursive back into the void")
                                        : juce::String ("Add Recursive  (its five effect modules, after the sequencer)"));
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target),
@@ -809,11 +847,6 @@ void SourceweaverEditor::showSecretMenu (juce::Component* target)
 
 void SourceweaverEditor::applySecret (int choice)
 {
-    if (choice == 1)
-    {
-        proc.setGridColumns (proc.getGridColumns() == src::kNumSteps ? src::kDefaultSteps : src::kNumSteps);
-        grid.clearSelection();
-    }
     if (choice == 2)
     {
         proc.setRecursiveOn (! proc.isRecursiveOn());
@@ -870,6 +903,12 @@ void SourceweaverEditor::syncRecursive()
         rack = std::make_unique<recursive::Rack> (proc);
         rack->onSelect = [this] (int id) { showModulePage (id); };
         rack->onModulation = [this] { showModulation (modPanel == nullptr); };
+        rack->onExtraArea = [this] (juce::Rectangle<int> r)
+        {
+            // Under the MODULATION button: MOD PAGE (when the modulators have no column of their own), then the matrix.
+            if (modPageButton.isVisible()) { modPageButton.setBounds (r.removeFromTop (24)); r.removeFromTop (4); }
+            if (modMatrix != nullptr) modMatrix->setBounds (r.withTrimmedLeft (-6).withTrimmedRight (-6).withTrimmedBottom (-6));
+        };
         rack->onClose = [this]
         {
             juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<SourceweaverEditor> (this)]
@@ -885,7 +924,7 @@ void SourceweaverEditor::syncRecursive()
     if (! on && rack != nullptr)
     {
         showModulePage (-1);
-        if (modPanel != nullptr) { modView.setViewedComponent (nullptr, false); modPanel.reset(); modView.setVisible (false); }
+        closeModulation();
         rack.reset();
     }
     if (on && rack != nullptr && modPanel == nullptr && (bool) proc.apvts.state.getProperty ("modOpen", false))
@@ -894,22 +933,13 @@ void SourceweaverEditor::syncRecursive()
 
 void SourceweaverEditor::showModulePage (int moduleId)
 {
+    modPageOpen = false;   // clicking a module shows its page (in place of the modulators)
     pageView.setViewedComponent (nullptr, false);
     modulePage.reset();
     if (moduleId >= 0)
-    {
         modulePage = std::make_unique<recursive::ModulePage> (proc, moduleId);
-        pageView.setViewedComponent (modulePage.get(), false);
-        pageView.setScrollBarsShown (true, false);
-        pageView.setScrollBarThickness (8);
-        addAndMakeVisible (pageView);
-    }
-    else
-    {
-        pageView.setVisible (false);
-        if (rack != nullptr && rack->getSelected() >= 0) rack->select (-1);
-    }
-    soundPanel.setVisible (modulePage == nullptr);
+    else if (rack != nullptr && rack->getSelected() >= 0)
+        rack->select (-1);
     resized();
 }
 
@@ -919,20 +949,28 @@ void SourceweaverEditor::showModulation (bool show)
     proc.apvts.state.setProperty ("modOpen", show, nullptr);   // remembered with the project
     if (show && modPanel == nullptr)
     {
-        modPanel = std::make_unique<ModPanel> (proc);
-        modView.setViewedComponent (modPanel.get(), false);
-        modView.setScrollBarsShown (true, false);
-        modView.setScrollBarThickness (8);
-        addAndMakeVisible (modView);
+        modPanel = std::make_unique<ModPanel> (proc, ModPanel::Part::modulators);
+        modMatrix = std::make_unique<ModPanel> (proc, ModPanel::Part::matrix);
+        rack->addAndMakeVisible (*modMatrix);
+        rack->addChildComponent (modPageButton);
     }
-    else if (! show && modPanel != nullptr)
-    {
-        modView.setViewedComponent (nullptr, false);
-        modPanel.reset();
-        modView.setVisible (false);
-    }
+    else if (! show)
+        closeModulation();
+    resized();   // decides where the modulators go and whether MOD PAGE shows
     if (rack != nullptr) rack->setModulationShown (modPanel != nullptr);
     resized();
+}
+
+void SourceweaverEditor::closeModulation()
+{
+    modPageOpen = false;
+    modView.setViewedComponent (nullptr, false);
+    if (pageView.getViewedComponent() == modPanel.get() && modPanel != nullptr) pageView.setViewedComponent (nullptr, false);
+    modPanel.reset();
+    modMatrix.reset();
+    if (modPageButton.getParentComponent() != nullptr) modPageButton.getParentComponent()->removeChildComponent (&modPageButton);
+    modView.setVisible (false);
+    if (rack != nullptr) rack->setModulationShown (false);
 }
 
 void SourceweaverEditor::showHint (const juce::String& text)
@@ -1003,6 +1041,7 @@ void SourceweaverEditor::updateModRings()
     };
     walk (modulePage.get());
     walk (modPanel.get());
+    walk (modMatrix.get());
     walk (rack.get());
 }
 bool SourceweaverEditor::keyPressed (const juce::KeyPress& key)
@@ -1521,6 +1560,7 @@ void SourceweaverEditor::selectTool (GridView::Tool t)
 
     const bool drawing = t == T::draw || t == T::line;
     variationLabel.setVisible (drawing);        variation.setVisible (drawing);
+    monoButton.setVisible (drawing);   // Mono is an option of Draw and Line
     for (juce::Component* c : { (juce::Component*) &copyButton, (juce::Component*) &cutButton, (juce::Component*) &pasteButton,
                                 (juce::Component*) &duplicateButton, (juce::Component*) &repeatButton, (juce::Component*) &repeatCount })
         c->setVisible (t == T::select);
@@ -1681,11 +1721,6 @@ void SourceweaverEditor::showSourceMenu()
     sliceMenu.addItem (22, "Longer than 1 beat", true, slice == S::beat);
     sliceMenu.addItem (23, "Longer than 1 bar", true, slice == S::bar);
     m.addSubMenu ("Slice longer samples to grid", sliceMenu, true, nullptr, slice != S::off);
-    m.addSeparator();
-    m.addItem (7, "Save Source...");
-    m.addItem (8, "Load Source...");
-    m.addSeparator();
-    m.addItem (6, "Clear Source");
 
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&sourceButton),
                      [this] (int result)
@@ -1697,18 +1732,12 @@ void SourceweaverEditor::showSourceMenu()
                          }
                          switch (result)
                          {
-                             case 7: saveSourceFile(); break;
-                             case 8: loadSourceFile(); break;
                              case 1: chooseFiles(); break;
                              case 2: chooseFolder(); break;
                              case 3: chooseRandomFolder(); break;
                              case 4: rerollRandom(); break;
                              case 5: chooseFileToSlice (false); break;
                              case 9: chooseFileToSlice (true); break;
-                             case 6:
-                                 confirm ("Clear Source", "Remove all samples from the Source?\nThe steps on the grid are kept.",
-                                          "Clear", [this] { proc.clearSource(); });
-                                 break;
                              default: break;
                          }
                      });
