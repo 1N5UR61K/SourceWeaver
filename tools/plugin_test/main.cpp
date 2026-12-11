@@ -1551,6 +1551,78 @@ int main (int argc, char** argv)
         proc.newProject();
     }
 
+    // MIDI in lights the rows (several at once), and the metronome clicks on the beat.
+    {
+        proc.newProject();
+        proc.prepareToPlay (48000.0, 512);
+        std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
+        ed->setSize (1300, 800);
+        auto& se = dynamic_cast<SourceweaverEditor&> (*ed);
+        auto& rl = se.getRowList();
+        juce::AudioBuffer<float> io (2, 512);
+        juce::MidiBuffer midi;
+        int ra = -1, rb = -1, na = -1, nb = -1;
+        for (int note = 0; note < 128 && rb < 0; ++note)
+        {
+            const int r = proc.midiRow (1, note);
+            if (r < 0) continue;
+            if (ra < 0) { ra = r; na = note; }
+            else if (r != ra) { rb = r; nb = note; }
+        }
+        midi.addEvent (juce::MidiMessage::noteOn (1, na, (juce::uint8) 100), 0);
+        midi.addEvent (juce::MidiMessage::noteOn (1, nb, (juce::uint8) 100), 10);
+        io.clear();
+        proc.processBlock (io, midi);
+        rl.updateMidiIn();
+        int lit = 0;
+        for (int r = 0; r < 32; ++r) lit += rl.getMidiGlow (r) > 0.5f ? 1 : 0;
+        check (ra >= 0 && rb >= 0 && rl.getMidiGlow (ra) > 0.99f && rl.getMidiGlow (rb) > 0.99f && lit == 2,
+               "MIDI in: two notes played at once light their two rows (rows " + juce::String (ra + 1) + " and " + juce::String (rb + 1) + ")");
+        {
+            auto img = ed->createComponentSnapshot (rl.getBounds().withHeight (juce::jmin (rl.getHeight(), 260)));
+            juce::PNGImageFormat png;
+            auto pf = out.getChildFile ("rows_midi_in.png");
+            pf.deleteFile();
+            juce::FileOutputStream os (pf);
+            png.writeImageToStream (img, os);
+        }
+        for (int k = 0; k < 10; ++k) rl.updateMidiIn();
+        check (rl.getMidiGlow (ra) > 0.99f, "MIDI in: a held note keeps its row lit");
+        midi.clear();
+        midi.addEvent (juce::MidiMessage::noteOff (1, na), 0);
+        midi.addEvent (juce::MidiMessage::noteOff (1, nb), 0);
+        io.clear();
+        proc.processBlock (io, midi);
+        midi.clear();
+        for (int k = 0; k < 20; ++k) rl.updateMidiIn();
+        check (rl.getMidiGlow (ra) == 0.0f && rl.getMidiGlow (rb) == 0.0f, "MIDI in: released notes fade out");
+
+        // Metronome: off = silence on an empty project; on = a click right at the start, then every beat.
+        auto& eng = proc.getEngine();
+        eng.setTempo (120.0f);
+        auto playPeak = [&] (bool on, int blocks)
+        {
+            proc.setClickOn (on);
+            eng.setPlaying (true);
+            float peak = 0.0f;
+            for (int b = 0; b < blocks; ++b)
+            {
+                io.clear(); midi.clear();
+                proc.processBlock (io, midi);
+                peak = juce::jmax (peak, io.getMagnitude (0, 0, 512));
+            }
+            eng.setPlaying (false);
+            for (int b = 0; b < 4; ++b) { io.clear(); midi.clear(); proc.processBlock (io, midi); }
+            return peak;
+        };
+        const float offPeak = playPeak (false, 10), onPeak = playPeak (true, 10);
+        check (offPeak < 1.0e-4f && onPeak > 0.15f, "metronome: the Click button adds a woodblock on the beat (peak "
+                                                         + juce::String (onPeak, 2) + ", off " + juce::String (offPeak, 4) + ")");
+        se.resized();
+        proc.setClickOn (false);
+        ed.reset();
+    }
+
     // The app icon, drawn from the same mark (copied into plugin/resources by hand when the mark changes).
     for (int size : { 1024, 256 })
     {

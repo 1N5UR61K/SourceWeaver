@@ -7,6 +7,7 @@
 #include "source/Engine.h"
 #include "source/Timing.h"
 #include "source/WavFile.h"
+#include "source/WoodClick.h"
 
 #include <algorithm>
 #include <chrono>
@@ -1103,6 +1104,60 @@ void testStepLengths (double sr)
                                                                   + std::to_string (level) + ")");
 }
 
+// The metronome: a click on every beat (sample-exact, any block size), beat 1 of each 4 accented; and the
+// woodblock sound itself: starts softly (no click), warm (no harsh highs) and short.
+static void testMetronome (double sr)
+{
+    for (int block : { 512, 37 })
+    {
+        Engine e;
+        e.prepare (sr, block);
+        e.setTempo (120.0f);
+        e.setSyncToHost (false);
+        e.setClickOn (true);
+        e.setPlaying (true);
+        std::vector<float> L ((size_t) block), R ((size_t) block);
+        std::vector<std::pair<long long, bool>> got;
+        const long long total = (long long) (sr * 2.2);
+        for (long long pos = 0; pos < total; pos += block)
+        {
+            e.process (L.data(), R.data(), block);
+            for (int k = 0; k < e.getNumClicks(); ++k) got.push_back ({ pos + e.getClicks()[k].offset, e.getClicks()[k].accent });
+        }
+        const long long beat = (long long) std::llround (sr * 0.5);
+        bool exact = got.size() == 5;
+        for (size_t k = 0; k < got.size() && exact; ++k)
+            exact = std::llabs (got[k].first - (long long) k * beat) <= 1 && got[k].second == (k % 4 == 0);
+        check (exact, "metronome: a click on every beat at 120 BPM, beat 1 accented (block " + std::to_string (block) + ", "
+                          + std::to_string (got.size()) + " clicks)");
+        e.setClickOn (false);
+        int after = 0;
+        for (int b = 0; b < 200; ++b) { e.process (L.data(), R.data(), block); after += e.getNumClicks(); }
+        check (after == 0, "metronome: off = no clicks");
+    }
+    {
+        WoodClick c;
+        c.prepare (sr);
+        const int n = (int) (sr * 0.5);
+        std::vector<float> L ((size_t) n, 0.0f), R ((size_t) n, 0.0f);
+        c.trigger (false);
+        c.render (L.data(), R.data(), 0, n);
+        float peak = 0.0f, early = 0.0f, late = 0.0f, diff = 0.0f;
+        for (int i = 0; i < n; ++i)
+        {
+            peak = std::max (peak, std::abs (L[(size_t) i]));
+            if (i < (int) (sr * 0.02)) early += L[(size_t) i] * L[(size_t) i];
+            if (i > (int) (sr * 0.15) && i < (int) (sr * 0.17)) late += L[(size_t) i] * L[(size_t) i];
+            if (i > 0) diff = std::max (diff, std::abs (L[(size_t) i] - L[(size_t) i - 1]));
+        }
+        check (std::abs (L[0]) < 0.01f && peak > 0.15f && peak < 0.5f && late < early * 0.01f && diff < 0.12f && ! c.isActive(),
+               "metronome: the woodblock starts softly, peaks at " + std::to_string (peak) + ", dies away, no sharp edges (max step "
+                   + std::to_string (diff) + ")");
+        writeStereoWav24 ("metronome_click.wav", L.data(), R.data(), n, (int) sr);
+    }
+}
+
+
 int main (int argc, char** argv)
 {
     const double sr = argc > 1 ? std::atof (argv[1]) : 48000.0;
@@ -1147,6 +1202,9 @@ int main (int argc, char** argv)
 
     std::printf ("Performance\n");
     testPerformance (sr);
+
+    std::printf ("Metronome\n");
+    testMetronome (sr);
 
     std::printf (failures == 0 ? "ALL CHECKS PASSED\n" : "%d CHECK(S) FAILED\n", failures);
     return failures == 0 ? 0 : 1;

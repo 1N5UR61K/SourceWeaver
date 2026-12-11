@@ -33,6 +33,8 @@ SourceweaverProcessor::~SourceweaverProcessor()
 void SourceweaverProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     engine.prepare (sampleRate, samplesPerBlock);
+    woodClick.prepare (sampleRate);
+    for (auto& h : midiInHeld) h.store (0);   // no stuck MIDI lights after a restart
     scratch.assign ((size_t) juce::jmax (1, samplesPerBlock), 0.0f);
     for (auto& ch : inputCopy) ch.assign ((size_t) juce::jmax (1, samplesPerBlock), 0.0f);
     takeRate = sampleRate > 0 ? sampleRate : 48000.0;
@@ -113,9 +115,11 @@ void SourceweaverProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     }
     blockPassStart = -1;
     blockBeatStart = -1;
+    numPendingClicks = 0;
     for (const auto meta : midi)
     {
         const auto m = meta.getMessage();
+        noteMidiIn (m);
         if (m.isNoteOn())
         {
             const int at = juce::jlimit (done, n, meta.samplePosition);
@@ -151,6 +155,46 @@ void SourceweaverProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         w->write (chans, n);
     }
     recBusy.store (0);
+    renderClicks (buffer, n);   // the metronome: heard, but not in the effects or the recording
+}
+
+void SourceweaverProcessor::noteMidiIn (const juce::MidiMessage& m) noexcept
+{
+    if (m.isAllNotesOff() || m.isAllSoundOff())
+    {
+        for (auto& h : midiInHeld) h.store (0, std::memory_order_relaxed);
+        return;
+    }
+    if (! m.isNoteOn() && ! m.isNoteOff()) return;
+    const int row = midiRow (m.getChannel(), m.getNoteNumber());
+    if (row < 0) return;
+    auto& held = midiInHeld[(size_t) row];
+    if (m.isNoteOn())
+    {
+        held.fetch_add (1, std::memory_order_relaxed);
+        midiInHits[(size_t) row].fetch_add (1, std::memory_order_relaxed);
+    }
+    else if (held.load (std::memory_order_relaxed) > 0)
+        held.fetch_sub (1, std::memory_order_relaxed);
+}
+
+void SourceweaverProcessor::renderClicks (juce::AudioBuffer<float>& buffer, int n) noexcept
+{
+    if (numPendingClicks == 0 && ! woodClick.isActive()) return;
+    float* L = buffer.getWritePointer (0);
+    float* R = L;
+    if (buffer.getNumChannels() > 1) R = buffer.getWritePointer (1);
+    else if ((int) scratch.size() >= n) { std::fill (scratch.begin(), scratch.begin() + n, 0.0f); R = scratch.data(); }   // mono: one channel
+    int pos = 0;
+    for (int k = 0; k < numPendingClicks; ++k)
+    {
+        const int at = juce::jlimit (pos, n, pendingClicks[(size_t) k].offset);
+        woodClick.render (L, R, pos, at);
+        woodClick.trigger (pendingClicks[(size_t) k].accent);
+        pos = at;
+    }
+    woodClick.render (L, R, pos, n);
+    numPendingClicks = 0;
 }
 
 void SourceweaverProcessor::renderSegment (juce::AudioBuffer<float>& buffer, int start, int len, const src::HostPosition& hp) noexcept
@@ -170,6 +214,8 @@ void SourceweaverProcessor::renderSegment (juce::AudioBuffer<float>& buffer, int
         engine.setHostPosition (hostAt (start));
         engine.process (buffer.getWritePointer (0) + start, buffer.getWritePointer (1) + start, len);
         collectMidiOut (start);
+        for (int k = 0; k < engine.getNumClicks() && numPendingClicks < (int) pendingClicks.size(); ++k)
+            pendingClicks[(size_t) numPendingClicks++] = { start + engine.getClicks()[k].offset, engine.getClicks()[k].accent };
         if (blockPassStart < 0 && engine.getPassStartOffset() >= 0) blockPassStart = start + engine.getPassStartOffset();
         if (blockBeatStart < 0 && engine.getBeatStartOffset() >= 0)
         {
@@ -188,6 +234,8 @@ void SourceweaverProcessor::renderSegment (juce::AudioBuffer<float>& buffer, int
             engine.setHostPosition (hostAt (start + pos));
             engine.process (out + pos, scratch.data(), l);
             collectMidiOut (start + pos);
+            for (int k = 0; k < engine.getNumClicks() && numPendingClicks < (int) pendingClicks.size(); ++k)
+                pendingClicks[(size_t) numPendingClicks++] = { start + pos + engine.getClicks()[k].offset, engine.getClicks()[k].accent };
             if (blockPassStart < 0 && engine.getPassStartOffset() >= 0) blockPassStart = start + pos + engine.getPassStartOffset();
             if (blockBeatStart < 0 && engine.getBeatStartOffset() >= 0)
             {

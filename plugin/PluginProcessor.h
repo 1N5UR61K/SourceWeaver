@@ -2,6 +2,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include "source/Engine.h"
+#include "source/WoodClick.h"
 #include "source/Timing.h"
 #include "source/Generators.h"
 #include "PatternHistory.h"
@@ -255,6 +256,12 @@ public:
     //--- audio input ----------------------------------------------------------------
     /** Peak level of the audio input (0..1, decays), for the meters. */
     float getInputLevel() const        { return inputLevel.load(); }
+    /** Metronome: a warm woodblock click on every beat while playing (after the effects; not recorded or exported). */
+    bool getClickOn() const            { return engine.isClickOn(); }
+    void setClickOn (bool on)          { engine.setClickOn (on); savePreferences(); }
+    /** MIDI coming in, per row: notes held now, and a count of note-ons (the row list lights up with them). */
+    int  getMidiInHeld (int row) const { return juce::isPositiveAndBelow (row, src::kNumRows) ? midiInHeld[(size_t) row].load (std::memory_order_relaxed) : 0; }
+    juce::uint32 getMidiInHits (int row) const { return juce::isPositiveAndBelow (row, src::kNumRows) ? midiInHits[(size_t) row].load (std::memory_order_relaxed) : 0u; }
 
     //--- recording into rows: an armed row records the input for one pass of the pattern,
     //    then the take is cut into one slice per step and the row plays it back ----------
@@ -333,7 +340,14 @@ private:
     std::vector<float> takeBuf[2];
     std::atomic<long long> takeFrames { 0 }, takeTarget { 0 };
     std::atomic<int> takePattern { 0 }, takeSteps { 0 }, takeStartColumn { 0 };
-    int blockBeatStart = -1, blockBeatColumn = 0;   // audio thread: where in this block a step on a beat started
+    int blockBeatStart = -1, blockBeatColumn = 0;
+    src::WoodClick woodClick;                                  // the metronome's voice (audio thread)
+    std::array<src::Engine::ClickEvent, 64> pendingClicks {};  // this block's beats (offsets in the block)
+    int numPendingClicks = 0;
+    std::array<std::atomic<int>, src::kNumRows> midiInHeld {};
+    std::array<std::atomic<juce::uint32>, src::kNumRows> midiInHits {};
+    void noteMidiIn (const juce::MidiMessage&) noexcept;       // keeps midiInHeld / midiInHits
+    void renderClicks (juce::AudioBuffer<float>&, int n) noexcept;   // audio thread: where in this block a step on a beat started
     std::atomic<juce::uint32> takeRows { 0 };   // the rows the current take goes into (set when it starts)
     int blockPassStart = -1;     // audio thread: where in this block the playing pattern started over
     double takeRate = 48000.0;

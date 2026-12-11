@@ -219,6 +219,12 @@ Not in yet: Strata FX (Phase 8). See `PLAN.md`, section 13.
   column on a big window; otherwise **MOD PAGE** shows them in place of the module page (click a module to go back).
   Each modulator has a **Unipolar / Bipolar** switch; modulated knobs show the range as a green band.
 
+## Update 3 (2026-12-11)
+- **MIDI in:** notes from a controller (or any MIDI source) light their rows green while held; quick taps flash
+  and fade. Several notes at once light several rows.
+- **Click** (end of TIME): a warm woodblock metronome on every beat while playing, beat 1 of each bar a little
+  higher. Only for listening: not recorded, not exported, not through Recursive. Remembered between sessions.
+
 ## Mac and Linux (Phase 7)
 The Mac and Linux versions are built on GitHub's computers each time the project is pushed (see
 `.github/workflows/build.yml`). On the GitHub page of the project: **Actions** → the latest run → **Artifacts** at

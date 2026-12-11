@@ -868,6 +868,8 @@ void Engine::handleTransport (int numSamples) noexcept
         for (auto& r : ratchets) r.active = false;
         skipColumn.fill (-1);
         freeBeats = passBeat = 0.0;
+        clickBeat = 0.0;
+        lastClickIndex = -1000000;
         lastQuantize = patQuantize[(size_t) playIdx].load (std::memory_order_relaxed);
     }
     else if (! play && wasPlaying)
@@ -889,6 +891,8 @@ void Engine::handleTransport (int numSamples) noexcept
         if (! wasFollowing || jumped)
         {
             resyncToBeat (host.ppq, playingSamplesPerStep());
+            clickBeat = host.ppq;
+            lastClickIndex = (long long) std::ceil (host.ppq - 1.0e-7) - 1;   // a DAW jump: the next whole beat clicks
             lastSamplesPerStep = playingSamplesPerStep();   // already computed at the new tempo
             lastQuantize = patQuantize[(size_t) playIdx].load (std::memory_order_relaxed);
         }
@@ -946,6 +950,7 @@ void Engine::process (float* L, float* R, int n) noexcept
 
     passStartOffset = -1;
     beatStartOffset = -1;
+    numClicks = 0;
     handleTransport (n);
 
     // Auditions requested by the GUI start at the top of the block.
@@ -1039,7 +1044,27 @@ void Engine::process (float* L, float* R, int n) noexcept
             }
         }
 
+        // Metronome: a click on every whole beat (split the segment there, like the steps).
+        const double beatsPerSample = effectiveTempo / (60.0 * sampleRate);
+        const bool clicking = wasPlaying && clickOn.load (std::memory_order_relaxed) && beatsPerSample > 0.0;
+        double samplesToClick = 1.0e18;
+        if (clicking)
+        {
+            double nextBeat = std::ceil (clickBeat - 1.0e-7);   // the next whole beat (now, if right on it)
+            long long beatIndex = (long long) std::llround (nextBeat);
+            if (beatIndex <= lastClickIndex) { ++beatIndex; nextBeat = (double) beatIndex; }   // that one has clicked
+            samplesToClick = (nextBeat - clickBeat) / beatsPerSample;
+            if (samplesToClick <= kEps)
+            {
+                if (numClicks < (int) clicks.size())
+                    clicks[(size_t) numClicks++] = { i, ((beatIndex % 4) + 4) % 4 == 0 };
+                lastClickIndex = beatIndex;
+                samplesToClick = (nextBeat + 1.0 - clickBeat) / beatsPerSample;
+            }
+        }
+
         int seg = n - i;
+        if (clicking) seg = std::min (seg, std::max (1, (int) std::ceil (samplesToClick - kEps)));
         if (wasPlaying)
         {
             seg = std::min (seg, std::max (1, (int) std::ceil (samplesToNextStep - kEps)));
@@ -1053,6 +1078,7 @@ void Engine::process (float* L, float* R, int n) noexcept
         if (wasPlaying)
         {
             freeBeats += (double) seg * effectiveTempo / (60.0 * sampleRate);
+            clickBeat += (double) seg * beatsPerSample;
             samplesToNextStep -= seg;
             for (auto& r : ratchets)
                 if (r.active) r.samplesUntil -= seg;

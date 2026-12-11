@@ -202,6 +202,12 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
     tapButton.setTooltip ("Tap tempo: click it in time (at least twice); the BPM follows your taps.");
     tapButton.onClick = [this] { tapTempo(); };
     addAndMakeVisible (tapButton);
+    clickButton.setClickingTogglesState (true);
+    clickButton.setToggleState (proc.getClickOn(), juce::dontSendNotification);
+    clickButton.setTooltip ("Metronome: a warm woodblock click on every beat while playing (beat 1 of each bar a little higher).\n"
+                            "Only for listening: it is not recorded or exported, and the effects don't touch it.");
+    clickButton.onClick = [this] { proc.setClickOn (clickButton.getToggleState()); };
+    addAndMakeVisible (clickButton);
 
     styleLabel (lengthLabel, "Steps");
     addAndMakeVisible (lengthLabel);
@@ -628,7 +634,9 @@ void SourceweaverEditor::resized()
     lengthLabel.setBounds (top.removeFromLeft (40));
     lengthBox.setBounds (top.removeFromLeft (44));
     if (syncButton.isVisible()) { top.removeFromLeft (3); syncButton.setBounds (top.removeFromLeft (44)); }
-    group ("TIME", { &quantizeLabel, &quantize, &drawGridLabel, &drawGrid, &tempoLabel, &tempo, &tapButton, &lengthLabel, &lengthBox, &syncButton });
+    top.removeFromLeft (3);
+    clickButton.setBounds (top.removeFromLeft (44));
+    group ("TIME", { &quantizeLabel, &quantize, &drawGridLabel, &drawGrid, &tempoLabel, &tempo, &tapButton, &lengthLabel, &lengthBox, &syncButton, &clickButton });
     top.removeFromLeft (gapG);
     midiButton.setBounds (top.removeFromLeft (46));
     group ("MIDI", { &midiButton });

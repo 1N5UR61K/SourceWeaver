@@ -3,6 +3,8 @@
 
 RowList::RowList (SourceweaverProcessor& p) : proc (p)
 {
+    for (int r = 0; r < src::kNumRows; ++r) midiSeen[(size_t) r] = proc.getMidiInHits (r);
+    startTimerHz (30);
     generalTip = "The Source: one sample per row. A row without a sample sends a MIDI note instead (shown in green).\n"
                  "Click a name to hear it and show its settings on the right. Up / Down arrows change the row.\n"
                  "Ctrl-click adds or removes rows, Shift-click selects a range: the settings on the right\n"
@@ -58,6 +60,26 @@ std::vector<int> RowList::getSelectedRows() const
     return rows;
 }
 
+// Incoming MIDI: a row lights up while its note is held, and flashes (then fades) for a short tap.
+void RowList::updateMidiIn()
+{
+    bool changed = false;
+    for (int r = 0; r < src::kNumRows; ++r)
+    {
+        const auto hits = proc.getMidiInHits (r);
+        float target = midiGlow[(size_t) r] * 0.72f;   // fades out over about a quarter of a second
+        if (target < 0.03f) target = 0.0f;
+        if (hits != midiSeen[(size_t) r] || proc.getMidiInHeld (r) > 0) target = 1.0f;
+        midiSeen[(size_t) r] = hits;
+        if (std::abs (target - midiGlow[(size_t) r]) > 0.001f)
+        {
+            midiGlow[(size_t) r] = target;
+            changed = true;
+        }
+    }
+    if (changed) repaint();
+}
+
 int RowList::rowAt (float y) const
 {
     const int r = (int) std::floor ((y - top) / cell);
@@ -103,6 +125,15 @@ void RowList::paint (juce::Graphics& g)
         {
             g.setColour (look::panel.withAlpha (row % 8 == 0 ? 0.9f : 0.4f));
             g.fillRect (area);
+        }
+
+        // Incoming MIDI: the row glows green while its note is held (a quick tap flashes and fades).
+        if (const float glow = midiGlow[(size_t) row]; glow > 0.0f)
+        {
+            g.setColour (look::midi.withAlpha (0.28f * glow));
+            g.fillRect (area);
+            g.setColour (look::midi.withAlpha (glow));
+            g.fillRect (area.withX (area.getRight() - 4.0f).withWidth (4.0f));   // a bright light at the row's end
         }
 
         const bool empty = proc.isSlotEmpty (row);

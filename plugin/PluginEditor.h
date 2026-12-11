@@ -167,6 +167,7 @@ private:
     juce::Label quantizeLabel, tempoLabel, volumeLabel;
     juce::Slider quantize;             // Speed: how long one column lasts (a slider over the note lengths)
     juce::TextButton tapButton { "Tap" };
+    juce::TextButton clickButton { "Click" };   // the metronome
     std::vector<double> tapTimes;      // Tap tempo: the last few taps (ms)
     void tapTempo();
     juce::Label drawGridLabel;

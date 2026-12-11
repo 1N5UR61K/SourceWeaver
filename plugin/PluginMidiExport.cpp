@@ -32,6 +32,7 @@ void SourceweaverProcessor::loadPreferences()
     midiCcPitch.store (juce::jlimit (0, 127, p.getIntValue ("midiCcPitch", 18)));
     preListen = p.getBoolValue ("preListen", false);
     showTooltips = p.getBoolValue ("showTooltips", true);
+    engine.setClickOn (p.getBoolValue ("metronome", false));
     rowListWidth = p.getIntValue ("rowListWidth", 0);
     if (rowListWidth != 0) rowListWidth = juce::jlimit (160, 520, rowListWidth);
 }
@@ -47,6 +48,7 @@ void SourceweaverProcessor::savePreferences()
     p.setValue ("midiCcPitch", midiCcPitch.load());
     p.setValue ("preListen", preListen);
     p.setValue ("showTooltips", showTooltips);
+    p.setValue ("metronome", engine.isClickOn());
     p.setValue ("rowListWidth", rowListWidth);
     p.saveIfNeeded();
 }

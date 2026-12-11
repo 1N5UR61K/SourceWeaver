@@ -254,6 +254,14 @@ public:
     /** Where (sample offset) a step on a whole beat started during the last process() call, or -1, and its column. */
     int    getBeatStartOffset() const noexcept    { return beatStartOffset; }
     int    getBeatStartColumn() const noexcept    { return beatStartColumn; }
+    //--- metronome ------------------------------------------------------------------
+    /** Click on: process() reports where each beat falls (the beat clock since Play, or the DAW's when following it). */
+    void   setClickOn (bool on)                   { clickOn.store (on); }
+    bool   isClickOn() const                      { return clickOn.load(); }
+    struct ClickEvent { int offset; bool accent; };   // accent = beat 1 of a 4-beat bar
+    /** The beats of the last process() call (audio thread, right after process()). */
+    int    getNumClicks() const noexcept          { return numClicks; }
+    const ClickEvent* getClicks() const noexcept  { return clicks.data(); }
     /** The pattern being played, its length and its step size (audio thread). */
     int    getPlayingIndex() const noexcept       { return playIdx; }
     int    getPlayingLength() const noexcept      { return patLength[(size_t) playIdx].load (std::memory_order_relaxed); }
@@ -383,6 +391,11 @@ private:
     std::atomic<int>  selectedPattern { 0 };
     std::atomic<int>  playingPatternPublic { 0 };
     std::atomic<bool> syncToHost { true };
+    std::atomic<bool> clickOn { false };
+    std::array<ClickEvent, 16> clicks {};
+    int    numClicks = 0;
+    double clickBeat = 0.0;
+    long long lastClickIndex = -1000000;              // the metronome's beat position (0 at Play, or the DAW's ppq when following)
     std::atomic<bool> running { false };
     std::atomic<bool> followingHostPublic { false };
     std::atomic<bool> hostTempoPublic { false };

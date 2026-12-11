@@ -7,7 +7,7 @@
 #include <vector>
 
 /** The sample names next to each grid row. Click = listen, right-click = menu. */
-class RowList : public juce::Component, public juce::SettableTooltipClient
+class RowList : public juce::Component, public juce::SettableTooltipClient, private juce::Timer
 {
 public:
     explicit RowList (SourceweaverProcessor&);
@@ -44,6 +44,9 @@ public:
     static constexpr int kMSWidth = 15;    // the mute (M) and solo (S) boxes, far left
     static constexpr int kArmWidth = 16;   // the record-arm circle before each row number
     static constexpr int kLead = 2 * kMSWidth + kArmWidth;   // everything before the row number
+    /** How lit a row is by incoming MIDI (1 = a note held or just played, fading to 0). */
+    float getMidiGlow (int row) const { return juce::isPositiveAndBelow (row, src::kNumRows) ? midiGlow[(size_t) row] : 0.0f; }
+    void  updateMidiIn();   // (the timer calls this; tests can too)
 
 private:
     SourceweaverProcessor& proc;
@@ -56,4 +59,7 @@ private:
     juce::String generalTip;
     int selectedRow = 0;
     std::array<bool, src::kNumRows> selected { true };
+    std::array<float, src::kNumRows> midiGlow {};
+    std::array<juce::uint32, src::kNumRows> midiSeen {};
+    void timerCallback() override { updateMidiIn(); }
 };
