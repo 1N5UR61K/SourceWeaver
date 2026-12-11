@@ -290,6 +290,7 @@ void Engine::setSlotSettings (int slot, const SlotSettings& s)
     a.end.store (clampT (s.end, start + 0.001f, 1.0f));
     a.gainDb.store (clampT (s.gainDb, kMinGainDb, kMaxGainDb));
     a.slices.store (clampT (s.slices, 0, kNumSteps));
+    a.subHitsContinue.store (s.subHitsContinue);
 }
 
 SlotSettings Engine::getSlotSettings (int slot) const
@@ -307,6 +308,7 @@ SlotSettings Engine::getSlotSettings (int slot) const
     s.end = a.end.load();
     s.gainDb = a.gainDb.load();
     s.slices = a.slices.load();
+    s.subHitsContinue = a.subHitsContinue.load();
     return s;
 }
 
@@ -453,7 +455,7 @@ void Engine::makeRoomInGroup (int group, int keep) noexcept
 
 //==============================================================================
 void Engine::startVoice (int slot, int chokeGroup, const CellValue& cell, double stretchFactor, long long gate,
-                         bool gateOneShots) noexcept
+                         bool gateOneShots, double offsetSamples) noexcept
 {
     const SampleData* s = slots[(size_t) slot].load (std::memory_order_acquire);
     if (s == nullptr || s->numFrames < 2) return;
@@ -463,9 +465,6 @@ void Engine::startVoice (int slot, int chokeGroup, const CellValue& cell, double
         makeRoomInGroup (chokeGroup, 0);
     else
         makeRoomInGroup (chokeGroup, set.overlapVoices - 1);
-
-    Voice* v = allocateVoice();
-    if (v == nullptr) return;
 
     const double frames = (double) s->numFrames;
     double rs = std::floor (set.start * frames);
@@ -488,6 +487,26 @@ void Engine::startVoice (int slot, int chokeGroup, const CellValue& cell, double
     const double srcRatio = s->sampleRate / sampleRate;
     const double pitchFactor = std::pow (2.0, (double) clampT (cell.pitch, kMinPitch, kMaxPitch) / 12.0);
     stretchFactor = std::max (1.0e-3, stretchFactor);
+    const double inc = srcRatio * pitchFactor / stretchFactor;
+    const double loopXfade = set.loop ? std::min ((double) kLoopXfadeSeconds * s->sampleRate, (re - rs) * 0.25) : 0.0;
+
+    // Sub-steps in Continue mode: start where the sound would be by now (a loop wraps; a one-shot that
+    // would already have ended stays silent).
+    double startPos = rs;
+    if (offsetSamples > 0.0)
+    {
+        const bool independentPitch = set.pitchMode == PitchMode::independent;
+        startPos = rs + offsetSamples * (independentPitch ? srcRatio / stretchFactor : inc);
+        if (startPos >= re)
+        {
+            if (! set.loop) return;
+            const double period = std::max (1.0, re - rs - loopXfade);
+            startPos -= period * std::floor ((startPos - re) / period + 1.0);
+        }
+    }
+
+    Voice* v = allocateVoice();
+    if (v == nullptr) return;
 
     v->sample = s;
     v->slot = slot;
@@ -496,7 +515,7 @@ void Engine::startVoice (int slot, int chokeGroup, const CellValue& cell, double
     v->regionStart = rs;
     v->regionEnd = re;
     v->loop = set.loop;
-    v->loopXfade = set.loop ? std::min ((double) kLoopXfadeSeconds * s->sampleRate, (re - rs) * 0.25) : 0.0;
+    v->loopXfade = loopXfade;
     v->gainL = amp * std::cos (theta) * norm;
     v->gainR = amp * std::sin (theta) * norm;
     v->slotGain = dbToGain (set.gainDb);
@@ -509,8 +528,8 @@ void Engine::startVoice (int slot, int chokeGroup, const CellValue& cell, double
     // Loops always end with their step; a one-shot only when its step was made shorter than a cell.
     v->gateRemaining = (set.loop || gateOneShots) ? std::max<long long> (1, gate) : -1;
     v->stretch = -1;
-    v->pos = rs;
-    v->inc = srcRatio * pitchFactor / stretchFactor;
+    v->pos = startPos;
+    v->inc = inc;
 
     if (set.pitchMode == PitchMode::independent)
     {
@@ -523,7 +542,7 @@ void Engine::startVoice (int slot, int chokeGroup, const CellValue& cell, double
             v->stretch = idx;
             v->inRate = srcRatio / stretchFactor;
             v->inAcc = 0.0;
-            v->inPos = (long long) rs;
+            v->inPos = (long long) startPos;
             v->tailRemaining = -1;
             v->inFadeLen = (float) std::max (1.0, (double) v->endFadeSamples * v->inRate);
             st.stretcher.setTransposeFactor ((float) (srcRatio * pitchFactor));
@@ -538,9 +557,10 @@ void Engine::startVoice (int slot, int chokeGroup, const CellValue& cell, double
     }
 }
 
-void Engine::triggerCell (int row, const CellValue& c, double stretchFactor, long long gate, bool gateOneShots) noexcept
+void Engine::triggerCell (int row, const CellValue& c, double stretchFactor, long long gate, bool gateOneShots,
+                          double offsetSamples) noexcept
 {
-    if (rowPlaysSample (row)) startVoice (row, row, c, stretchFactor, gate, gateOneShots);
+    if (rowPlaysSample (row)) startVoice (row, row, c, stretchFactor, gate, gateOneShots, offsetSamples);
     if (rowSendsMidi (row))   startMidiNote (row, c, gate);
 }
 
@@ -659,7 +679,9 @@ bool Engine::rowAudible (int row) const
 // Plays a repeat / sub-step hit that is due now and schedules the next one.
 void Engine::fireRatchet (int row, Ratchet& r) noexcept
 {
-    triggerCell (row, r.cell, r.stretch, r.gate, r.shortened);
+    // Sub-steps in Continue mode: each hit picks the sound up at its own time inside the step.
+    const bool cont = r.quarterMask != 0 && slotSettings[(size_t) row].subHitsContinue.load (std::memory_order_relaxed);
+    triggerCell (row, r.cell, r.stretch, r.gate, r.shortened, cont ? r.interval * r.quarter : 0.0);
     if (r.quarterMask != 0)
     {
         int next = r.quarter + 1;

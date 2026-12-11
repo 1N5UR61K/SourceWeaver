@@ -659,6 +659,7 @@ juce::ValueTree SourceweaverProcessor::slotToTree (int slot, const juce::File& s
     t.setProperty ("pitchMode", s.pitchMode == src::PitchMode::independent ? "independent" : "tape", nullptr);
     t.setProperty ("voiceMode", s.voiceMode == src::VoiceMode::overlap ? "overlap" : "cut", nullptr);
     t.setProperty ("maxNotes", s.overlapVoices, nullptr);
+    t.setProperty ("subHits", s.subHitsContinue ? "continue" : "restart", nullptr);
     t.setProperty ("fadeIn", s.fadeInMs, nullptr);
     t.setProperty ("fadeOut", s.fadeOutMs, nullptr);
     t.setProperty ("start", s.start, nullptr);
@@ -679,6 +680,7 @@ void SourceweaverProcessor::loadSlotFromTree (const juce::ValueTree& t, const ju
     s.pitchMode = t.getProperty ("pitchMode").toString() == "independent" ? src::PitchMode::independent : src::PitchMode::tape;
     s.voiceMode = t.getProperty ("voiceMode").toString() == "overlap" ? src::VoiceMode::overlap : src::VoiceMode::cut;
     s.overlapVoices = t.getProperty ("maxNotes", 4);
+    s.subHitsContinue = t.getProperty ("subHits").toString() == "continue";   // older projects: restart, as they sounded
     s.fadeInMs = t.getProperty ("fadeIn", 0.0f);
     s.fadeOutMs = t.getProperty ("fadeOut", 0.0f);
     s.start = t.getProperty ("start", 0.0f);

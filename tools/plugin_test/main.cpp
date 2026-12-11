@@ -174,6 +174,20 @@ int main (int argc, char** argv)
         panel.setGainForTest (-6.0);
         check (std::abs (eng.getSlotSettings (3).gainDb + 6.0f) < 0.01f && std::abs (eng.getSlotSettings (1).gainDb + 6.0f) < 0.01f,
                "several sounds: moving Gain sets it on all of them");
+        // Sub-step hits: Loop switches the rows to Continue, One-shot back to Restart, and the switch works by itself.
+        panel.clickLoopForTest (true);
+        const bool loopCont = eng.getSlotSettings (1).subHitsContinue && eng.getSlotSettings (3).subHitsContinue && panel.subHitsContinueShown();
+        panel.clickSubHitsForTest (false);
+        const bool manualRestart = ! eng.getSlotSettings (2).subHitsContinue && eng.getSlotSettings (2).loop;
+        panel.clickLoopForTest (false);
+        panel.clickSubHitsForTest (true);
+        const bool oneShotCont = eng.getSlotSettings (1).subHitsContinue && ! eng.getSlotSettings (1).loop;
+        juce::MemoryBlock saved;
+        proc.getStateInformation (saved);
+        eng.setSlotSettings (1, {});
+        proc.setStateInformation (saved.getData(), (int) saved.getSize());
+        check (loopCont && manualRestart && oneShotCont && eng.getSlotSettings (1).subHitsContinue && ! eng.getSlotSettings (5).subHitsContinue,
+               "1/32 hits switch: Loop sets Continue, Restart / Continue can be set by hand, saved with the project (default Restart)");
         for (int s : { 1, 2, 3 }) eng.setSlotSettings (s, {});
     }
 

@@ -43,6 +43,9 @@ public:
 
     // For the headless test: switch a choice exactly as a click would.
     void clickIndependent() { independent.setToggleState (true, juce::dontSendNotification); push (Field::pitch); }
+    void clickLoopForTest (bool on) { (on ? loop : oneShot).setToggleState (true, juce::dontSendNotification); push (Field::playback); }
+    void clickSubHitsForTest (bool cont) { (cont ? continueHits : restartHits).setToggleState (true, juce::dontSendNotification); push (Field::subHits); }
+    bool subHitsContinueShown() const { return continueHits.getToggleState(); }
     void setGainForTest (double db) { gain.setValue (db, juce::sendNotificationSync); }
     /** Re-reads the name and settings (after loading a new file, for example). */
     void refresh();
@@ -51,7 +54,7 @@ public:
     void resized() override;
 
 private:
-    enum class Field { playback, pitch, voices, overlapCount, gain, fadeIn, fadeOut,
+    enum class Field { playback, pitch, voices, subHits, overlapCount, gain, fadeIn, fadeOut,
                        midiOutput, midiNote, midiChannel, midiLength };
     void push (Field);
     std::vector<int> slots { 0 };
@@ -66,10 +69,11 @@ private:
     juce::Label title;
     juce::TextButton listen { "Listen" };
     WaveformView wave;
-    juce::Label playbackLabel, pitchLabel, voicesLabel;
+    juce::Label playbackLabel, pitchLabel, voicesLabel, subHitsLabel;
     juce::TextButton oneShot { "One-shot" }, loop { "Loop" };
     juce::TextButton tape { "Tape" }, independent { "Independent" };
     juce::TextButton cut { "Cut" }, overlap { "Overlap" };
+    juce::TextButton restartHits { "Restart" }, continueHits { "Continue" };
     juce::Slider overlapCount, gain, fadeIn, fadeOut;
     juce::Label overlapLabel, gainLabel, fadeInLabel, fadeOutLabel;
     juce::Label help;

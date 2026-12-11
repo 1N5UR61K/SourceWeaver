@@ -287,6 +287,53 @@ void testClicks (double sr)
     save (a, "render_clicks.wav", (int) sr);
 }
 
+float genRamp (double t, int, std::mt19937&) { return (float) (t * 0.5); }   // the value tells the position
+
+// Sub-steps (two 1/32 hits at Speed 1/4 = 1 s steps): Restart plays the sound again from its start on the
+// second hit; Continue picks it up where it would be by then (the owner's "chop one running loop" case).
+void testSubHitsContinue (double sr)
+{
+    auto run = [sr] (bool loop, bool cont, double seconds, int mask, float length)
+    {
+        Engine e;
+        e.prepare (sr, 256);
+        e.setTempo (60.0f);
+        e.setQuantizeIndex (findNoteLength ("1/4"));
+        e.setSample (0, makeSample (sr, seconds, 1, genRamp));
+        SlotSettings s;
+        s.loop = loop;
+        s.subHitsContinue = cont;
+        e.setSlotSettings (0, s);
+        CellValue c = on (1.0f);
+        c.length = length;
+        setHitMask (c, mask);
+        e.getPattern().set (0, 0, c);
+        e.setPlaying (true);
+        return render (e, (long long) (sr * 0.9), 256);
+    };
+    const auto at = [sr] (const Stereo& s, double t) { return s.L[(size_t) (t * sr)]; };
+
+    const auto restart = run (false, false, 1.5, 0b00010001, 0.5f);
+    const auto cont    = run (false, true,  1.5, 0b00010001, 0.5f);
+    // A ramp: 0.25 s into the sound reads 1/3 of 0.75 s into it (whatever the output level).
+    const float r1 = at (restart, 0.25), r2 = at (restart, 0.75), c1 = at (cont, 0.25), c2 = at (cont, 0.75);
+    check (r1 > 0.01f && std::abs (r2 - r1) < 0.01f * r1 * 10.0f && std::abs (c1 - r1) < 0.001f && std::abs (c2 - 3.0f * c1) < 0.03f * c1,
+           "sub-steps: Restart replays from the start; Continue plays the second 1/32 from the middle of the sound ("
+               + std::to_string (at (restart, 0.25)) + " " + std::to_string (at (restart, 0.75)) + " / " + std::to_string (at (cont, 0.25)) + " " + std::to_string (at (cont, 0.75)) + ")");
+
+    const auto contLoop  = run (true, true, 0.3, 0b00010001, 0.5f);
+    const auto wholeLoop = run (true, false, 0.3, 0, 1.0f);
+    float worst = 0.0f;
+    for (double t = 0.6; t < 0.85; t += 0.01) worst = std::max (worst, std::abs (at (contLoop, t) - at (wholeLoop, t)));
+    check (worst < 0.002f && std::abs (at (wholeLoop, 0.7)) > 0.001f, "sub-steps: Continue on a loop carries on through the loop like one long note (max diff "
+                               + std::to_string (worst) + ")");
+
+    const auto shortCont = run (false, true, 0.3, 0b00010001, 0.5f);
+    float peak = 0.0f;
+    for (double t = 0.5; t < 0.85; t += 0.001) peak = std::max (peak, std::abs (at (shortCont, t)));
+    check (peak == 0.0f, "sub-steps: Continue on a one-shot that has already ended stays silent");
+}
+
 long long nonZeroLength (const Stereo& s)
 {
     long long first = -1, last = -1;
@@ -1308,6 +1355,7 @@ int main (int argc, char** argv)
 
     std::printf ("Sub-steps\n");
     testSubSteps (sr);
+    testSubHitsContinue (sr);
 
     std::printf ("Metronome\n");
     testMetronome (sr);

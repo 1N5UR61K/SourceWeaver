@@ -64,6 +64,8 @@ struct SlotSettings
     float     start = 0.0f, end = 1.0f;        // trim, as a fraction of the file
     float     gainDb = 0.0f;
     int       slices = 0;                      // > 0: the sample is cut into this many equal slices, one per step
+    bool      subHitsContinue = false;         // sub-steps: false = each hit restarts the sound; true = each hit plays
+                                               // the sound from where it would be at that moment (gate-like)
 };
 
 //==============================================================================
@@ -359,6 +361,7 @@ private:
         std::atomic<int>   pitchMode { 0 }, voiceMode { 0 }, overlapVoices { 4 };
         std::atomic<float> fadeInMs { 0.0f }, fadeOutMs { 0.0f }, start { 0.0f }, end { 1.0f }, gainDb { 0.0f };
         std::atomic<int>   slices { 0 };
+        std::atomic<bool>  subHitsContinue { false };
     };
 
     static int clampIndex (int i) { return i < 0 ? 0 : (i >= kNumPatterns ? kNumPatterns - 1 : i); }
@@ -367,9 +370,11 @@ private:
     void resyncToBeat (double beats, double sps) noexcept;
     double playingSamplesPerStep() const noexcept;
     void fireColumn (int column, double samplesPerStep) noexcept;
-    void triggerCell (int row, const CellValue& c, double stretchFactor, long long gate, bool gateOneShots = false) noexcept;
+    void triggerCell (int row, const CellValue& c, double stretchFactor, long long gate, bool gateOneShots = false,
+                      double offsetSamples = 0.0) noexcept;
+    /** offsetSamples: start that many (engine-rate) samples into the sound, as if it had been playing since then. */
     void startVoice (int slot, int chokeGroup, const CellValue& v, double stretchFactor, long long gate,
-                     bool gateOneShots = false) noexcept;
+                     bool gateOneShots = false, double offsetSamples = 0.0) noexcept;
     void makeRoomInGroup (int group, int maxVoices) noexcept;
     void releaseVoice (Voice& v, float seconds) noexcept;
     void releaseVoiceSteps (Voice& v, float step) noexcept;

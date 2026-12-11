@@ -155,7 +155,7 @@ SoundPanel::SoundPanel (SourceweaverProcessor& p) : proc (p), wave (p)
     addAndMakeVisible (wave);
 
     for (auto [l, t] : { std::pair<juce::Label*, const char*> { &playbackLabel, "Playback" },
-                         { &pitchLabel, "Pitch" }, { &voicesLabel, "Notes" } })
+                         { &pitchLabel, "Pitch" }, { &voicesLabel, "Notes" }, { &subHitsLabel, "1/32 hits" } })
     {
         l->setText (t, juce::dontSendNotification);
         l->setColour (juce::Label::textColourId, look::textDim);
@@ -173,6 +173,13 @@ SoundPanel::SoundPanel (SourceweaverProcessor& p) : proc (p), wave (p)
     setupChoice (cut, overlap, 2003,
                  "Cut: a new note in this row stops the previous one.",
                  "Overlap: notes ring on top of each other (up to the number set below).");
+    setupChoice (restartHits, continueHits, 2004,
+                 "Sub-steps (hits drawn on a Grid finer than the Speed, like 1/32 or 1/64):\n"
+                 "Restart: every hit starts the sound again from its beginning (rolls, retriggers).\n"
+                 "Switching a row to One-shot sets this too.",
+                 "Sub-steps (hits drawn on a Grid finer than the Speed, like 1/32 or 1/64):\n"
+                 "Continue: every hit plays the sound from where it would be at that moment, so the hits\n"
+                 "chop up one running sound (like a gate) instead of restarting it. Switching a row to Loop sets this too.");
 
     setupSlider (overlapCount, overlapLabel, "Max notes", 1, src::kMaxOverlapVoices, 1, 0, "",
                  "How many notes of this row can ring at once in Overlap mode (the oldest stops first).");
@@ -244,7 +251,8 @@ void SoundPanel::setupChoice (juce::TextButton& a, juce::TextButton& b, int grou
     {
         btn->setClickingTogglesState (true);
         btn->setRadioGroupId (group);
-        btn->onClick = [this, group] { push (group == 2001 ? Field::playback : group == 2002 ? Field::pitch : Field::voices); };
+        btn->onClick = [this, group] { push (group == 2001 ? Field::playback : group == 2002 ? Field::pitch
+                                           : group == 2003 ? Field::voices : Field::subHits); };
         addAndMakeVisible (*btn);
     }
     a.setConnectedEdges (juce::Button::ConnectedOnRight);
@@ -309,6 +317,7 @@ void SoundPanel::refresh()
     (set.loop ? loop : oneShot).setToggleState (true, juce::dontSendNotification);
     (set.pitchMode == src::PitchMode::independent ? independent : tape).setToggleState (true, juce::dontSendNotification);
     (set.voiceMode == src::VoiceMode::overlap ? overlap : cut).setToggleState (true, juce::dontSendNotification);
+    (set.subHitsContinue ? continueHits : restartHits).setToggleState (true, juce::dontSendNotification);
     overlapCount.setValue (set.overlapVoices, juce::dontSendNotification);
     overlapCount.setEnabled (set.voiceMode == src::VoiceMode::overlap);
     gain.setValue (set.gainDb, juce::dontSendNotification);
@@ -331,6 +340,7 @@ void SoundPanel::updateEnabled()
     const bool midi = proc.rowSendsMidi (slot);
     const bool sample = proc.getEngine().rowPlaysSample (slot) && ! proc.isSlotEmpty (slot);
     for (juce::Component* c : { (juce::Component*) &oneShot, (juce::Component*) &loop, (juce::Component*) &tape,
+                                (juce::Component*) &restartHits, (juce::Component*) &continueHits, (juce::Component*) &subHitsLabel,
                                 (juce::Component*) &independent, (juce::Component*) &gain, (juce::Component*) &fadeIn,
                                 (juce::Component*) &fadeOut, (juce::Component*) &playbackLabel, (juce::Component*) &pitchLabel,
                                 (juce::Component*) &gainLabel, (juce::Component*) &fadeInLabel, (juce::Component*) &fadeOutLabel })
@@ -400,7 +410,12 @@ void SoundPanel::push (Field field)
         auto set = proc.getEngine().getSlotSettings (s);
         switch (field)
         {
-            case Field::playback:     set.loop = loop.getToggleState(); break;
+            case Field::playback:
+                // A loop usually wants its sub-steps to keep running through it; a one-shot to retrigger.
+                set.loop = loop.getToggleState();
+                set.subHitsContinue = set.loop;
+                break;
+            case Field::subHits:      set.subHitsContinue = continueHits.getToggleState(); break;
             case Field::pitch:        set.pitchMode = independent.getToggleState() ? src::PitchMode::independent : src::PitchMode::tape; break;
             case Field::voices:       set.voiceMode = overlap.getToggleState() ? src::VoiceMode::overlap : src::VoiceMode::cut; break;
             case Field::overlapCount: set.overlapVoices = (int) overlapCount.getValue(); break;
@@ -411,6 +426,8 @@ void SoundPanel::push (Field field)
         proc.getEngine().setSlotSettings (s, set);
     }
     overlapCount.setEnabled (overlap.getToggleState());
+    if (field == Field::playback)
+        (loop.getToggleState() ? continueHits : restartHits).setToggleState (true, juce::dontSendNotification);
     wave.repaint();
 }
 
@@ -446,6 +463,7 @@ void SoundPanel::resized()
     choiceRow (playbackLabel, oneShot, loop);
     choiceRow (pitchLabel, tape, independent);
     choiceRow (voicesLabel, cut, overlap);
+    choiceRow (subHitsLabel, restartHits, continueHits);
 
     auto sliderRow = [&area] (juce::Label& l, juce::Slider& s)
     {
