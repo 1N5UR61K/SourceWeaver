@@ -11,10 +11,11 @@ namespace src
 namespace
 {
 constexpr uint64_t kActiveBit = 1ull << 63;
-// Bits: volume 0-11, pan 12-23, pitch 24-37, chance 38-44, timing 45-49, length 50-55, slice 56-62, on 63.
-constexpr double   kQ = 4094.0;                // 12-bit volume / pan (even, so pan 0 lands on an exact code)
-constexpr double   kQPitch = 16320.0;          // 14-bit pitch: 340 codes per semitone, whole and half semitones exact
-constexpr int      kPanShift = 12, kPitchShift = 24;
+// Bits: volume 0-10, pan 11-21, pitch 22-33, hits 34-37, chance 38-44, timing 45-49, length 50-55, slice 56-62, on 63.
+constexpr double   kQ = 2046.0;                // 11-bit volume / pan (even, so pan 0 lands on an exact code)
+constexpr double   kQPitch = 4032.0;           // 12-bit pitch: 84 codes per semitone, whole and half semitones exact
+constexpr int      kPanShift = 11, kPitchShift = 22;
+constexpr int      kHitsShift = 34;            // 4 bits: sub-step hits (quarters of the step), 0 = one normal hit
 constexpr int      kProbShift = 38;            // 7 bits: probability 0..100 %
 constexpr int      kTimingShift = 45;          // 5 bits: 0 = grid, 1..31 = note-length index + 1
 constexpr int      kLengthShift = 50;          // 6 bits: 0 = one cell, else the length in quarter cells (1..63)
@@ -92,16 +93,18 @@ uint64_t Pattern::pack (const CellValue& v)
     const uint64_t lCode = quarters == 4 ? 0 : (uint64_t) quarters;
     return (v.active ? kActiveBit : 0) | vol | (pan << kPanShift) | (pitch << kPitchShift)
          | (prob << kProbShift) | ((uint64_t) tIndex << kTimingShift) | (lCode << kLengthShift)
-         | ((uint64_t) (v.slice >= 0 && v.slice < kNumSteps ? v.slice + 1 : 0) << kSliceShift);
+         | ((uint64_t) (v.slice >= 0 && v.slice < kNumSteps ? v.slice + 1 : 0) << kSliceShift)
+         | ((uint64_t) (v.hits & 0xf) << kHitsShift);
 }
 
 CellValue Pattern::unpack (uint64_t b)
 {
     CellValue v;
     v.active = (b & kActiveBit) != 0;
-    v.volume = (float) unquantise (b & 0xfff);
-    v.pan    = (float) (unquantise ((b >> kPanShift) & 0xfff) * 2.0 - 1.0);
-    v.pitch  = (float) (kMinPitch + unquantise ((b >> kPitchShift) & 0x3fff, kQPitch) * (kMaxPitch - kMinPitch));
+    v.volume = (float) unquantise (b & 0x7ff);
+    v.pan    = (float) (unquantise ((b >> kPanShift) & 0x7ff) * 2.0 - 1.0);
+    v.pitch  = (float) (kMinPitch + unquantise ((b >> kPitchShift) & 0xfff, kQPitch) * (kMaxPitch - kMinPitch));
+    v.hits   = (int) ((b >> kHitsShift) & 0xf);
     v.probability = (float) std::min<uint64_t> (100, (b >> kProbShift) & 0x7f) / 100.0f;
     v.timing = (int) ((b >> kTimingShift) & 0x1f) - 1;
     const auto lCode = (b >> kLengthShift) & 0x3f;
@@ -620,6 +623,23 @@ bool Engine::rowAudible (int row) const
     return rowSolo[(size_t) row].load (std::memory_order_relaxed) || ! anyRowSolo();
 }
 
+// Plays a repeat / sub-step hit that is due now and schedules the next one.
+void Engine::fireRatchet (int row, Ratchet& r) noexcept
+{
+    triggerCell (row, r.cell, r.stretch, r.gate, r.shortened);
+    if (r.quarterMask != 0)
+    {
+        int next = r.quarter + 1;
+        while (next < 4 && ((r.quarterMask >> next) & 1) == 0) ++next;
+        if (next >= 4) { r.active = false; return; }
+        r.samplesUntil += r.interval * (next - r.quarter);
+        r.quarter = next;
+        return;
+    }
+    r.samplesUntil += r.interval;
+    if (--r.remaining <= 0) r.active = false;
+}
+
 void Engine::fireColumn (int col, double sps) noexcept
 {
     const bool soloing = anyRowSolo();
@@ -650,6 +670,32 @@ void Engine::fireColumn (int col, double sps) noexcept
         const bool shortened = cellLen < 1.0 - 1.0e-6;
         const double lenStretch = shortened ? 1.0 : cellLen;
 
+        if (const int mask = hitMask (c); mask != 0)
+        {
+            // Sub-steps (drawn on a Grid finer than the Speed): a hit on each chosen quarter of the step.
+            const double quarter = sps * 0.25;
+            const double hitLen = std::min (cellLen, 1.0);
+            const long long gate = (long long) std::ceil (sps * hitLen);
+            const bool hitShort = hitLen < 1.0 - 1.0e-6;
+            CellValue one = c;
+            one.hits = 0;
+            int first = 0;
+            while (((mask >> first) & 1) == 0) ++first;
+            auto& r = ratchets[(size_t) row];
+            r.cell = one;
+            r.gate = gate;
+            r.stretch = 1.0;
+            r.shortened = hitShort;
+            r.interval = quarter;
+            r.remaining = 0;
+            r.quarterMask = mask;
+            r.quarter = first;
+            r.samplesUntil = quarter * first;
+            r.active = true;
+            if (first == 0) fireRatchet (row, r);   // the first quarter plays now
+            continue;
+        }
+
         if (c.timing < 0)
         {
             triggerCell (row, c, lenStretch, (long long) std::ceil (sps * cellLen), shortened);
@@ -668,6 +714,7 @@ void Engine::fireColumn (int col, double sps) noexcept
             if (hits > 1)
             {
                 auto& r = ratchets[(size_t) row];
+                r = Ratchet {};
                 r.active = true;
                 r.samplesUntil = len;
                 r.interval = len;
@@ -1036,11 +1083,7 @@ void Engine::process (float* L, float* R, int n) noexcept
             {
                 auto& r = ratchets[(size_t) row];
                 if (r.active && r.samplesUntil <= kEps)
-                {
-                    triggerCell (row, r.cell, 1.0, r.gate);
-                    r.samplesUntil += r.interval;
-                    if (--r.remaining <= 0) r.active = false;
-                }
+                    fireRatchet (row, r);
             }
         }
 

@@ -806,6 +806,7 @@ juce::ValueTree SourceweaverProcessor::patternToTree (int p, const juce::File&)
             if (v.timing >= 0) cell.setProperty ("timing", src::getNoteLength (v.timing).name, nullptr);
             if (std::abs (v.length - 1.0f) > 1.0e-4f) cell.setProperty ("length", v.length, nullptr);
             if (v.slice >= 0) cell.setProperty ("slice", v.slice, nullptr);
+        if (v.hits != 0) cell.setProperty ("hits", v.hits, nullptr);
             t.appendChild (cell, nullptr);
         }
     return t;
@@ -836,6 +837,7 @@ juce::String SourceweaverProcessor::loadPatternTree (int p, const juce::ValueTre
         v.timing = cell.hasProperty ("timing") ? src::findNoteLength (cell.getProperty ("timing").toString().toRawUTF8()) : -1;
         v.length = cell.getProperty ("length", 1.0f);
         v.slice = cell.getProperty ("slice", -1);
+        v.hits = juce::jlimit (0, 15, (int) cell.getProperty ("hits", 0));
         grid[(size_t) src::cellIndex (r, c)] = v;
     }
     src::writeGrid (engine.getPattern (p), grid);

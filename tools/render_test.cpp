@@ -1106,6 +1106,60 @@ void testStepLengths (double sr)
 
 // The metronome: a click on every beat (sample-exact, any block size), beat 1 of each 4 accented; and the
 // woodblock sound itself: starts softly (no click), warm (no harsh highs) and short.
+// Sub-steps (drawn on a Grid finer than the Speed): only the chosen quarters of a step play, each its own length;
+// and the hit pattern survives the cell packing next to volume / pan / pitch.
+static void testSubSteps (double sr)
+{
+    {
+        Pattern p;
+        CellValue c = on (0.8f);
+        c.pan = -0.5f; c.pitch = 7.5f; c.length = 0.5f;
+        setHitMask (c, 0b1010);
+        p.set (4, 9, c);
+        const auto b = p.get (4, 9);
+        check (hitMask (b) == 0b1010 && std::abs (b.volume - 0.8f) < 0.001f && std::abs (b.pan + 0.5f) < 0.001f
+                   && std::abs (b.pitch - 7.5f) < 0.001f && b.length == 0.5f && b.active,
+               "sub-steps: the hits are stored with the step (volume, pan, half-semitone pitch exact)");
+    }
+    for (int block : { 512, 29 })
+    {
+        Engine e;
+        e.prepare (sr, block);
+        CellValue c = on (1.0f);
+        c.length = 0.5f;
+        setHitMask (c, 0b0101);                 // 1/32 at Speed 1/16: both halves of step 1
+        e.getPattern().set (0, 0, c);
+        CellValue late = on (1.0f);
+        late.length = 0.5f;
+        setHitMask (late, 0b0100);              // only the second half of step 3
+        e.getPattern().set (0, 2, late);
+        CellValue q = on (1.0f);
+        q.length = 0.25f;
+        setHitMask (q, 0b1111);                 // 1/64: four hits in step 5
+        e.getPattern().set (0, 4, q);
+        e.setPlaying (true);
+        const double sps = e.getSamplesPerStep();
+        const auto ev = renderMidi (e, (long long) (6.0 * sps), block);
+        std::vector<long long> ons, offs;
+        for (const auto& x : ev)
+        {
+            if ((x.status & 0xF0) == 0x90) ons.push_back (x.at);
+            if ((x.status & 0xF0) == 0x80) offs.push_back (x.at);
+        }
+        const std::vector<double> want { 0.0, 0.5, 2.5, 4.0, 4.25, 4.5, 4.75 };
+        bool ok = ons.size() == want.size();
+        for (size_t k = 0; k < want.size() && ok; ++k)
+            ok = std::llabs (ons[k] - (long long) std::ceil (want[k] * sps - 1e-6)) <= 1;
+        check (ok, "sub-steps: hits on the chosen halves / quarters only, at any block size (block " + std::to_string (block)
+                       + ", " + std::to_string (ons.size()) + " notes)");
+        // Each note lasts its own length (75 % of a half step for MIDI rows), not the whole step.
+        bool shortNotes = offs.size() == ons.size();
+        for (size_t k = 0; k < ons.size() && k < offs.size() && shortNotes; ++k)
+            shortNotes = offs[k] > ons[k] && (double) (offs[k] - ons[k]) <= 0.5 * sps * 0.75 + 2.0;
+        check (shortNotes, "sub-steps: each hit is as short as its Grid size");
+    }
+}
+
 static void testMetronome (double sr)
 {
     for (int block : { 512, 37 })
@@ -1202,6 +1256,9 @@ int main (int argc, char** argv)
 
     std::printf ("Performance\n");
     testPerformance (sr);
+
+    std::printf ("Sub-steps\n");
+    testSubSteps (sr);
 
     std::printf ("Metronome\n");
     testMetronome (sr);

@@ -101,7 +101,12 @@ struct CellValue
     int   timing = -1;          // -1 = same as the grid, else an index into the note-length table
     float length = 1.0f;        // in cells, quarter steps from 0.25 to 15.75 (longer = stretched / longer note)
     int   slice = -1;           // sliced rows (recorded into the row): which slice plays, -1 = its own column's
+    int   hits = 0;             // sub-steps (drawn with a Grid finer than the Speed): bit q = a hit on quarter q of the
+                                // step (0b0101 = two 1/32 hits at Speed 1/16), each `length` long. 0 = one normal hit.
 };
+/** The quarters of a step that play (bits 0-3; 0 = the whole step, as usual). */
+inline int  hitMask (const CellValue& c) noexcept            { return c.hits & 0xf; }
+inline void setHitMask (CellValue& c, int mask) noexcept     { c.hits = mask & 0xf; }
 constexpr float kMinCellLength = 0.25f, kMaxCellLength = 15.75f;
 
 /** 32 rows x 64 steps. Each cell is one lock-free 64-bit atomic. */
@@ -327,6 +332,10 @@ private:
         int remaining = 0;
         CellValue cell;
         long long gate = 0;
+        int quarterMask = 0;      // sub-steps: the quarters still to play (0 = evenly spaced repeats)
+        int quarter = 0;          // sub-steps: the quarter that plays next
+        double stretch = 1.0;
+        bool shortened = false;
     };
 
     struct AuditionRequest { int slot; float volume, pan, pitch; };
@@ -438,6 +447,7 @@ private:
     int    lastQuantize = -1;           // the playing pattern's speed last block
     std::array<Voice, kMaxVoices> voices {};
     std::array<Ratchet, kNumRows> ratchets {};
+    void fireRatchet (int row, Ratchet& r) noexcept;
     std::array<int, kNumRows> skipColumn = [] { std::array<int, kNumRows> a {}; a.fill (-1); return a; }();
     std::vector<std::unique_ptr<StretchSlot>> stretchers;   // sized in prepare()
     int stretchLimit = kMaxStretchVoices;                    // how many may run at once (fewer at 88.2/96 kHz)

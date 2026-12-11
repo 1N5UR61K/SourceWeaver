@@ -24,7 +24,7 @@ void setGridColumns (int columns);
 inline bool operator== (const CellValue& a, const CellValue& b)
 {
     return a.active == b.active && a.volume == b.volume && a.pan == b.pan && a.pitch == b.pitch
-        && a.probability == b.probability && a.timing == b.timing && a.length == b.length && a.slice == b.slice;
+        && a.probability == b.probability && a.timing == b.timing && a.length == b.length && a.slice == b.slice && a.hits == b.hits;
 }
 inline bool operator!= (const CellValue& a, const CellValue& b) { return ! (a == b); }
 

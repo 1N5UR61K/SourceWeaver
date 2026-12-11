@@ -219,6 +219,13 @@ Not in yet: Strata FX (Phase 8). See `PLAN.md`, section 13.
   column on a big window; otherwise **MOD PAGE** shows them in place of the module page (click a module to go back).
   Each modulator has a **Unipolar / Bipolar** switch; modulated knobs show the range as a green band.
 
+## Update 4 (2026-12-11)
+- **Mutate** starts fresh every time: the box opens with all sliders at zero, and pressing **Mutate** keeps the
+  result and sets the sliders back to zero for a new, different mutation. **Re-roll** = new random values, same sliders.
+- **Finer drawing:** with Grid finer than Speed (e.g. Grid 1/32 or 1/64 at Speed 1/16) you now draw real 1/32 or 1/64
+  hits: click either half (or quarter) of a cell, drag to fill every half, right-click erases just that part. They play,
+  export to MIDI and save with the project.
+
 ## Update 3 (2026-12-11)
 - **MIDI in:** notes from a controller (or any MIDI source) light their rows green while held; quick taps flash
   and fade. Several notes at once light several rows.

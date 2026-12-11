@@ -605,6 +605,27 @@ juce::String SourceweaverProcessor::exportMidi (int pattern, const juce::File& f
             // Repeat timing = several notes inside the step; stretch = one longer note.
             double len = stepBeats * ppq;
             int hits = 1;
+            if (const int mask = src::hitMask (c); mask != 0)
+            {
+                // Sub-steps: a note on each chosen quarter of the step, each the step's own length.
+                const double rowLen = (double) engine.getRowMidi (row).length;
+                const double subLen = len * std::min (1.0, (double) c.length);
+                const double subGate = engine.rowSendsMidi (row) ? subLen * rowLen : subLen - 1.0;
+                const int subMod = juce::jlimit (0, 127, (int) std::lround ((c.pan + 1.0f) * 63.5f));
+                for (int q = 0; q < 4; ++q)
+                {
+                    if (((mask >> q) & 1) == 0) continue;
+                    const double on = start + q * 0.25 * len;
+                    if (engine.rowSendsMidi (row) && subMod != lastMod[(size_t) (channel - 1)])
+                    {
+                        track.addEvent (juce::MidiMessage::controllerEvent (channel, 1, subMod), on);
+                        lastMod[(size_t) (channel - 1)] = subMod;
+                    }
+                    track.addEvent (juce::MidiMessage::noteOn (channel, note, vel), on);
+                    track.addEvent (juce::MidiMessage::noteOff (channel, note), on + std::max (1.0, subGate));
+                }
+                continue;
+            }
             if (c.timing >= 0)
             {
                 const double t = src::getNoteLength (c.timing).beats * ppq;

@@ -109,8 +109,14 @@ private:
 
     void timerCallback() override;
     bool cellAt (juce::Point<float> p, int& row, int& col) const;
-    void placeCell (int row, int col);
-    void eraseAt (int row, int col);
+    void placeCell (int row, int col, int quarter = -1);
+    void eraseAt (int row, int col, int quarter = -1);
+    /** Hits per step when the Grid is finer than the Speed (2 = halves, 4 = quarters), else 0. */
+    int  subStep() const;
+    /** The sub-step under the mouse in its cell, as a quarter (0-3), snapped to the Grid. */
+    int  quarterPosAt (juce::Point<float> p, int col) const;
+    static bool subSlotUsed (const src::CellValue&, int quarter);   // is that half / quarter of the step played?
+    void applyAlongSubLine (int r0, int c0, int q0, int r1, int c1, int q1);
     void applyAt (int row, int col);
     void applyAlongLine (int r0, int c0, int r1, int c1);
     int  pickTiming();
@@ -140,7 +146,7 @@ private:
     juce::Point<float> origin;
 
     Gesture gesture = Gesture::none;
-    int lastRow = -1, lastCol = -1;
+    int lastRow = -1, lastCol = -1, lastQuarter = 0;
     int anchorRow = -1, anchorCol = -1;
     int editRow = -1, editCol = -1;
     src::CellValue editStart;
