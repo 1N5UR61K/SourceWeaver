@@ -266,3 +266,19 @@ ctest --test-dir build/clang -C Release --output-on-failure
 ```
 `core/` is the JUCE-free engine, and `tools/` holds the offline render test (`source_render`) plus a headless
 plugin test (`SourceweaverPluginTest <input folder> <output folder>`). `plugin/` is the JUCE VST3 + Standalone.
+
+## Update 6 (2026-12-11): Speed is just speed, the Grid draws
+
+- **Speed** is now a multiplier: 1/16x ... 1x ... 8x (the same 19 speeds as before). It only changes how fast the
+  pattern plays; it no longer changes what you draw.
+- **Grid** is the one quantize: it sets the size of every new step *and* where it goes, and the guide lines.
+  A column is a 1/16: Grid 1/8 draws 2-column steps on every 2nd column, 1/32 half steps on every half,
+  1/128 eighths, 1/16T triplets. Clicks, drags and the Line tool all follow it (the Line tool used to put a
+  step in every column: that was the "it always draws at the Speed" bug).
+- Sub-steps are now 24 per column (halves, quarters, eighths and triplets), and a step's hits can be longer than
+  a column. Older projects open as they were.
+- **64 steps** are back: through the plus beside the grid, Grid 32 / 64 (Ctrl+Shift+G), or by setting Steps past 32.
+- The grid fills its room and **scrolls sideways** when the columns don't fit (64 steps, Recursive and Modulation open).
+  **Ctrl + mouse wheel** zooms (Ctrl+0 = square cells); the plain wheel scrolls.
+- Mutate in Offset mode now also moves Timing (notches) and Length (cells).
+- Weave buttons: Mutate, Pattern, Curve, Function. Longer output slider. No drum-role letters on empty rows.

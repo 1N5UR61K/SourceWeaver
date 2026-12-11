@@ -16,6 +16,18 @@ void styleLabel (juce::Label& l, const juce::String& text)
     l.setColour (juce::Label::textColourId, look::textDim);
     l.setJustificationType (juce::Justification::centredRight);
 }
+
+/** The Speed as a multiplier: "1x", "2x", "1.5x", "1/2x", "3/4x". */
+juce::String speedText (int noteIndex)
+{
+    const double m = src::speedMultiplier (noteIndex);
+    if (std::abs (m - std::round (m)) < 1.0e-6) return juce::String ((int) std::lround (m)) + "x";
+    if (m > 1.0) return juce::String (m, 2).trimCharactersAtEnd ("0") + "x";
+    for (int d = 2; d <= 48; ++d)
+        if (const double n = m * d; std::abs (n - std::round (n)) < 1.0e-6)
+            return juce::String ((int) std::lround (n)) + "/" + juce::String (d) + "x";
+    return juce::String (m, 2) + "x";
+}
 } // namespace
 
 //==============================================================================
@@ -159,23 +171,33 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
         drawGrid.addItem (src::getNoteLength (i).name, i + 1);
     quantize.setSliderStyle (juce::Slider::LinearHorizontal);
     quantize.setRange (0.0, (double) (src::getNumNoteLengths() - 1), 1.0);
-    quantize.setTextBoxStyle (juce::Slider::TextBoxRight, true, 40, 22);
-    quantize.textFromValueFunction = [] (double v) { return juce::String (src::getNoteLength ((int) std::lround (v)).name); };
-    quantize.setValue (engine.getQuantizeIndex(), juce::dontSendNotification);
-    quantize.setDoubleClickReturnValue (true, src::getDefaultQuantizeIndex());
+    quantize.setTextBoxStyle (juce::Slider::TextBoxRight, true, 46, 22);
+    quantize.textFromValueFunction = [] (double v) { return speedText (src::speedNoteIndexAt ((int) std::lround (v))); };
+    quantize.valueFromTextFunction = [] (const juce::String& s)
+    {
+        const double want = s.retainCharacters ("0123456789./").contains ("/")
+                                ? s.upToFirstOccurrenceOf ("/", false, false).getDoubleValue()
+                                      / juce::jmax (1.0, s.fromFirstOccurrenceOf ("/", false, false).getDoubleValue())
+                                : s.getDoubleValue();
+        int best = src::speedPositionOf (src::getDefaultQuantizeIndex());
+        for (int p = 0; p < src::getNumNoteLengths(); ++p)
+            if (std::abs (src::speedMultiplier (src::speedNoteIndexAt (p)) - want)
+                < std::abs (src::speedMultiplier (src::speedNoteIndexAt (best)) - want)) best = p;
+        return (double) best;
+    };
+    quantize.setValue (src::speedPositionOf (engine.getQuantizeIndex()), juce::dontSendNotification);
+    quantize.setDoubleClickReturnValue (true, src::speedPositionOf (src::getDefaultQuantizeIndex()));
     quantize.updateText();
-    quantize.setTooltip ("Speed: how long one step (one column) lasts, slow on the left, fast on the right.\n"
-                         "At 1/16 the 32 steps are 2 bars. Stretched steps follow it. T = triplet, D = dotted.\n"
+    quantize.setTooltip ("Speed: how fast the pattern plays, slow on the left, fast on the right (1x = normal, 2x = twice as fast).\n"
+                         "It only changes the speed: what you draw (the Grid) stays the same.\n"
                          "While playing, it stays on the beat: wherever you stop it, it is in time with the BPM.\n"
-                         "Double-click for 1/16.");
+                         "Double-click for 1x.");
     quantize.onValueChange = [this]
     {
         auto& e = proc.getEngine();
-        const int was = e.getQuantizeIndex(), now = (int) std::lround (quantize.getValue());
-        if (now == was) return;
+        const int now = src::speedNoteIndexAt ((int) std::lround (quantize.getValue()));
+        if (now == e.getQuantizeIndex()) return;
         e.setQuantizeIndex (now);
-        if (proc.getDrawGridIndex() == was) proc.setDrawGridIndex (now);   // a Grid matching the Speed keeps matching it
-        drawGrid.setSelectedId (proc.getDrawGridIndex() + 1, juce::dontSendNotification);
         grid.repaint();
     };
     addAndMakeVisible (quantize);
@@ -184,9 +206,10 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
     addAndMakeVisible (drawGridLabel);
     drawGrid.setSelectedId (proc.getDrawGridIndex() + 1, juce::dontSendNotification);
     drawGrid.setScrollWheelEnabled (true);
-    drawGrid.setTooltip ("Grid: the size new steps are drawn at, and the guide lines on the grid.\n"
-                         "1/8 at Speed 1/16 = each new step fills 2 columns; 1/32 = half a column.\n"
-                         "Dragging a step's right edge snaps to it too (hold Shift for quarter-column steps).\n"
+    drawGrid.setTooltip ("Grid: the size of every new step and where it goes, and the guide lines on the grid.\n"
+                         "One column is a 1/16: Grid 1/8 draws steps 2 columns long on every 2nd column, 1/32 draws\n"
+                         "half-column steps on every half column, 1/16T draws triplets. Drawing, lines and the Line tool all follow it.\n"
+                         "Dragging a step's right edge snaps to it too (hold Shift for the finest steps).\n"
                          "It doesn't change the playback speed.");
     drawGrid.onChange = [this] { proc.setDrawGridIndex (drawGrid.getSelectedId() - 1); grid.repaint(); };
     addAndMakeVisible (drawGrid);
@@ -212,13 +235,16 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
     styleLabel (lengthLabel, "Steps");
     addAndMakeVisible (lengthLabel);
     lengthBox.setValue (engine.getPatternLength(), juce::dontSendNotification);
-    lengthBox.setDefaultValue (src::kNumSteps);
+    lengthBox.setDefaultValue (src::kDefaultSteps);
     lengthBox.setTooltip ("Length of this pattern, in steps (e.g. 12 or 24 for 3/4): where its loop ends.\n"
                           "Steps after the end (or before the loop start, on the bar above the grid) are kept, shaded, but don't play.\n"
+                          "Up to 64: going past 32 widens the grid to 64 columns.\n"
                           "Drag up/down or scroll, double-click to type, Alt-click for 32.");
     lengthBox.onValueChange = [this]
     {
-        proc.getEngine().setPatternLength ((int) std::lround (lengthBox.getValue()));
+        const int steps = (int) std::lround (lengthBox.getValue());
+        if (steps > proc.getGridColumns()) proc.setGridColumns (src::kNumSteps);
+        proc.getEngine().setPatternLength (steps);
         grid.repaint();
     };
     addAndMakeVisible (lengthBox);
@@ -471,6 +497,11 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
     grid.onHover = [this] (int row, int col) { setHoverText (row, col); };
     grid.onEdited = [this] { updateUndoButtons(); };
     grid.onLengthChanged = [this] { lengthBox.setValue (proc.getEngine().getPatternLength(), juce::dontSendNotification); loopBar.repaint(); };
+    grid.onZoomChanged = [this] { resized(); };
+    grid.onLayoutChanged = [this]
+    {
+        loopBar.setLayout (grid.getCellWidth(), proc.getGridColumns(), grid.getColumn0X());
+    };
     grid.onCursorMoved = [this] (int row, int col)
     {
         // Up / Down: the row becomes the selected one (settings on the right), and Pre-listen plays it.
@@ -653,7 +684,7 @@ void SourceweaverEditor::resized()
     stemsButton.setBounds (top.removeFromLeft (54));
     if (fxModeButton.isVisible()) { top.removeFromLeft (3); fxModeButton.setBounds (top.removeFromLeft (42)); }
     group ("EXPORT / DRAG", { &wavButton, &midButton, &stemsButton, &fxModeButton });
-    volume.setBounds (top.removeFromRight (juce::jlimit (84, 124, top.getWidth() - 10)));
+    volume.setBounds (top.removeFromRight (juce::jlimit (84, 220, top.getWidth() - 10)));
     volumeLabel.setBounds ({});
     group ("OUTPUT", { &volume });
 
@@ -681,7 +712,7 @@ void SourceweaverEditor::resized()
     group ("GRID", { &guideButton, &clearGridButton });
     tools.removeFromRight (gapT);
     for (auto [b, w] : std::initializer_list<std::pair<juce::Button*, int>> {
-             { &mutateButton, 56 }, { &functionButton, 64 }, { &curveButton, 46 }, { &generateButton, 56 } })
+             { &functionButton, 64 }, { &curveButton, 46 }, { &generateButton, 56 }, { &mutateButton, 56 } })
     {
         b->setBounds (tools.removeFromRight (w));
         tools.removeFromRight (3);
@@ -730,9 +761,9 @@ void SourceweaverEditor::resized()
     {
         const int gridH = area.getHeight() - kPatternBar - 2 * kMargin - 26;
         const int rowsMin = proc.getRowListWidth() > 0 ? proc.getRowListWidth() : kRowListWidth;
-        // The grid never gets smaller than it is on the smallest window (about 17 px cells); on a tall window
-        // it may give up the extra size to Recursive.
-        constexpr int kMinGridWidth = 560;
+        // The grid scrolls sideways when its columns don't fit, so Recursive (and its modulators) can show
+        // beside it as soon as the grid keeps a useful width.
+        constexpr int kMinGridWidth = 360;
         const int gridMin = juce::jmin (kMinGridWidth, GridView::widthFor (gridH, juce::jmin (cols, src::kDefaultSteps)) + 1);
         const int need = 2 * kMargin + rowsMin + gridMin + kMargin + kRackWidth;
         const int avail = area.getWidth() - kSoundPanelWidth;
@@ -795,10 +826,12 @@ void SourceweaverEditor::resized()
     area.removeFromBottom (2);
     auto rows = area.removeFromLeft (rowsWidth);
     {
-        // The grid: square cells. With 64 columns it takes all the width it can (cells get narrower if needed).
+        // The grid: square cells (times the zoom). With 64 columns it fills its room; when the columns don't fit
+        // it scrolls sideways instead of squeezing them.
         const int room = area.getWidth() - reserve;
-        const int gridW = juce::jmin (room, GridView::widthFor (area.getHeight(), cols) + 1);
-        grid.setBounds (area.removeFromLeft (juce::jmax (cols == src::kNumSteps ? room : 0, gridW)));
+        const int natural = (int) (std::floor ((float) area.getHeight() / (float) src::kNumRows) * grid.getZoom()) * cols + 1;
+        const int gridW = juce::jmin (room, natural);
+        grid.setBounds (area.removeFromLeft (cols == src::kNumSteps ? room : gridW));
         // What is left over (a wide or maximised window): the void, or Recursive's rack when it has been called.
         area.removeFromLeft (kMargin);
         // The void (and its plus, the way into Recursive) only appears when the window is big enough.
@@ -814,8 +847,8 @@ void SourceweaverEditor::resized()
     rowList.setBounds (rows.getX(), area.getY(), rows.getWidth(), area.getHeight());
     rowList.setLayout ((float) gridCell0.getY(), grid.getCellSize());
     // The loop bar: just above the grid's first row, as wide as its columns.
-    loopBar.setBounds (grid.getX() + gridCell0.getX(), grid.getY() + gridCell0.getY() - 15, (int) std::ceil (grid.getCellSize() * (float) cols), 11);
-    loopBar.setLayout (grid.getCellSize(), cols);
+    loopBar.setBounds (grid.getX(), grid.getY() + gridCell0.getY() - 15, grid.getWidth(), 11);
+    loopBar.setLayout (grid.getCellWidth(), cols, grid.getColumn0X());
     if (learnOverlay != nullptr) learnOverlay->setBounds (getLocalBounds());
 }
 
@@ -851,6 +884,8 @@ void SourceweaverEditor::showSecretMenu (juce::Component* target)
 {
     juce::PopupMenu m;
     m.addSectionHeader (juce::String::fromUTF8 ("\xe2\x80\xa6the weave goes deeper"));
+    m.addItem (1, proc.getGridColumns() == src::kNumSteps ? juce::String::fromUTF8 ("Back to 32 \xc3\x97 32")
+                                                            : juce::String::fromUTF8 ("Make grid 64 \xc3\x97 32  (up to 64 steps per pattern)"));
     m.addItem (2, proc.isRecursiveOn() ? juce::String ("Send Recursive back into the void")
                                        : juce::String ("Add Recursive  (its five effect modules, after the sequencer)"));
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target),
@@ -862,6 +897,12 @@ void SourceweaverEditor::showSecretMenu (juce::Component* target)
 
 void SourceweaverEditor::applySecret (int choice)
 {
+    if (choice == 1)
+    {
+        proc.setGridColumns (proc.getGridColumns() == src::kNumSteps ? src::kDefaultSteps : src::kNumSteps);
+        grid.clearSelection();
+        return;
+    }
     if (choice == 2)
     {
         proc.setRecursiveOn (! proc.isRecursiveOn());
@@ -1620,7 +1661,7 @@ void SourceweaverEditor::refreshPatternControls()
     {
         shownGridColumns = proc.getGridColumns();
         src::setGridColumns (shownGridColumns);
-        lengthBox.setRange (1, shownGridColumns);
+        lengthBox.setRange (1, src::kNumSteps);
         lengthBox.setValue (e.getPatternLength(), juce::dontSendNotification);
         resized();
         repaint();
@@ -1629,9 +1670,9 @@ void SourceweaverEditor::refreshPatternControls()
     {
         // A different pattern: its grid step and length, and a fresh selection.
         shownPattern = e.getSelectedPattern();
-        quantize.setValue (e.getQuantizeIndex(), juce::dontSendNotification);
+        quantize.setValue (src::speedPositionOf (e.getQuantizeIndex()), juce::dontSendNotification);
         drawGrid.setSelectedId (proc.getDrawGridIndex() + 1, juce::dontSendNotification);
-        lengthBox.setRange (1, proc.getGridColumns());
+        lengthBox.setRange (1, src::kNumSteps);
         lengthBox.setValue (e.getPatternLength(), juce::dontSendNotification);
         grid.clearSelection();
         updateUndoButtons();

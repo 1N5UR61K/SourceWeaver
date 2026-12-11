@@ -1,5 +1,6 @@
 #include "source/Timing.h"
 #include <cstring>
+#include <utility>
 
 namespace src
 {
@@ -48,4 +49,38 @@ int findNoteLength (const char* name)
 }
 
 int getDefaultQuantizeIndex() { return findNoteLength ("1/16"); }
+
+namespace
+{
+struct SpeedOrder
+{
+    int at[kNum] {}, pos[kNum] {};
+    SpeedOrder()
+    {
+        for (int i = 0; i < kNum; ++i) at[i] = i;
+        // Longest column first (slowest), stable for equal lengths.
+        for (int i = 1; i < kNum; ++i)
+            for (int j = i; j > 0 && kLengths[at[j]].beats > kLengths[at[j - 1]].beats; --j)
+                std::swap (at[j], at[j - 1]);
+        for (int i = 0; i < kNum; ++i) pos[at[i]] = i;
+    }
+};
+const SpeedOrder& speedOrder() { static const SpeedOrder o; return o; }
+} // namespace
+
+int speedNoteIndexAt (int position)
+{
+    if (position < 0) position = 0;
+    if (position >= kNum) position = kNum - 1;
+    return speedOrder().at[position];
+}
+
+int speedPositionOf (int noteIndex)
+{
+    if (noteIndex < 0) noteIndex = 0;
+    if (noteIndex >= kNum) noteIndex = kNum - 1;
+    return speedOrder().pos[noteIndex];
+}
+
+double speedMultiplier (int noteIndex) { return 0.25 / getNoteLength (noteIndex).beats; }
 } // namespace src

@@ -117,8 +117,10 @@ struct MutateSettings
     float pan    = 0.0f;    // fraction of full pan (0..1 / -1..1)
     float pitch  = 0.0f;    // semitones (0..24 / -24..24)
     float chance = 0.0f;    // fraction (0..1 / -1..1)
-    float timing = 0.0f;    // random mode only: chance (0..1) that a cell gets a random repeat/stretch
-    float length = 0.0f;    // random mode only: chance (0..1) that a cell gets a random length (1/4 to 4 cells)
+    float timing = 0.0f;    // random: chance (0..1) that a cell gets a random repeat/stretch;
+                            // offset: notches every cell's timing moves (+ = faster repeats, - = longer stretch)
+    float length = 0.0f;    // random: chance (0..1) that a cell gets a random length (1/4 to 4 cells);
+                            // offset: cells added to (or taken from) every cell's length
     bool  wholeSemitones = true;
     uint32_t seed = 1;
 };

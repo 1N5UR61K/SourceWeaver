@@ -125,6 +125,7 @@ public:
     void filesDropped (const juce::StringArray& files, int x, int y) override;
 
     GridView& getGrid() { return grid; }   // for the headless test
+    NumberBox& getLengthBoxForTest() { return lengthBox; }
     /** For Recursive's knobs (right-click = modulate): the processor, and a line in the status bar. */
     SourceweaverProcessor& processor() { return proc; }
     void showHint (const juce::String& text);

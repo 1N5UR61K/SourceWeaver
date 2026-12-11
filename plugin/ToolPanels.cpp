@@ -61,10 +61,13 @@ MutatePanel::MutatePanel (SourceweaverProcessor& p, const src::Selection& sel, S
     setupSlider (*this, pan, panLabel, "Pan (x)", "How much each step moves left/right.", changed);
     setupSlider (*this, pitch, pitchLabel, "Pitch (z)", "How many semitones each step moves up/down.", changed);
     setupSlider (*this, chance, chanceLabel, "Chance", "Random: lowers the chance of some steps.\nOffset: raises or lowers every step's chance.", changed);
-    setupSlider (*this, timing, timingLabel, "Timing", "How many steps get a random repeat or stretch.", changed);
-    setupSlider (*this, length, lengthLabel, "Length", "How many steps get a random length, from a quarter of a cell to 4 cells\n"
+    setupSlider (*this, timing, timingLabel, "Timing", "Random: how many steps get a random repeat or stretch.\n"
+                                                      "Offset: moves every step's timing the same number of notches\n"
+                                                      "(right = faster repeats, left = longer stretches).", changed);
+    setupSlider (*this, length, lengthLabel, "Length", "Random: how many steps get a random length, from a quarter of a cell to 4 cells\n"
                                                       "(MIDI: longer or shorter notes; samples: stretched longer, or cut shorter).\n"
-                                                      "25% = about a quarter of the steps, 100% = all of them.", changed);
+                                                      "25% = about a quarter of the steps, 100% = all of them.\n"
+                                                      "Offset: makes every step the same amount longer or shorter (in cells).", changed);
 
     semitones.setTooltip ("Random pitch changes in whole semitones (in tune). Off = any amount (detuned).");
     semitones.setToggleState (state.random.wholeSemitones, juce::dontSendNotification);
@@ -116,13 +119,18 @@ void MutatePanel::setMode (bool offset)
         s->setTextValueSuffix (" %");
         s->setDoubleClickReturnValue (true, 0.0);
     }
+    if (offset)
+    {
+        timing.setRange (-12.0, 12.0, 1.0);
+        timing.setTextValueSuffix (" notches");
+        length.setRange (-4.0, 4.0, 0.125);
+        length.setTextValueSuffix (" cells");
+    }
+    for (auto* s : { &timing, &length })
+        s->setTextBoxStyle (juce::Slider::TextBoxRight, false, offset ? 80 : 62, 20);
     pitch.setRange (offset ? -24.0 : 0.0, 24.0, offset ? 1.0 : 0.1);
     pitch.setTextValueSuffix (" st");
     pitch.setDoubleClickReturnValue (true, 0.0);
-    timing.setEnabled (! offset);
-    timingLabel.setEnabled (! offset);
-    length.setEnabled (! offset);
-    lengthLabel.setEnabled (! offset);
     semitones.setEnabled (! offset);
     rerollButton.setEnabled (! offset);
     loadSliders();
@@ -136,8 +144,8 @@ void MutatePanel::loadSliders()
     pan.setValue (m.pan * 100.0, juce::dontSendNotification);
     pitch.setValue (m.pitch, juce::dontSendNotification);
     chance.setValue (m.chance * 100.0, juce::dontSendNotification);
-    timing.setValue (state.offsetMode ? 0.0 : m.timing * 100.0, juce::dontSendNotification);
-    length.setValue (state.offsetMode ? 0.0 : m.length * 100.0, juce::dontSendNotification);
+    timing.setValue (state.offsetMode ? m.timing : m.timing * 100.0, juce::dontSendNotification);
+    length.setValue (state.offsetMode ? m.length : m.length * 100.0, juce::dontSendNotification);
 }
 
 void MutatePanel::apply()
@@ -148,8 +156,8 @@ void MutatePanel::apply()
     m.pan    = (float) pan.getValue() / 100.0f;
     m.pitch  = (float) pitch.getValue();
     m.chance = (float) chance.getValue() / 100.0f;
-    m.timing = state.offsetMode ? 0.0f : (float) timing.getValue() / 100.0f;
-    m.length = state.offsetMode ? 0.0f : (float) length.getValue() / 100.0f;
+    m.timing = state.offsetMode ? (float) timing.getValue() : (float) timing.getValue() / 100.0f;
+    m.length = state.offsetMode ? (float) length.getValue() : (float) length.getValue() / 100.0f;
     m.wholeSemitones = state.offsetMode || state.random.wholeSemitones;
 
     src::CellGrid g;

@@ -202,7 +202,7 @@ juce::String SourceweaverProcessor::learnTargetName (LearnTarget t)
     {
         case LearnTarget::play:    return "Play / Stop";
         case LearnTarget::tempo:   return "BPM";
-        case LearnTarget::grid:    return "Grid";
+        case LearnTarget::grid:    return "Speed";
         case LearnTarget::steps:   return "Steps";
         case LearnTarget::volume:  return "Volume";
         case LearnTarget::pattern: return "Pattern";
@@ -281,7 +281,7 @@ void SourceweaverProcessor::applyLearnTarget (LearnTarget t, float v)
             lastPlayValue = v;
             break;
         case LearnTarget::tempo:   engine.setTempo (std::round ((40.0f + v * 200.0f) * 2.0f) / 2.0f); break;   // 40-240
-        case LearnTarget::grid:    engine.setQuantizeIndex ((int) std::lround (v * (float) (src::getNumNoteLengths() - 1))); break;
+        case LearnTarget::grid:    engine.setQuantizeIndex (src::speedNoteIndexAt ((int) std::lround (v * (float) (src::getNumNoteLengths() - 1)))); break;
         case LearnTarget::steps:   engine.setPatternLength (1 + (int) std::lround (v * (float) (gridColumns - 1))); break;
         case LearnTarget::volume:  engine.setMasterVolume (v); break;
         case LearnTarget::pattern: selectPattern (juce::jmin (src::kNumPatterns - 1, (int) (v * (float) src::kNumPatterns))); break;
@@ -616,9 +616,9 @@ juce::String SourceweaverProcessor::exportMidi (int pattern, const juce::File& f
             int hits = 1;
             if (const int mask = src::hitMask (c); mask != 0)
             {
-                // Sub-steps: a note on each chosen eighth of the step, each the step's own length.
+                // Sub-steps: a note at each chosen 24th of the step, each the step's own length.
                 const double rowLen = (double) engine.getRowMidi (row).length;
-                const double subLen = len * std::min (1.0, (double) c.length);
+                const double subLen = len * (double) c.length;
                 const double subGate = engine.rowSendsMidi (row) ? subLen * rowLen : subLen - 1.0;
                 const int subMod = juce::jlimit (0, 127, (int) std::lround ((c.pan + 1.0f) * 63.5f));
                 for (int q = 0; q < src::kSubSteps; ++q)

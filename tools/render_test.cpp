@@ -313,22 +313,22 @@ void testSubHitsContinue (double sr)
     };
     const auto at = [sr] (const Stereo& s, double t) { return s.L[(size_t) (t * sr)]; };
 
-    const auto restart = run (false, false, 1.5, 0b00010001, 0.5f);
-    const auto cont    = run (false, true,  1.5, 0b00010001, 0.5f);
+    const auto restart = run (false, false, 1.5, hitsFromEighths (0b00010001), 0.5f);
+    const auto cont    = run (false, true,  1.5, hitsFromEighths (0b00010001), 0.5f);
     // A ramp: 0.25 s into the sound reads 1/3 of 0.75 s into it (whatever the output level).
     const float r1 = at (restart, 0.25), r2 = at (restart, 0.75), c1 = at (cont, 0.25), c2 = at (cont, 0.75);
     check (r1 > 0.01f && std::abs (r2 - r1) < 0.01f * r1 * 10.0f && std::abs (c1 - r1) < 0.001f && std::abs (c2 - 3.0f * c1) < 0.03f * c1,
            "sub-steps: Restart replays from the start; Continue plays the second 1/32 from the middle of the sound ("
                + std::to_string (at (restart, 0.25)) + " " + std::to_string (at (restart, 0.75)) + " / " + std::to_string (at (cont, 0.25)) + " " + std::to_string (at (cont, 0.75)) + ")");
 
-    const auto contLoop  = run (true, true, 0.3, 0b00010001, 0.5f);
+    const auto contLoop  = run (true, true, 0.3, hitsFromEighths (0b00010001), 0.5f);
     const auto wholeLoop = run (true, false, 0.3, 0, 1.0f);
     float worst = 0.0f;
     for (double t = 0.6; t < 0.85; t += 0.01) worst = std::max (worst, std::abs (at (contLoop, t) - at (wholeLoop, t)));
     check (worst < 0.002f && std::abs (at (wholeLoop, 0.7)) > 0.001f, "sub-steps: Continue on a loop carries on through the loop like one long note (max diff "
                                + std::to_string (worst) + ")");
 
-    const auto shortCont = run (false, true, 0.3, 0b00010001, 0.5f);
+    const auto shortCont = run (false, true, 0.3, hitsFromEighths (0b00010001), 0.5f);
     float peak = 0.0f;
     for (double t = 0.5; t < 0.85; t += 0.001) peak = std::max (peak, std::abs (at (shortCont, t)));
     check (peak == 0.0f, "sub-steps: Continue on a one-shot that has already ended stays silent");
@@ -1193,20 +1193,25 @@ static void testSubSteps (double sr)
         Pattern p;
         CellValue c = on (0.8f);
         c.pan = -0.5f; c.pitch = 7.5f; c.length = 0.5f;
-        setHitMask (c, 0b10001000);
+        setHitMask (c, hitsFromEighths (0b10001000));
         p.set (4, 9, c);
         const auto b = p.get (4, 9);
         CellValue e8 = on (0.5f);
         e8.length = 0.125f;
-        setHitMask (e8, 0b00101000);
+        setHitMask (e8, hitsFromEighths (0b00101000));
         p.set (5, 9, e8);
+        CellValue third = on (0.5f);
+        third.length = 1.0f / 3.0f;
+        setHitMask (third, (1 << 23) | (1 << 8));
+        p.set (5, 8, third);
         const auto b8 = p.get (5, 9);
         const auto st = p.capture();
         p.clear();
         p.restore (st);
-        check (hitMask (b8) == 0b00101000 && b8.length == 0.125f && hitMask (p.get (5, 9)) == 0b00101000 && p.get (5, 9).length == 0.125f,
+        check (hitMask (b8) == hitsFromEighths (0b00101000) && b8.length == 0.125f && hitMask (p.get (5, 9)) == hitsFromEighths (0b00101000) && p.get (5, 9).length == 0.125f
+                   && std::abs (p.get (5, 8).length - 1.0f / 3.0f) < 1.0e-5f && hitMask (p.get (5, 8)) == ((1 << 23) | (1 << 8)),
                "sub-steps: eighth hits and 1/8-step lengths are stored, and kept by undo");
-        check (hitMask (b) == 0b10001000 && std::abs (b.volume - 0.8f) < 0.001f && std::abs (b.pan + 0.5f) < 0.001f
+        check (hitMask (b) == hitsFromEighths (0b10001000) && std::abs (b.volume - 0.8f) < 0.001f && std::abs (b.pan + 0.5f) < 0.001f
                    && std::abs (b.pitch - 7.5f) < 0.001f && b.length == 0.5f && b.active,
                "sub-steps: the hits are stored with the step (volume, pan, half-semitone pitch exact)");
     }
@@ -1216,34 +1221,38 @@ static void testSubSteps (double sr)
         e.prepare (sr, block);
         CellValue c = on (1.0f);
         c.length = 0.5f;
-        setHitMask (c, 0b00010001);             // 1/32 at Speed 1/16: both halves of step 1
+        setHitMask (c, hitsFromEighths (0b00010001));             // 1/32 at Speed 1/16: both halves of step 1
         e.getPattern().set (0, 0, c);
         CellValue late = on (1.0f);
         late.length = 0.5f;
-        setHitMask (late, 0b00010000);          // only the second half of step 3
+        setHitMask (late, hitsFromEighths (0b00010000));          // only the second half of step 3
         e.getPattern().set (0, 2, late);
         CellValue q = on (1.0f);
         q.length = 0.25f;
-        setHitMask (q, 0b01010101);             // 1/64: four hits in step 5
+        setHitMask (q, hitsFromEighths (0b01010101));             // 1/64: four hits in step 5
         e.getPattern().set (0, 4, q);
         CellValue t = on (1.0f);
         t.length = 0.125f;
-        setHitMask (t, 0b00001010);             // eighths (Speed 1/4, Grid 1/32): hits at 1/8 and 3/8 of step 6
+        setHitMask (t, hitsFromEighths (0b00001010));             // eighths (Speed 1/4, Grid 1/32): hits at 1/8 and 3/8 of step 6
+        CellValue tri = on (1.0f);
+        tri.length = 1.0f / 3.0f;
+        setHitMask (tri, (1 << 0) | (1 << 8) | (1 << 16));       // thirds (1/32T at 1x): hits at 0, 1/3 and 2/3 of step 7
         e.getPattern().set (0, 5, t);
+        e.getPattern().set (0, 6, tri);
         e.setPlaying (true);
         const double sps = e.getSamplesPerStep();
-        const auto ev = renderMidi (e, (long long) (6.9 * sps), block);
+        const auto ev = renderMidi (e, (long long) (6.95 * sps), block);
         std::vector<long long> ons, offs;
         for (const auto& x : ev)
         {
             if ((x.status & 0xF0) == 0x90) ons.push_back (x.at);
             if ((x.status & 0xF0) == 0x80) offs.push_back (x.at);
         }
-        const std::vector<double> want { 0.0, 0.5, 2.5, 4.0, 4.25, 4.5, 4.75, 5.125, 5.375 };
+        const std::vector<double> want { 0.0, 0.5, 2.5, 4.0, 4.25, 4.5, 4.75, 5.125, 5.375, 6.0, 6.0 + 1.0 / 3.0, 6.0 + 2.0 / 3.0 };
         bool ok = ons.size() == want.size();
         for (size_t k = 0; k < want.size() && ok; ++k)
             ok = std::llabs (ons[k] - (long long) std::ceil (want[k] * sps - 1e-6)) <= 1;
-        check (ok, "sub-steps: hits on the chosen halves / quarters only, at any block size (block " + std::to_string (block)
+        check (ok, "sub-steps: hits on the chosen halves / quarters / eighths / thirds only, at any block size (block " + std::to_string (block)
                        + ", " + std::to_string (ons.size()) + " notes)");
         // Each note lasts its own length (75 % of a half step for MIDI rows), not the whole step.
         bool shortNotes = offs.size() == ons.size();

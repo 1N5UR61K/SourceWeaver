@@ -239,7 +239,7 @@ public:
 
     //--- the grid's width (a secret: 32 columns, or 64 when there is room) ----------------
     int  getGridColumns() const        { return gridColumns; }
-    void setGridColumns (int columns);   // always 32 now (kept for older code paths)
+    void setGridColumns (int columns);   // 32, or 64 (more than 32 = 64)
 
     //--- the drawing grid (note length new steps snap to; guides follow it) ----------------
     int  getDrawGridIndex() const      { return drawGridIndex; }

@@ -91,9 +91,9 @@ uint64_t Pattern::pack (const CellValue& v)
     const uint64_t pitch  = quantise ((v.pitch - kMinPitch) / (kMaxPitch - kMinPitch), kQPitch);
     const uint64_t prob   = (uint64_t) std::lround (std::clamp (v.probability, 0.0f, 1.0f) * 100.0f);
     const int      tIndex = (v.timing >= 0 && v.timing < getNumNoteLengths() && v.timing < 31) ? v.timing + 1 : 0;
-    const int      eighths = (int) std::lround (std::clamp (v.length, kMinCellLength, kMaxCellLength) * 8.0f);
-    const int      quarters = eighths / 2;   // an odd eighth is the extra bit in packExtra
-    const uint64_t lCode = (quarters == 4 && (eighths & 1) == 0) ? 0 : (uint64_t) quarters;
+    const int      l24 = (int) std::lround (std::clamp (v.length, kMinCellLength, kMaxCellLength) * 24.0f);
+    const int      quarters = l24 / 6;   // the rest (1/24 steps) is in packExtra
+    const uint64_t lCode = (quarters == 4 && l24 % 6 == 0) ? 0 : (uint64_t) quarters;
     return (v.active ? kActiveBit : 0) | vol | (pan << kPanShift) | (pitch << kPitchShift)
          | (prob << kProbShift) | ((uint64_t) tIndex << kTimingShift) | (lCode << kLengthShift)
          | ((uint64_t) (v.slice >= 0 && v.slice < kNumSteps ? v.slice + 1 : 0) << kSliceShift);
@@ -114,17 +114,18 @@ CellValue Pattern::unpack (uint64_t b)
     return v;
 }
 
-uint16_t Pattern::packExtra (const CellValue& v)
+uint32_t Pattern::packExtra (const CellValue& v)
 {
-    const int eighths = (int) std::lround (std::clamp (v.length, kMinCellLength, kMaxCellLength) * 8.0f);
-    return (uint16_t) ((v.hits & 0xff) | ((eighths & 1) << 8));
+    const int l24 = (int) std::lround (std::clamp (v.length, kMinCellLength, kMaxCellLength) * 24.0f);
+    return (uint32_t) (v.hits & kAllHits) | ((uint32_t) (l24 % 6) << 24);
 }
 
-CellValue Pattern::unpack (uint64_t b, uint16_t x)
+CellValue Pattern::unpack (uint64_t b, uint32_t x)
 {
     CellValue v = unpack (b);
-    v.hits = x & 0xff;
-    if ((x >> 8) & 1) v.length = (float) ((b >> kLengthShift) & 0x3f) * 0.25f + 0.125f;
+    v.hits = (int) (x & (uint32_t) kAllHits);
+    if (const int fine = (int) ((x >> 24) & 7); fine != 0)
+        v.length = (float) ((double) ((b >> kLengthShift) & 0x3f) * 0.25 + fine / 24.0);
     return v;
 }
 
@@ -727,9 +728,10 @@ void Engine::fireColumn (int col, double sps) noexcept
 
         if (const int mask = hitMask (c); mask != 0)
         {
-            // Sub-steps (drawn on a Grid finer than the Speed): a hit on each chosen eighth of the step.
+            // Sub-steps: a hit at each chosen 24th of the column.
             const double quarter = sps / (double) kSubSteps;
-            const double hitLen = std::min (cellLen, 1.0);
+            // Each hit is `length` long (it may reach past the column, like a long step: then it is stretched too).
+            const double hitLen = cellLen;
             const long long gate = (long long) std::ceil (sps * hitLen);
             const bool hitShort = hitLen < 1.0 - 1.0e-6;
             CellValue one = c;
@@ -739,7 +741,7 @@ void Engine::fireColumn (int col, double sps) noexcept
             auto& r = ratchets[(size_t) row];
             r.cell = one;
             r.gate = gate;
-            r.stretch = 1.0;
+            r.stretch = hitShort ? 1.0 : hitLen;
             r.shortened = hitShort;
             r.interval = quarter;
             r.remaining = 0;

@@ -18,8 +18,12 @@ public:
         startTimerHz (15);
     }
 
-    /** Lines the bar up with the grid: the width of one column and how many there are. */
-    void setLayout (float columnWidth, int numColumns) { cellW = columnWidth; cols = numColumns; repaint(); }
+    /** Lines the bar up with the grid: the width of one column, how many there are, and where column 0 is
+        (left of the bar when the grid is scrolled). */
+    void setLayout (float columnWidth, int numColumns, float column0X = 0.0f)
+    {
+        cellW = columnWidth; cols = numColumns; x0 = column0X; repaint();
+    }
     std::function<void()> onChanged;
 
     // For the headless test.
@@ -37,7 +41,7 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        auto bar = getLocalBounds().toFloat().withWidth (cellW * (float) cols);
+        auto bar = getLocalBounds().toFloat().withX (x0).withWidth (cellW * (float) cols);
         g.setColour (look::cellOff);
         g.fillRoundedRectangle (bar, 3.0f);
         const float xs = xOf (loopStart()), xe = xOf (loopEnd());
@@ -101,8 +105,8 @@ public:
     int loopEnd() const   { return proc.getEngine().getPatternLength(); }
 
 private:
-    float xOf (int col) const { return (float) col * cellW; }
-    double colAt (float x) const { return cellW > 0.0f ? (double) x / (double) cellW : 0.0; }
+    float xOf (int col) const { return x0 + (float) col * cellW; }
+    double colAt (float x) const { return cellW > 0.0f ? (double) (x - x0) / (double) cellW : 0.0; }
     void setLoop (int startCol, int width) { setEdges (startCol, startCol + width); }
     void setEdges (int s, int e)
     {
@@ -121,7 +125,7 @@ private:
     }
 
     SourceweaverProcessor& proc;
-    float cellW = 16.0f;
+    float cellW = 16.0f, x0 = 0.0f;
     int cols = 32;
     Handle drag = none, hover = none;
     int s0 = 0, e0 = 32, shownS = -1, shownE = -1;

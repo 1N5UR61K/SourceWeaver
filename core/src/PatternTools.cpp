@@ -89,7 +89,9 @@ void writeGrid (Pattern& p, const CellGrid& g)
         for (int c = 0; c < kNumSteps; ++c)
         {
             const auto& v = g[(size_t) cellIndex (r, c)];
-            if (Pattern::pack (p.get (r, c)) != Pattern::pack (v))
+            const auto now = p.get (r, c);
+            // Both words: the sub-step hits (and fine lengths) live in the second one.
+            if (Pattern::pack (now) != Pattern::pack (v) || Pattern::packExtra (now) != Pattern::packExtra (v))
                 p.set (r, c, v);
         }
 }
@@ -333,6 +335,16 @@ void mutateCells (CellGrid& g, const CellGrid& base, const Selection& sel, const
                 cell.pan         = clampPan (cell.pan + m.pan);
                 cell.pitch       = clampPitch (cell.pitch + m.pitch);
                 cell.probability = clamp01 (cell.probability + m.chance);
+                if (m.length != 0.0f)
+                    cell.length = std::clamp (std::round ((cell.length + m.length) * (float) kSubSteps) / (float) kSubSteps,
+                                              kMinCellLength, kMaxCellLength);
+                if (const int notches = (int) std::lround (m.timing); notches != 0)
+                {
+                    // Along the note-length list (longest first): a step on the grid starts from the Speed.
+                    const int from = cell.timing >= 0 ? cell.timing : quantizeIndex;
+                    const int to = std::clamp (from + notches, 0, getNumNoteLengths() - 1);
+                    cell.timing = to == quantizeIndex ? -1 : to;
+                }
                 continue;
             }
 

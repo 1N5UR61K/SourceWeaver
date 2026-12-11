@@ -7,8 +7,9 @@
 #include <functional>
 
 /** The step grid (32 x 32, or 32 rows x 64 columns when widened): drawing, lines, erasing, selecting,
-    moving, step lengths (drag a step's right edge) and per-cell editing. */
-class GridView : public juce::Component, private juce::Timer
+    moving, step lengths (drag a step's right edge) and per-cell editing. Scrolls sideways when its columns
+    don't fit; Ctrl + mouse wheel zooms. */
+class GridView : public juce::Component, private juce::Timer, private juce::ScrollBar::Listener
 {
 public:
     enum class Tool { draw, line, erase, select, move, timing, chance };
@@ -55,12 +56,30 @@ public:
 
     /** A new step as drawn now (default values plus the Variation). */
     src::CellValue makeNewCell (juce::Random&) const;
-    /** The length new steps get: one Grid unit (in columns, quarter steps). */
+    /** The length new steps get: one Grid unit (in columns, 1/24 steps). */
     float drawLength() const;
     /** Where a new step drawn at this column starts (on the Grid's lines when the Grid is whole columns). */
     int snapColumn (int col) const;
     /** True when the cell lies inside a longer step that starts to its left. */
     static bool coveredBy (const src::CellGrid&, int row, int col);
+    /** True when the point in time (in 24ths of a column) is inside a step or hit that starts before it. */
+    static bool coveredAt (const src::CellGrid&, int row, int pos);
+    /** The Grid size in 24ths of a column (a column is a 1/16: 1/16 = 24, 1/32 = 12, 1/8 = 48, 1/16T = 16). */
+    int  unit24() const;
+    /** Puts a new step of the Grid's size at `pos` (24ths of a column, on the Grid). False if there is no room. */
+    bool placeAt (src::CellGrid&, int row, int pos, const src::CellValue& fresh) const;
+
+    /** Zoom (Ctrl + mouse wheel): 1 = square cells. Columns never get narrower than the grid's room allows. */
+    void  setZoom (float z, float anchorX = 0.0f);
+    float getZoom() const { return zoom; }
+    void  setScrollX (float x);
+    float getScrollX() const { return scrollX; }
+    float getColumn0X() const { return origin.x; }
+    bool  isScrollable() const { return hbar.isVisible(); }
+    /** The zoom changed (the window may give the grid more room). */
+    std::function<void()> onZoomChanged;
+    /** Cell size or scroll position changed (the loop bar follows). */
+    std::function<void()> onLayoutChanged;
 
     /** Called with (row, column) under the mouse, or (-1, -1) when it leaves. */
     std::function<void (int, int)> onHover;
@@ -102,26 +121,34 @@ public:
     void mouseUp (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
 private:
+    void scrollBarMoved (juce::ScrollBar*, double newRangeStart) override;
+    juce::ScrollBar hbar { false };
+    float zoom = 1.0f, scrollX = 0.0f;
+    bool  inLayout = false;
     enum class Gesture { none, paint, erase, editAxes, setTiming, resetTiming, setChance, resetChance,
                          line, selectRect, editSelection, moveAll, moveRow, moveColumn, resizeLength, dragEnd, dragStart };
 
     void timerCallback() override;
     bool cellAt (juce::Point<float> p, int& row, int& col) const;
-    void placeCell (int row, int col, int quarter = -1);
-    void eraseAt (int row, int col, int quarter = -1);
-    /** Hits per step when the Grid is finer than the Speed (2 = halves, 4 = quarters), else 0. */
-    int  subStep() const;
-    /** The sub-step under the mouse in its cell, as a quarter (0-3), snapped to the Grid. */
-    int  quarterPosAt (juce::Point<float> p, int col) const;
-    static bool subSlotUsed (const src::CellValue&, int quarter);   // is that half / quarter of the step played?
-    void applyAlongSubLine (int r0, int c0, int q0, int r1, int c1, int q1);
+    /** A new step at `pos` (24ths of a column; -1 = on the Grid at this column), heard when stopped. */
+    void placeCell (int row, int col, int pos = -1);
+    void eraseAt (int row, int col, int pos = -1);
+    /** True when the Grid isn't whole columns (steps then start inside columns: sub-steps). */
+    bool subMode() const;
+    /** The Grid position under the point, in 24ths of a column (the start of the Grid step it is in). */
+    int  posAt (juce::Point<float> p) const;
+    int  snapPos (int pos) const;
+    static bool subSlotUsed (const src::CellValue&, int offset);   // does a hit (or the step) play at that 24th?
+    /** Draws (or erases) every Grid step between two positions, on the rows of the line between them. */
+    void applyAlongPositions (int r0, int p0, int r1, int p1);
     void applyAt (int row, int col);
     void applyAlongLine (int r0, int c0, int r1, int c1);
     int  pickTiming();
     void updateCursor();
-    void drawLinePreview (int row, int col, bool snap);
+    void drawLinePreview (int row, int pos, bool snap);
     void edit (const std::function<void (src::CellGrid&)>& change);   // one undo step
     void selectionChanged();
     void paintSelection (juce::Graphics&);
@@ -147,8 +174,8 @@ private:
     juce::Point<float> origin;
 
     Gesture gesture = Gesture::none;
-    int lastRow = -1, lastCol = -1, lastQuarter = 0;
-    int anchorRow = -1, anchorCol = -1;
+    int lastRow = -1, lastCol = -1, lastPos = 0;
+    int anchorRow = -1, anchorCol = -1, anchorPos = 0;
     int editRow = -1, editCol = -1;
     src::CellValue editStart;
     bool editPitchMode = false;

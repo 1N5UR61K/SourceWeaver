@@ -197,7 +197,7 @@ void RowList::paint (juce::Graphics& g)
         auto nameArea = area.withTrimmedLeft ((float) kLead + 26.0f);
         const auto role = proc.getDrumRole (row);
         const bool midiRow = proc.rowSendsMidi (row);
-        if ((! empty || midiRow) && role != src::DrumRole::none)
+        if (! empty && role != src::DrumRole::none)   // only on rows with a sample (empty MIDI rows stay clean)
         {
             // A small tag with the drum role the Drum generator will use (set by hand = brighter).
             static const char* tags[] = { "K", "S", "Cl", "CH", "OH", "Cy", "Rim", "Cb", "Sh", "LT", "MT", "HT", "Pc" };

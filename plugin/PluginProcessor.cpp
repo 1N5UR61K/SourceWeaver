@@ -809,7 +809,7 @@ juce::ValueTree SourceweaverProcessor::patternToTree (int p, const juce::File&)
             if (v.timing >= 0) cell.setProperty ("timing", src::getNoteLength (v.timing).name, nullptr);
             if (std::abs (v.length - 1.0f) > 1.0e-4f) cell.setProperty ("length", v.length, nullptr);
             if (v.slice >= 0) cell.setProperty ("slice", v.slice, nullptr);
-        if (v.hits != 0) cell.setProperty ("hits8", v.hits, nullptr);   // eighths of the step
+        if (v.hits != 0) cell.setProperty ("hits24", v.hits, nullptr);   // 24ths of the step
             t.appendChild (cell, nullptr);
         }
     return t;
@@ -841,13 +841,14 @@ juce::String SourceweaverProcessor::loadPatternTree (int p, const juce::ValueTre
         v.timing = cell.hasProperty ("timing") ? src::findNoteLength (cell.getProperty ("timing").toString().toRawUTF8()) : -1;
         v.length = cell.getProperty ("length", 1.0f);
         v.slice = cell.getProperty ("slice", -1);
-        if (cell.hasProperty ("hits8")) v.hits = juce::jlimit (0, 255, (int) cell.getProperty ("hits8"));
+        if (cell.hasProperty ("hits24")) v.hits = juce::jlimit (0, src::kAllHits, (int) cell.getProperty ("hits24"));
+        else if (cell.hasProperty ("hits8")) v.hits = src::hitsFromEighths (juce::jlimit (0, 255, (int) cell.getProperty ("hits8")));
         else
         {
-            // Saved by the first sub-step version: quarters of the step (quarter q = eighth 2q).
+            // Saved by the first sub-step version: quarters of the step (quarter q = 24th 6q).
             const int quarters = juce::jlimit (0, 15, (int) cell.getProperty ("hits", 0));
             v.hits = 0;
-            for (int q = 0; q < 4; ++q) if ((quarters >> q) & 1) v.hits |= 1 << (2 * q);
+            for (int q = 0; q < 4; ++q) if ((quarters >> q) & 1) v.hits |= 1 << (6 * q);
         }
         grid[(size_t) src::cellIndex (r, c)] = v;
     }
@@ -890,7 +891,7 @@ juce::ValueTree SourceweaverProcessor::projectToTree (const juce::File& savedAs)
     t.setProperty ("syncToHost", engine.getSyncToHost(), nullptr);
     t.setProperty ("sliceToGrid", (int) sliceToGrid, nullptr);
     if (gridColumns != src::kDefaultSteps) t.setProperty ("gridColumns", gridColumns, nullptr);
-    t.setProperty ("drawGrid", src::getNoteLength (drawGridIndex).name, nullptr);
+    t.setProperty ("gridSize", src::getNoteLength (drawGridIndex).name, nullptr);   // at Speed 1x (1/16 = one column)
     {
         juce::StringArray mutes, solos;
         for (int r = 0; r < src::kNumRows; ++r)
@@ -919,11 +920,12 @@ juce::String SourceweaverProcessor::loadProjectTree (const juce::ValueTree& t, c
     engine.setSyncToHost ((bool) t.getProperty ("syncToHost", true));
     sliceToGrid = (SliceToGrid) juce::jlimit (0, 3, (int) t.getProperty ("sliceToGrid", 0));
     loadMappings (t.getChildWithName ("MidiMap"));   // a project without mappings keeps the current ones
-    gridColumns = src::kDefaultSteps;   // the 64-step grid is gone: older 64-step projects open at 32 (later steps kept, unplayed)
+    gridColumns = (int) t.getProperty ("gridColumns", src::kDefaultSteps) > src::kDefaultSteps ? src::kNumSteps : src::kDefaultSteps;
     src::setGridColumns (gridColumns);
+    const int oldDrawGrid = src::findNoteLength (t.getProperty ("drawGrid", "").toString().toRawUTF8());
     {
-        const int dg = src::findNoteLength (t.getProperty ("drawGrid", "").toString().toRawUTF8());
-        drawGridIndex = dg >= 0 ? dg : -1;   // -1: set from the first pattern's speed below
+        const int dg = src::findNoteLength (t.getProperty ("gridSize", "").toString().toRawUTF8());
+        drawGridIndex = dg >= 0 ? dg : -1;   // -1: older projects, converted below
         juce::StringArray mutes, solos;
         mutes.addTokens (t.getProperty ("mutedRows", "").toString(), ",", "");
         solos.addTokens (t.getProperty ("soloedRows", "").toString(), ",", "");
@@ -952,7 +954,18 @@ juce::String SourceweaverProcessor::loadProjectTree (const juce::ValueTree& t, c
 
     loadRecursive (t.getChildWithName ("Recursive"));
     engine.selectPattern ((int) t.getProperty ("selectedPattern", 0));
-    if (drawGridIndex < 0) drawGridIndex = engine.getQuantizeIndex();   // older projects: the grid matches the speed
+    if (drawGridIndex < 0)
+    {
+        // Older projects measured the Grid against the Speed; now it is measured at Speed 1x (1/16 = one column).
+        // Keep the same number of columns per drawn step.
+        drawGridIndex = src::getDefaultQuantizeIndex();
+        if (oldDrawGrid >= 0)
+        {
+            const double cols = src::getNoteLength (oldDrawGrid).beats / src::getNoteLength (engine.getQuantizeIndex()).beats;
+            for (int i = 0; i < src::getNumNoteLengths(); ++i)
+                if (std::abs (src::getNoteLength (i).beats - cols * 0.25) < 1.0e-6) drawGridIndex = i;
+        }
+    }
     history.setPattern (engine.getPattern());
     sendChangeMessage();
     return {};
@@ -1045,17 +1058,20 @@ juce::String SourceweaverProcessor::loadLastState()
 //==============================================================================
 double SourceweaverProcessor::drawGridColumns() const
 {
-    return src::getNoteLength (drawGridIndex).beats / src::getNoteLength (engine.getQuantizeIndex()).beats;
+    // The Grid is measured at Speed 1x, where a column is a 1/16: the Speed never changes what is drawn.
+    return src::getNoteLength (drawGridIndex).beats / 0.25;
 }
 
 void SourceweaverProcessor::setGridColumns (int columns)
 {
-    juce::ignoreUnused (columns);
-    gridColumns = src::kDefaultSteps;   // always 32 now (the 64-step grid was discarded)
+    gridColumns = columns > src::kDefaultSteps ? src::kNumSteps : src::kDefaultSteps;   // 32 or 64 columns
     src::setGridColumns (gridColumns);
     // Back to 32: patterns that were longer end at the edge again (their steps are kept).
     for (int p = 0; p < src::kNumPatterns; ++p)
+    {
         if (engine.getPatternLength (p) > gridColumns) engine.setPatternLength (p, gridColumns);
+        engine.setLoopStart (p, engine.getLoopStart (p));
+    }
     sendChangeMessage();
 }
 

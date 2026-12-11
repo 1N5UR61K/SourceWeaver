@@ -8,6 +8,8 @@ using src::kNumRows;
 namespace
 {
 constexpr int kGuideArea = 8;   // the guide splits the 32 x 32 grid into 4 x 4 areas of 8 x 8
+constexpr int kSub = src::kSubSteps;   // positions are counted in 24ths of a column
+constexpr int kBarH = 12;              // the sideways scroll bar under the grid (when it scrolls)
 
 bool inGrid (int r, int c) { return r >= 0 && r < kNumRows && c >= 0 && c < src::gridColumns(); }
 src::CellValue& cellOf (src::CellGrid& g, int r, int c) { return g[(size_t) src::cellIndex (r, c)]; }
@@ -19,6 +21,11 @@ GridView::GridView (SourceweaverProcessor& p)
     setOpaque (true);
     setWantsKeyboardFocus (false);
     updateCursor();
+    hbar.setAutoHide (false);
+    hbar.addListener (this);
+    hbar.setColour (juce::ScrollBar::thumbColourId, look::accent.withAlpha (0.55f));
+    hbar.setColour (juce::ScrollBar::trackColourId, look::cellOff);
+    addChildComponent (hbar);
     startTimerHz (30);
 }
 
@@ -26,12 +33,75 @@ int GridView::getColumns() const { return proc.getGridColumns(); }
 
 void GridView::resized()
 {
-    // Square cells when there is room; with 64 columns in a narrow window they get narrower.
+    // Square cells at zoom 1, never narrower than the room the grid has (it fills it). When the columns
+    // don't fit (64 steps, zoomed in, or Recursive beside it), the grid scrolls sideways.
+    if (inLayout) return;
+    const juce::ScopedValueSetter<bool> busy (inLayout, true);
     const int cols = getColumns();
-    cellH = std::floor ((float) getHeight() / (float) kNumRows);
-    cellW = juce::jmin (cellH, std::floor ((float) getWidth() / (float) cols));
+    const float width = (float) getWidth();
+    auto layout = [&] (float height)
+    {
+        cellH = std::floor (height / (float) kNumRows);
+        cellW = juce::jmax (4.0f, std::floor (juce::jmax (cellH * zoom, std::floor (width / (float) cols))));
+    };
+    float height = (float) getHeight();
+    layout (height);
+    const bool scrolls = cellW * (float) cols > width + 0.5f;
+    if (scrolls) { height -= (float) kBarH; layout (height); }
     const float usedW = cellW * (float) cols, usedH = cellH * (float) kNumRows;
-    origin = { 0.0f, std::floor (((float) getHeight() - usedH) * 0.5f) };   // left edge next to the row names
+    scrollX = juce::jlimit (0.0f, juce::jmax (0.0f, usedW - width), scrollX);
+    origin = { -scrollX, std::floor ((height - usedH) * 0.5f) };   // left edge next to the row names
+    hbar.setVisible (scrolls);
+    if (scrolls)
+    {
+        hbar.setBounds (0, (int) (origin.y + usedH) + 2, getWidth(), kBarH - 3);
+        hbar.setRangeLimits (0.0, (double) usedW, juce::dontSendNotification);
+        hbar.setCurrentRange ((double) scrollX, (double) width, juce::dontSendNotification);
+    }
+    if (onLayoutChanged) onLayoutChanged();
+}
+
+void GridView::setScrollX (float x)
+{
+    const float usedW = cellW * (float) getColumns();
+    const float s = juce::jlimit (0.0f, juce::jmax (0.0f, usedW - (float) getWidth()), x);
+    if (std::abs (s - scrollX) < 0.01f) return;
+    scrollX = s;
+    origin.x = -scrollX;
+    hbar.setCurrentRange ((double) scrollX, (double) getWidth(), juce::dontSendNotification);
+    if (onLayoutChanged) onLayoutChanged();
+    repaint();
+}
+
+void GridView::scrollBarMoved (juce::ScrollBar*, double newRangeStart) { setScrollX ((float) newRangeStart); }
+
+void GridView::setZoom (float z, float anchorX)
+{
+    // Keep the column under the mouse where it is.
+    const float col = (anchorX + scrollX) / juce::jmax (1.0f, cellW);
+    zoom = juce::jlimit (0.25f, 6.0f, z);
+    if (onZoomChanged) onZoomChanged();   // the window may give the grid more (or less) room
+    resized();
+    setScrollX (col * cellW - anchorX);
+    repaint();
+}
+
+void GridView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
+{
+    if (e.mods.isCtrlDown() || e.mods.isCommandDown())
+    {
+        const float d = w.deltaY != 0.0f ? w.deltaY : w.deltaX;
+        if (d != 0.0f) setZoom (zoom * (d > 0.0f ? 1.15f : 1.0f / 1.15f), e.position.x);
+        return;
+    }
+    if (hbar.isVisible())
+    {
+        // The wheel scrolls the grid sideways (a sideways wheel or trackpad swipe too).
+        const float d = std::abs (w.deltaX) > std::abs (w.deltaY) ? -w.deltaX : w.deltaY;
+        setScrollX (scrollX - d * cellW * 8.0f);
+        return;
+    }
+    juce::Component::mouseWheelMove (e, w);
 }
 
 juce::Rectangle<int> GridView::getCellBounds (int row, int col) const
@@ -62,13 +132,14 @@ bool GridView::lengthEdgeAt (juce::Point<float> p, int& row, int& col) const
         if (! v.active) continue;
         const int mask = src::hitMask (v);
         int lastQ = 0;
-        for (int q = 0; q < src::kSubSteps; ++q) if ((mask >> q) & 1) lastQ = q;
-        const float startCols = (float) c + (float) lastQ / (float) src::kSubSteps;   // sub-steps: the last hit's end is the edge
+        for (int q = 0; q < kSub; ++q) if ((mask >> q) & 1) lastQ = q;
+        const float startCols = (float) c + (float) lastQ / (float) kSub;   // sub-steps: the last hit's end is the edge
         const float end = origin.x + (startCols + v.length) * cellW - 1.0f;
-        if (subStep() > 0 && under == c && tool == Tool::draw)
+        if (subMode() && under == c && tool == Tool::draw)
         {
-            // Drawing sub-steps: an empty half (or quarter) of the cell is for a new hit, not for the edge.
-            if (! subSlotUsed (v, quarterPosAt (p, c))) return false;
+            // Drawing sub-steps: an empty part of the cell is for a new hit, not for the edge.
+            const int pos = posAt (p);
+            if (pos / kSub == c && ! subSlotUsed (v, pos % kSub)) return false;
         }
         if (std::abs (p.x - end) <= grab && p.x > origin.x + startCols * cellW + cellW * 0.25f) { col = c; return true; }
         return false;   // another step is in the way
@@ -152,14 +223,15 @@ void GridView::paint (juce::Graphics& g)
                 const auto colour = look::cellColour (c, midiRow);
                 if (const int hitBits = src::hitMask (c); hitBits != 0)
                 {
-                    // Sub-steps: each hit is its own block, on its half / quarter / eighth of the cell.
-                    const float subW = juce::jmax (2.0f, cellW * juce::jmin (1.0f, c.length) - gap);
-                    for (int q = 0; q < src::kSubSteps; ++q)
+                    // Sub-steps: each hit is its own block, where it starts in the cell and as long as it lasts
+                    // (it may reach into the next cells).
+                    const float subW = juce::jmax (2.0f, cellW * c.length - gap);
+                    for (int q = 0; q < kSub; ++q)
                     {
                         if (((hitBits >> q) & 1) == 0) continue;
-                        const float hx = x + (float) q * cellW / (float) src::kSubSteps;
+                        const float hx = x + (float) q * cellW / (float) kSub;
                         g.setColour (colour);
-                        g.fillRect (hx, y, juce::jmax (1.0f, juce::jmin (subW, x + innerW - hx)), innerH);
+                        g.fillRect (hx, y, juce::jmax (1.0f, juce::jmin (subW, origin.x + usedW - gap - hx)), innerH);
                     }
                     if (c.probability < 0.995f)
                     {
@@ -407,146 +479,173 @@ src::CellValue GridView::makeNewCell (juce::Random& rnd) const
 
 float GridView::drawLength() const
 {
-    // New steps are one Grid unit long, in eighth columns.
-    const double unit = proc.drawGridColumns();
-    return juce::jlimit (src::kMinCellLength, src::kMaxCellLength, (float) (std::round (unit * 8.0) / 8.0));
+    // New steps are one Grid unit long (in 24ths of a column).
+    return juce::jlimit (src::kMinCellLength, src::kMaxCellLength, (float) unit24() / (float) kSub);
+}
+
+int GridView::unit24() const
+{
+    return juce::jlimit (1, 16 * kSub, (int) std::lround (proc.drawGridColumns() * (double) kSub));
+}
+
+bool GridView::subMode() const { return unit24() % kSub != 0; }
+
+int GridView::snapPos (int pos) const
+{
+    const int u = unit24();
+    return juce::jmax (0, pos) / u * u;
+}
+
+int GridView::posAt (juce::Point<float> p) const
+{
+    const int maxPos = getColumns() * kSub - 1;
+    const int raw = juce::jlimit (0, maxPos, (int) std::floor ((p.x - origin.x) / cellW * (float) kSub));
+    return snapPos (raw);
 }
 
 int GridView::snapColumn (int col) const
 {
-    // A Grid of whole columns (1/8 at Speed 1/16 = 2): new steps start on its lines.
-    const double unit = proc.drawGridColumns();
-    const int whole = (int) std::lround (unit);
-    if (whole >= 2 && std::abs (unit - (double) whole) < 1.0e-6) return (col / whole) * whole;
+    // A Grid of whole columns (1/8 = 2): new steps start on its lines.
+    const int u = unit24();
+    if (u % kSub == 0 && u > kSub) return (col * kSub) / u * u / kSub;
     return col;
 }
 
-bool GridView::coveredBy (const src::CellGrid& g, int row, int col)
+bool GridView::coveredAt (const src::CellGrid& g, int row, int pos)
 {
-    // Is this cell inside a longer step that starts to its left?
-    for (int c = col - 1; c >= juce::jmax (0, col - 16); --c)
+    // Any step (or sub-step hit) in this row that starts before `pos` and is still sounding there.
+    const int col = pos / kSub;
+    for (int c = col; c >= juce::jmax (0, col - 16); --c)
     {
         const auto& v = g[(size_t) src::cellIndex (row, c)];
-        if (v.active) return (float) c + v.length > (float) col + 1.0e-3f;
+        if (! v.active) continue;
+        const int len = juce::jmax (1, (int) std::lround (v.length * (float) kSub));
+        const int mask = src::hitMask (v);
+        for (int q = 0; q < kSub; ++q)
+        {
+            if (mask != 0 ? ((mask >> q) & 1) == 0 : q != 0) continue;
+            const int s = c * kSub + q;
+            if (s < pos && s + len > pos) return true;
+        }
     }
     return false;
 }
 
-int GridView::subStep() const
-{
-    // Grid 1/32 at Speed 1/16 = halves, 1/64 = quarters; Grid 1/32 at Speed 1/4 = eighths (triplets stay whole steps).
-    const double unit = proc.drawGridColumns();
-    if (std::abs (unit - 0.5) < 1.0e-6) return 2;
-    if (std::abs (unit - 0.25) < 1.0e-6) return 4;
-    if (std::abs (unit - 0.125) < 1.0e-6) return 8;
-    return 0;
-}
+bool GridView::coveredBy (const src::CellGrid& g, int row, int col) { return coveredAt (g, row, col * kSub); }
 
-bool GridView::subSlotUsed (const src::CellValue& v, int quarter)
+bool GridView::subSlotUsed (const src::CellValue& v, int offset)
 {
-    if (! v.active) return false;
+    if (! v.active || offset < 0) return false;
     const int mask = src::hitMask (v);
-    return mask != 0 ? ((mask >> quarter) & 1) != 0 : (float) quarter / (float) src::kSubSteps < v.length - 1.0e-3f;
+    return mask != 0 ? ((mask >> offset) & 1) != 0 : (float) offset / (float) kSub < v.length - 1.0e-3f;
 }
 
-int GridView::quarterPosAt (juce::Point<float> p, int col) const
+bool GridView::placeAt (src::CellGrid& g, int row, int pos, const src::CellValue& fresh) const
 {
-    const int sub = subStep();
-    if (sub == 0) return 0;
-    const float frac = (p.x - origin.x) / cellW - (float) col;
-    return juce::jlimit (0, sub - 1, (int) std::floor (frac * (float) sub)) * (src::kSubSteps / sub);
-}
-
-void GridView::applyAlongSubLine (int r0, int c0, int q0, int r1, int c1, int q1)
-{
-    // Every half / quarter / eighth between the two points, in each cell the line passes through.
-    const int sub = subStep();
-    const int stepQ = src::kSubSteps / juce::jmax (1, sub);
-    const int p0 = c0 * src::kSubSteps + q0, p1 = c1 * src::kSubSteps + q1;
-    const int lo = juce::jmin (p0, p1), hi = juce::jmax (p0, p1);
-    for (const auto& [r, c] : src::lineCells (r0, c0, r1, c1))
-        for (int q = 0; q < src::kSubSteps; q += stepQ)
-        {
-            const int pos = c * src::kSubSteps + q;
-            if (pos < lo || pos > hi) continue;
-            if (gesture == Gesture::paint) placeCell (r, c, q);
-            else if (gesture == Gesture::erase) eraseAt (r, c, q);
-        }
-}
-
-void GridView::placeCell (int row, int col, int quarter)
-{
-    col = snapColumn (col);
-    const int sub = subStep();
-    auto existing = pat().get (row, col);
-    if (sub > 0)
+    const int col = pos / kSub, off = pos % kSub;
+    if (! inGrid (row, col)) return false;
+    auto& cell = cellOf (g, row, col);
+    const float len = drawLength();
+    if (off == 0 && ! subMode())
     {
-        // Grid finer than the Speed: a hit on one half / quarter of the step.
-        const int q = juce::jlimit (0, src::kSubSteps - 1, quarter < 0 ? 0 : quarter);
-        const float subLen = drawLength();
-        if (existing.active)
-        {
-            int mask = src::hitMask (existing);
-            // An older short step (no sub-steps) is the same as a hit on the first part.
-            if (mask == 0 && existing.timing < 0 && existing.length <= subLen + 1.0e-3f) mask = 1;
-            if (mask == 0 || ((mask >> q) & 1) != 0) return;   // a whole step, or this part is already played
-            src::setHitMask (existing, mask | (1 << q));
-            existing.length = juce::jmin (existing.length, subLen);
-            pat().set (row, col, existing);
-        }
-        else
-        {
-            if (coveredBy (src::readGrid (pat()), row, col)) return;
-            auto c = makeNewCell (random);
-            src::setHitMask (c, 1 << q);
-            pat().set (row, col, c);
-            existing = c;
-        }
+        // Whole columns: a normal step, one Grid unit long.
+        if (cell.active || coveredAt (g, row, pos)) return false;
         if (mono)
             for (int r = 0; r < kNumRows; ++r)
-            {
-                if (r == row) continue;
-                auto o = pat().get (r, col);
-                if (! o.active) continue;
-                const int m = src::hitMask (o);
-                if (m == 0) { pat().set (r, col, {}); continue; }
-                if (((m >> q) & 1) == 0) continue;
-                src::setHitMask (o, m & ~(1 << q));
-                pat().set (r, col, src::hitMask (o) == 0 ? src::CellValue {} : o);
-            }
-        if (! proc.getEngine().isPlaying() && (! proc.isSlotEmpty (row) || proc.rowSendsMidi (row)))
-            proc.getEngine().audition (row, existing.volume, existing.pan, existing.pitch);
-        return;
+                if (r != row) cellOf (g, r, col) = {};
+        cell = fresh;
+        cell.length = len;
+        return true;
     }
-    if (existing.active) return;
-    if (coveredBy (src::readGrid (pat()), row, col)) return;   // already part of a longer step
-
-    // Mono: only one step per column, so drawing a new one removes the others in that column.
+    // Off the column lines (or smaller than a column): a hit inside the column, one Grid unit long.
+    if (coveredAt (g, row, pos)) return false;
+    if (cell.active)
+    {
+        int mask = src::hitMask (cell);
+        if (mask == 0)
+        {
+            // A step at the column's start that is no longer than the Grid is the same as a hit there.
+            if (cell.timing >= 0 || cell.length > len + 1.0e-3f) return false;
+            mask = 1;
+        }
+        if (((mask >> off) & 1) != 0) return false;
+        src::setHitMask (cell, mask | (1 << off));
+        cell.length = juce::jmin (cell.length, len);   // the hits of one cell share their length
+    }
+    else
+    {
+        cell = fresh;
+        cell.length = len;
+        src::setHitMask (cell, 1 << off);
+    }
     if (mono)
         for (int r = 0; r < kNumRows; ++r)
-            if (r != row) pat().set (r, col, {});
-
-    const auto c = makeNewCell (random);
-    pat().set (row, col, c);
-
-    // Let you hear what you just placed when the sequencer is stopped.
-    if (! proc.getEngine().isPlaying() && (! proc.isSlotEmpty (row) || proc.rowSendsMidi (row)))
-        proc.getEngine().audition (row, c.volume, c.pan, c.pitch);
+        {
+            if (r == row) continue;
+            auto& o = cellOf (g, r, col);
+            if (! o.active) continue;
+            const int m = src::hitMask (o);
+            if (m == 0) { o = {}; continue; }
+            src::setHitMask (o, m & ~(1 << off));
+            if (src::hitMask (o) == 0) o = {};
+        }
+    return true;
 }
 
-void GridView::eraseAt (int row, int col, int quarter)
+void GridView::applyAlongPositions (int r0, int p0, int r1, int p1)
+{
+    // Every Grid step between the two positions, on the rows of the line between them.
+    const int u = unit24();
+    const int lo = juce::jmin (p0, p1), hi = juce::jmax (p0, p1);
+    const auto cells = src::lineCells (r0, p0 / kSub, r1, p1 / kSub);
+    if (gesture == Gesture::erase)
+    {
+        for (const auto& [r, c] : cells)
+            for (int pos = (c * kSub + u - 1) / u * u; pos < (c + 1) * kSub; pos += u)
+                if (pos >= lo && pos <= hi) eraseAt (r, c, pos);
+        return;
+    }
+    auto g = src::readGrid (pat());
+    int heardRow = -1;
+    src::CellValue heard;
+    for (const auto& [r, c] : cells)
+        for (int pos = (c * kSub + u - 1) / u * u; pos < (c + 1) * kSub; pos += u)
+            if (pos >= lo && pos <= hi && placeAt (g, r, pos, makeNewCell (random)))
+            {
+                heardRow = r;
+                heard = cellOf (g, r, pos / kSub);
+            }
+    if (heardRow < 0) return;
+    src::writeGrid (pat(), g);
+    // Let you hear what you just placed when the sequencer is stopped.
+    if (! proc.getEngine().isPlaying() && (! proc.isSlotEmpty (heardRow) || proc.rowSendsMidi (heardRow)))
+        proc.getEngine().audition (heardRow, heard.volume, heard.pan, heard.pitch);
+}
+
+void GridView::placeCell (int row, int col, int pos)
+{
+    if (pos < 0) pos = snapPos (col * kSub);
+    const auto saved = gesture;
+    gesture = Gesture::paint;
+    applyAlongPositions (row, pos, row, pos);
+    gesture = saved;
+}
+
+void GridView::eraseAt (int row, int col, int pos)
 {
     const int size = tool == Tool::erase ? eraserSize : 1;
-    if (size == 1 && quarter >= 0 && subStep() > 0 && inGrid (row, col))
+    if (size == 1 && pos >= 0 && subMode())
     {
-        // Sub-steps: erase just that half / quarter (the step goes when its last hit does).
+        // Sub-steps: erase just that Grid step (the cell goes when its last hit does).
+        col = pos / kSub;
+        if (! inGrid (row, col)) return;
         auto v = pat().get (row, col);
         const int m = src::hitMask (v);
         if (v.active && m != 0)
         {
-            const int span = src::kSubSteps / subStep();
+            const int off = pos % kSub;
             int clearBits = 0;
-            for (int q = quarter; q < quarter + span && q < src::kSubSteps; ++q) clearBits |= 1 << q;
+            for (int q = off; q < off + unit24() && q < kSub; ++q) clearBits |= 1 << q;
             src::setHitMask (v, m & ~clearBits);
             pat().set (row, col, src::hitMask (v) == 0 ? src::CellValue {} : v);
             return;
@@ -558,7 +657,6 @@ void GridView::eraseAt (int row, int col, int quarter)
             if (inGrid (r, c))
                 pat().set (r, c, {});
 }
-
 int GridView::pickTiming()
 {
     if (timingChoice >= -1) return timingChoice;
@@ -595,8 +693,9 @@ void GridView::applyAlongLine (int r0, int c0, int r1, int c1)
         applyAt (r, c);
 }
 
-void GridView::drawLinePreview (int row, int col, bool snap)
+void GridView::drawLinePreview (int row, int pos, bool snap)
 {
+    int col = pos / kSub;
     // Shift snaps to a straight horizontal, vertical or 45-degree line.
     if (snap)
     {
@@ -609,20 +708,18 @@ void GridView::drawLinePreview (int row, int col, bool snap)
             row = anchorRow + (dr < 0 ? -d : d);
             col = anchorCol + (dc < 0 ? -d : d);
         }
+        if (col != pos / kSub) pos = snapPos (juce::jlimit (0, getColumns() - 1, col) * kSub);
     }
 
     // Redraw from the saved grid every time, with the same random numbers, so the line just follows the mouse.
     auto g = baseGrid;
     juce::Random rnd (lineSeed);
-    for (const auto& [r, c] : src::lineCells (anchorRow, anchorCol, row, col))
-    {
-        if (! inGrid (r, c)) continue;
-        const auto fresh = makeNewCell (rnd);
-        if (cellOf (g, r, c).active || coveredBy (g, r, c)) continue;
-        if (mono)
-            for (int rr = 0; rr < kNumRows; ++rr) cellOf (g, rr, c) = {};
-        cellOf (g, r, c) = fresh;
-    }
+    // One step per Grid unit along the line (each the Grid's size), on the row the line is at there.
+    const int u = unit24();
+    const int lo = juce::jmin (anchorPos, pos), hi = juce::jmax (anchorPos, pos);
+    for (const auto& [r, c] : src::lineCells (anchorRow, anchorPos / kSub, row, pos / kSub))
+        for (int p = (c * kSub + u - 1) / u * u; p < (c + 1) * kSub; p += u)
+            if (p >= lo && p <= hi) placeAt (g, r, p, makeNewCell (rnd));
     src::writeGrid (pat(), g);
 }
 
@@ -840,7 +937,7 @@ void GridView::mouseDown (const juce::MouseEvent& e)
     history.begin();
     lastRow = anchorRow = row;
     lastCol = anchorCol = col;
-    lastQuarter = quarterPosAt (e.position, col);
+    lastPos = anchorPos = posAt (e.position);
     editAnchor = e.position;
     const bool ctrl = e.mods.isCtrlDown() || e.mods.isCommandDown();
 
@@ -912,14 +1009,15 @@ void GridView::mouseDown (const juce::MouseEvent& e)
     else if (e.mods.isPopupMenu() || tool == Tool::erase)
     {
         gesture = Gesture::erase;
-        eraseAt (row, col, lastQuarter);
+        if (subMode()) eraseAt (row, col, lastPos);
+        else applyAlongLine (row, col, row, col);
     }
     else if (tool == Tool::line)
     {
         gesture = Gesture::line;
         baseGrid = src::readGrid (pat());
         lineSeed = random.nextInt64();
-        drawLinePreview (row, col, false);
+        drawLinePreview (row, lastPos, false);
     }
     else if (e.mods.isAltDown())
     {
@@ -928,18 +1026,18 @@ void GridView::mouseDown (const juce::MouseEvent& e)
         history.commit();   // the settings pop-up records its own undo step
         if (onCellDialog) onCellDialog (row, col, getCellBounds (row, col));
     }
-    else if (pat().get (row, col).active && (subStep() == 0 || subSlotUsed (pat().get (row, col), lastQuarter)))
+    else if (subMode() ? subSlotUsed (pat().get (row, lastPos / kSub), lastPos % kSub) : pat().get (row, col).active)
     {
         // Drag a step: up/down = volume, left/right = pan; Ctrl + drag = pitch.
         gesture = Gesture::editAxes;
-        editRow = row; editCol = col;
-        editStart = pat().get (row, col);
+        editRow = row; editCol = subMode() ? lastPos / kSub : col;
+        editStart = pat().get (editRow, editCol);
         editPitchMode = ctrl;
     }
     else
     {
         gesture = Gesture::paint;
-        placeCell (row, col, lastQuarter);
+        applyAlongPositions (row, lastPos, row, lastPos);
     }
 
     repaint();
@@ -1012,9 +1110,9 @@ void GridView::mouseDrag (const juce::MouseEvent& e)
 
         case Gesture::resizeLength:
         {
-            // Snaps to the Grid (Shift = eighth-column steps); the whole move is recomputed from where the drag started.
+            // Snaps to the Grid (Shift = the finest steps); the whole move is recomputed from where the drag started.
             const float rawDelta = (e.position.x - editAnchor.x) / cellW;
-            const float unit = e.mods.isShiftDown() ? 0.125f : juce::jmax (0.125f, (float) proc.drawGridColumns());
+            const float unit = e.mods.isShiftDown() ? 1.0f / (float) kSub : (float) unit24() / (float) kSub;
             auto g = baseGrid;
             const bool together = selection.get (editRow, editCol);
             auto stretch = [&] (int r, int c)
@@ -1022,7 +1120,7 @@ void GridView::mouseDrag (const juce::MouseEvent& e)
                 auto& v = cellOf (g, r, c);
                 if (! v.active) return;
                 const float snapped = std::round ((v.length + rawDelta) / unit) * unit;
-                v.length = juce::jlimit (src::kMinCellLength, src::kMaxCellLength, std::round (snapped * 8.0f) / 8.0f);
+                v.length = juce::jlimit (src::kMinCellLength, src::kMaxCellLength, std::round (snapped * (float) kSub) / (float) kSub);
             };
             if (together)
             {
@@ -1062,7 +1160,7 @@ void GridView::mouseDrag (const juce::MouseEvent& e)
         }
 
         case Gesture::line:
-            drawLinePreview (row, col, e.mods.isShiftDown());
+            drawLinePreview (row, posAt (e.position), e.mods.isShiftDown());
             lastRow = row; lastCol = col;
             break;
 
@@ -1101,15 +1199,16 @@ void GridView::mouseDrag (const juce::MouseEvent& e)
 
         default:
         {
-            const int q = quarterPosAt (e.position, col);
-            if (subStep() > 0 && (gesture == Gesture::paint || gesture == Gesture::erase))
+            // Drawing (and erasing sub-steps) follows the Grid: one step per Grid unit along the way.
+            const int q = posAt (e.position);
+            if (gesture == Gesture::paint || (gesture == Gesture::erase && subMode()))
             {
-                if (row != lastRow || col != lastCol || q != lastQuarter)
-                    applyAlongSubLine (lastRow, lastCol, lastQuarter, row, col, q);
+                if (row != lastRow || q != lastPos)
+                    applyAlongPositions (lastRow, lastPos, row, q);
             }
             else if (row != lastRow || col != lastCol)
                 applyAlongLine (lastRow, lastCol, row, col);
-            lastRow = row; lastCol = col; lastQuarter = q;
+            lastRow = row; lastCol = col; lastPos = q;
             hoverRow = row; hoverCol = col;
             if (onHover) onHover (row, col);
             break;

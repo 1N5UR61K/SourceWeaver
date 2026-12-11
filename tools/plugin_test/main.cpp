@@ -994,20 +994,46 @@ int main (int argc, char** argv)
             png.writeImageToStream (img, os);
         };
         snap ("window_wide.png");
-        // The 64-step grid is gone: asking for it keeps 32, and a project saved with 64 opens at 32.
+        // The 64-step grid: asked for (the plus / Steps past 32), it fills its room and scrolls sideways when needed.
         proc.setGridColumns (64);
         se.resized();
-        check (proc.getGridColumns() == 32 && grid.getColumns() == 32, "grid: always 32 columns (the 64-step grid was discarded)");
+        check (proc.getGridColumns() == 64 && grid.getColumns() == 64, "grid: 64 columns when widened");
         const auto f = out.getChildFile ("wide.srcproj");
         {
-            auto tree = proc.projectToTree (f);
-            tree.setProperty ("gridColumns", 64, nullptr);   // as an older 64-step project
-            proc.saveToFile (tree, f);
+            eng.setPatternLength (48);
+            proc.saveToFile (proc.projectToTree (f), f);
             proc.newProject();
+            const bool back = proc.getGridColumns() == 32;
             proc.loadFile (f);
-            check (proc.getGridColumns() == 32 && eng.getPatternLength() <= 32, "grid: an older 64-step project opens at 32");
-        }
-        // Step lengths: saved, and randomised by Mutate.
+            check (back && proc.getGridColumns() == 64 && eng.getPatternLength() == 48, "grid: a 64-step project opens at 64 (a new one at 32)");
+            proc.setGridColumns (32);
+            se.resized();
+            check (eng.getPatternLength() == 32, "grid: back to 32 ends longer patterns at 32");
+            se.getLengthBoxForTest().setValue (40);
+            check (proc.getGridColumns() == 64 && eng.getPatternLength() == 40, "grid: Steps past 32 widens it to 64");
+            // Zoom (Ctrl + wheel) and sideways scrolling; the loop bar follows the scroll.
+            const float w0 = grid.getCellWidth();
+            const auto mid = grid.getLocalBounds().getCentre().toFloat();
+            const auto now = juce::Time::getCurrentTime();
+            juce::MouseEvent we (juce::Desktop::getInstance().getMainMouseSource(), mid, juce::ModifierKeys (juce::ModifierKeys::ctrlModifier),
+                                 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &grid, &grid, now, mid, now, 0, false);
+            juce::MouseWheelDetails wheel { 0.0f, 0.5f, false, false, false };
+            for (int k = 0; k < 6; ++k) grid.mouseWheelMove (we, wheel);
+            const bool zoomed = grid.getCellWidth() > w0 * 1.5f && grid.isScrollable();
+            grid.setScrollX (200.0f);
+            auto& lb = se.getLoopBar();
+            const float endX = grid.getColumn0X() + grid.getCellWidth() * (float) eng.getPatternLength()
+                               + (float) (grid.getX() - lb.getX());
+            check (zoomed && std::abs (grid.getColumn0X() + 200.0f) < 0.5f
+                       && lb.handleAt ({ endX, 5.0f }, false) == LoopBar::end,
+                   "grid: Ctrl + wheel zooms in, the grid scrolls sideways and the loop bar follows it ("
+                       + juce::String (w0) + " -> " + juce::String (grid.getCellWidth()) + " px)");
+            snap ("window_64_zoomed.png");
+            grid.setZoom (1.0f);
+            grid.setScrollX (0.0f);
+            proc.setGridColumns (32);
+            se.resized();
+        }        // Step lengths: saved, and randomised by Mutate.
         proc.newProject();
         src::CellValue lv { true, 0.8f };
         lv.length = 2.75f;
@@ -1442,12 +1468,12 @@ int main (int argc, char** argv)
             juce::FileOutputStream os (pf);
             png.writeImageToStream (img, os);
         }
-        ed->setSize (1270, 800);   // the smallest window: the grid comes first, Recursive steps aside
+        ed->setSize (1270, 800);   // the smallest window: Recursive stays beside the grid, which scrolls sideways
         {
             const int natural = GridView::widthFor (se.getGrid().getHeight(), 32);
-            check (se.getGrid().getWidth() >= natural && ! se.getRackForTest()->isVisible() && ! se.modShownForTest()
-                       && ! se.pageShownForTest() && proc.isRecursiveOn(),
-                   "Layout: on a small window the grid keeps its full size and Recursive steps aside (still on) ("
+            check (se.getRackForTest()->isVisible() && se.getGrid().getWidth() >= 300 && proc.isRecursiveOn()
+                       && (se.getGrid().getWidth() >= natural || se.getGrid().isScrollable()),
+                   "Layout: on a small window Recursive stays beside the grid, and the grid scrolls when it doesn't fit ("
                        + juce::String (se.getGrid().getWidth()) + " / " + juce::String (natural) + " px)");
             auto img = ed->createComponentSnapshot (ed->getLocalBounds());
             juce::PNGImageFormat png;
@@ -1543,23 +1569,26 @@ int main (int argc, char** argv)
                    && proc.getDrawGridIndex() == src::findNoteLength ("1/8"),
                "mute, solo and the Grid are saved with the project (a new project clears them)");
 
-        // Grid 1/8 at Speed 1/16: new steps are 2 columns long and start on the Grid's lines.
+        // The Grid is measured at Speed 1x (a column = 1/16) and the Speed never changes it.
         GridView gv (proc);
         juce::Random rnd (1);
-        eng.setQuantizeIndex (src::findNoteLength ("1/16"));
+        eng.setQuantizeIndex (src::findNoteLength ("1/4"));   // Speed 1/4x
         check (std::abs (proc.drawGridColumns() - 2.0) < 1.0e-9 && std::abs (gv.makeNewCell (rnd).length - 2.0f) < 1.0e-6f
                    && gv.snapColumn (5) == 4 && gv.snapColumn (6) == 6,
-               "Grid 1/8 at Speed 1/16: new steps fill 2 columns and start on every 2nd column");
+               "Grid 1/8: new steps fill 2 columns and start on every 2nd column, whatever the Speed");
+        eng.setQuantizeIndex (src::findNoteLength ("1/32"));  // Speed 2x
         proc.setDrawGridIndex (src::findNoteLength ("1/32"));
-        check (std::abs (gv.makeNewCell (rnd).length - 0.5f) < 1.0e-6f && gv.snapColumn (5) == 5,
-               "Grid 1/32 at Speed 1/16: new steps are half a column");
+        check (std::abs (gv.makeNewCell (rnd).length - 0.5f) < 1.0e-6f && gv.snapColumn (5) == 5 && gv.unit24() == 12,
+               "Grid 1/32: new steps are half a column, whatever the Speed");
+        eng.setQuantizeIndex (src::findNoteLength ("1/16"));
         src::CellGrid g {};
         g[(size_t) src::cellIndex (3, 2)] = { true, 0.8f };
         g[(size_t) src::cellIndex (3, 2)].length = 2.0f;
         check (GridView::coveredBy (g, 3, 3) && ! GridView::coveredBy (g, 3, 4) && ! GridView::coveredBy (g, 4, 3),
                "a 2-column step covers the next column only (no new step is drawn inside it)");
 
-        // Grid finer than the Speed: clicks and drags draw real 1/32 (or 1/64) hits, not half-size 1/16 steps.
+        // Drawing follows the Grid: every step is the Grid's size and they are placed one Grid unit apart
+        // (clicks, drags and the Line tool), including halves, quarters, eighths and triplets.
         {
             proc.newProject();
             eng.setQuantizeIndex (src::findNoteLength ("1/16"));
@@ -1577,61 +1606,79 @@ int main (int argc, char** argv)
             auto at = [&] (int row, int col, float frac)
             {
                 const auto b = sg.getCellBounds (row, col).toFloat();
-                return juce::Point<float> (b.getX() + b.getWidth() * frac, b.getCentreY());
+                return juce::Point<float> (b.getX() + sg.getCellWidth() * frac, b.getCentreY());
             };
             auto click = [&] (juce::Point<float> p, bool right = false)
             {
                 sg.mouseDown (ev (p, p, right, false));
                 sg.mouseUp (ev (p, p, right, false));
             };
+            auto drag = [&] (juce::Point<float> from, juce::Point<float> to)
+            {
+                sg.mouseDown (ev (from, from, false, false));
+                for (float k = 0.05f; k <= 1.0f; k += 0.05f)
+                    sg.mouseDrag (ev (from + (to - from) * k, from, false, true));
+                sg.mouseUp (ev (to, from, false, true));
+            };
+            constexpr int half = 1 << 12;
             click (at (5, 3, 0.75f));
             const auto second = sp.get (5, 3);
             click (at (5, 3, 0.2f));
             const auto both = sp.get (5, 3);
-            check (second.active && src::hitMask (second) == 0b00010000 && std::abs (second.length - 0.5f) < 1.0e-6f
-                       && src::hitMask (both) == 0b00010001,
-                   "Grid 1/32 at Speed 1/16: a click on the second half of a cell draws a 1/32 hit there; the first half adds another");
-            {
-                const auto from = at (6, 0, 0.1f), to = at (6, 3, 0.9f);
-                sg.mouseDown (ev (from, from, false, false));
-                for (float k = 0.1f; k <= 1.0f; k += 0.1f)
-                    sg.mouseDrag (ev (from + (to - from) * k, from, false, true));
-                sg.mouseUp (ev (to, from, false, true));
-            }
+            check (second.active && src::hitMask (second) == half && std::abs (second.length - 0.5f) < 1.0e-6f
+                       && src::hitMask (both) == (half | 1),
+                   "Grid 1/32: a click on the second half of a cell draws a 1/32 hit there; the first half adds another ("
+                       + juce::String (src::hitMask (second)) + " " + juce::String (second.length) + " " + juce::String (src::hitMask (both)) + ")");
+            drag (at (6, 0, 0.1f), at (6, 3, 0.9f));
             bool filled = true;
-            for (int c = 0; c < 4; ++c) filled = filled && src::hitMask (sp.get (6, c)) == 0b00010001;
-            check (filled && ! sp.get (6, 4).active, "Grid 1/32: dragging along a row fills every half step");
+            for (int c = 0; c < 4; ++c) filled = filled && src::hitMask (sp.get (6, c)) == (half | 1);
+            check (filled && ! sp.get (6, 4).active, "Grid 1/32: dragging along a row fills every half step ("
+                       + juce::String (src::hitMask (sp.get (6, 0))) + " " + juce::String (src::hitMask (sp.get (6, 1))) + " " + juce::String ((int) sp.get (6, 4).active) + ")");
             click (at (5, 3, 0.75f), true);
-            check (src::hitMask (sp.get (5, 3)) == 0b00000001, "Grid 1/32: right-click erases just that half");
+            check (src::hitMask (sp.get (5, 3)) == 1, "Grid 1/32: right-click erases just that half");
             proc.setDrawGridIndex (src::findNoteLength ("1/64"));
             click (at (7, 8, 0.6f));
             const auto q = sp.get (7, 8);
-            check (src::hitMask (q) == 0b00010000 && std::abs (q.length - 0.25f) < 1.0e-6f, "Grid 1/64: a click draws a 1/64 hit on its quarter");
-            // Speed 1/4 with Grid 1/32: eighths of a step (the owner's case).
-            eng.setQuantizeIndex (src::findNoteLength ("1/4"));
-            proc.setDrawGridIndex (src::findNoteLength ("1/32"));
+            check (src::hitMask (q) == half && std::abs (q.length - 0.25f) < 1.0e-6f, "Grid 1/64: a click draws a 1/64 hit on its quarter");
+            proc.setDrawGridIndex (src::findNoteLength ("1/128"));
             click (at (9, 2, 0.4f));
-            {
-                const auto from = at (10, 0, 0.02f), to = at (10, 0, 0.98f);
-                sg.mouseDown (ev (from, from, false, false));
-                for (float k = 0.1f; k <= 1.0f; k += 0.1f)
-                    sg.mouseDrag (ev (from + (to - from) * k, from, false, true));
-                sg.mouseUp (ev (to, from, false, true));
-            }
+            drag (at (10, 0, 0.02f), at (10, 0, 0.98f));
             const auto e1 = sp.get (9, 2);
-            check (src::hitMask (e1) == 0b00001000 && std::abs (e1.length - 0.125f) < 1.0e-6f && src::hitMask (sp.get (10, 0)) == 0xff,
-                   "Grid 1/32 at Speed 1/4: a click draws a 1/32 hit on its eighth; a drag fills all eight");
-            eng.setQuantizeIndex (src::findNoteLength ("1/16"));
+            int eighths = 0;
+            for (int k = 0; k < 8; ++k) eighths |= 1 << (3 * k);
+            check (src::hitMask (e1) == (1 << 9) && std::abs (e1.length - 0.125f) < 1.0e-6f && src::hitMask (sp.get (10, 0)) == eighths,
+                   "Grid 1/128: a click draws a hit on its eighth of the column; a drag fills all eight");
+            // Triplets: 1/16T = 2/3 of a column, so the hits fall at 0 and 2/3, then 1/3, then 0 and 2/3...
+            proc.setDrawGridIndex (src::findNoteLength ("1/16T"));
+            drag (at (11, 0, 0.02f), at (11, 3, 0.98f));
+            const auto t0 = sp.get (11, 0), t1 = sp.get (11, 1), t2 = sp.get (11, 2);
+            check (src::hitMask (t0) == (1 | 1 << 16) && src::hitMask (t1) == (1 << 8) && src::hitMask (t2) == (1 | 1 << 16)
+                       && std::abs (t0.length - 2.0f / 3.0f) < 1.0e-5f,
+                   "Grid 1/16T: dragging draws triplets (2/3 of a column apart, each 2/3 long)");
+            // The Line tool: one step per Grid unit along the line, each the Grid's size (it used to put one in every column).
+            sg.setTool (GridView::Tool::line);
+            proc.setDrawGridIndex (src::findNoteLength ("1/8"));
+            drag (at (12, 0, 0.3f), at (12, 7, 0.5f));
+            bool everyOther = true;
+            for (int c = 0; c < 8; ++c)
+                everyOther = everyOther && sp.get (12, c).active == (c % 2 == 0)
+                                        && (c % 2 != 0 || (std::abs (sp.get (12, c).length - 2.0f) < 1.0e-6f && src::hitMask (sp.get (12, c)) == 0));
+            proc.setDrawGridIndex (src::findNoteLength ("1/32"));
+            drag (at (13, 0, 0.1f), at (13, 2, 0.9f));
+            bool halves = true;
+            for (int c = 0; c < 3; ++c) halves = halves && src::hitMask (sp.get (13, c)) == (half | 1);
+            check (everyOther && halves, "Line tool: Grid 1/8 puts 2-column steps on every 2nd column; Grid 1/32 a half step on every half");
+            sg.setTool (GridView::Tool::draw);
             const auto sf = out.getChildFile ("substeps.srcproj");
             proc.saveToFile (proc.projectToTree (sf), sf);
             proc.newProject();
             proc.loadFile (sf);
-            check (src::hitMask (sp.get (5, 3)) == 0b1 && src::hitMask (sp.get (7, 8)) == 0b00010000 && src::hitMask (sp.get (6, 2)) == 0b00010001
-                       && src::hitMask (sp.get (9, 2)) == 0b00001000 && std::abs (sp.get (9, 2).length - 0.125f) < 1.0e-6f,
-                   "sub-steps are saved with the project");
+            check (src::hitMask (sp.get (5, 3)) == 1 && src::hitMask (sp.get (7, 8)) == half && src::hitMask (sp.get (6, 2)) == (half | 1)
+                       && src::hitMask (sp.get (9, 2)) == (1 << 9) && std::abs (sp.get (9, 2).length - 0.125f) < 1.0e-6f
+                       && src::hitMask (sp.get (11, 1)) == (1 << 8) && std::abs (sp.get (11, 1).length - 2.0f / 3.0f) < 1.0e-5f,
+                   "sub-steps (halves, quarters, eighths, triplets) are saved with the project");
             proc.newProject();
-        }
-        // A picture: Grid 1/8, long and short steps, a stretched step, a muted and a soloed row.
+        }        // A picture: Grid 1/8, long and short steps, a stretched step, a muted and a soloed row.
         proc.newProject();
         proc.loadIntoSlot (0, wavs[0]);
         proc.setDrawGridIndex (src::findNoteLength ("1/8"));
