@@ -105,7 +105,7 @@ public:
 
 private:
     enum class Gesture { none, paint, erase, editAxes, setTiming, resetTiming, setChance, resetChance,
-                         line, selectRect, editSelection, moveAll, moveRow, moveColumn, resizeLength, dragEnd };
+                         line, selectRect, editSelection, moveAll, moveRow, moveColumn, resizeLength, dragEnd, dragStart };
 
     void timerCallback() override;
     bool cellAt (juce::Point<float> p, int& row, int& col) const;
@@ -129,7 +129,8 @@ private:
     bool lengthEdgeAt (juce::Point<float> p, int& row, int& col) const;
     /** True when the point is on the pattern's end line (which can be dragged). */
     bool overEndLine (juce::Point<float> p) const;
-    bool hoverEnd = false;
+    bool overStartLine (juce::Point<float> p) const;   // the loop start line (drag it like the end line)
+    bool hoverEnd = false, hoverStart = false;
 
     SourceweaverProcessor& proc;
     src::Pattern& pat() { return proc.getEngine().getPattern(); }

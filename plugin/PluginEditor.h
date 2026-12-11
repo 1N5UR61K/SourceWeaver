@@ -3,6 +3,8 @@
 #include "PluginProcessor.h"
 #include "GridView.h"
 #include "RowList.h"
+#include "LoopBar.h"
+#include "KeyCommands.h"
 #include "SoundPanel.h"
 #include "ToolPanels.h"
 #include "PatternStrip.h"
@@ -129,6 +131,11 @@ public:
     /** Redraws the modulation bands on the knobs now (while a modulation amount is being dragged). */
     void refreshModRings() { if (rack != nullptr) updateModRings(); }
     RowList& getRowList() { return rowList; }   // for the headless test
+    LoopBar& getLoopBar() { return loopBar; }
+    KeyCommandSet& getCommandsForTest() { return commands; }
+    SettingsOverlay* getSettingsForTest() { return settings.get(); }
+    void openSettings();
+    void closeSettings();
 
 private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
@@ -278,6 +285,16 @@ private:
 
     RowList rowList;
     GridView grid;
+    LoopBar loopBar { proc };   // above the grid: loop start / end, drag to move the loop
+
+    // Key commands (PluginCommands.cpp) and the Settings page that changes them.
+    KeyCommandSet commands { "Sourceweaver" };
+    std::unique_ptr<SettingsOverlay> settings;
+    void registerCommands();
+    void pressButton (juce::Button&);
+    void nudgeLoop (int dStart, int dEnd);
+    void fileAction (int item);   // the File menu's items (1 = New ... 11 = Close)
+    juce::String keysFor (const juce::String& id) const;
     SoundPanel soundPanel;
     juce::String statusText;
     std::vector<std::pair<juce::String, juce::Rectangle<int>>> captions;   // group captions (set in resized)

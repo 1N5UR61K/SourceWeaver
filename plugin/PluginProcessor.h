@@ -257,6 +257,9 @@ public:
     /** Peak level of the audio input (0..1, decays), for the meters. */
     float getInputLevel() const        { return inputLevel.load(); }
     /** Metronome: a warm woodblock click on every beat while playing (after the effects; not recorded or exported). */
+    /** The owner's key commands (only those changed from the defaults), as XML, kept in the preferences. */
+    juce::String getKeyCommandsXml() const          { return keyCommandsXml; }
+    void setKeyCommandsXml (const juce::String& x)  { keyCommandsXml = x; savePreferences(); }
     bool getClickOn() const            { return engine.isClickOn(); }
     void setClickOn (bool on)          { engine.setClickOn (on); savePreferences(); }
     /** MIDI coming in, per row: notes held now, and a count of note-ons (the row list lights up with them). */
@@ -328,6 +331,7 @@ private:
     std::atomic<bool> midiVelocity { true }, recordNotes { false };
     std::atomic<int>  midiCcVolume { 16 }, midiCcPan { 17 }, midiCcPitch { 18 };
     bool preListen = false, showTooltips = true;
+    juce::String keyCommandsXml;
     int  rowListWidth = 0;   // 0 = automatic
     int  gridColumns = src::kDefaultSteps;
 
@@ -339,7 +343,7 @@ private:
     std::atomic<int> takeState { 0 };
     std::vector<float> takeBuf[2];
     std::atomic<long long> takeFrames { 0 }, takeTarget { 0 };
-    std::atomic<int> takePattern { 0 }, takeSteps { 0 }, takeStartColumn { 0 };
+    std::atomic<int> takePattern { 0 }, takeSteps { 0 }, takeStartColumn { 0 }, takeLoopStart { 0 };
     int blockBeatStart = -1, blockBeatColumn = 0;
     src::WoodClick woodClick;                                  // the metronome's voice (audio thread)
     std::array<src::Engine::ClickEvent, 64> pendingClicks {};  // this block's beats (offsets in the block)

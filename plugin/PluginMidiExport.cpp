@@ -33,6 +33,7 @@ void SourceweaverProcessor::loadPreferences()
     preListen = p.getBoolValue ("preListen", false);
     showTooltips = p.getBoolValue ("showTooltips", true);
     engine.setClickOn (p.getBoolValue ("metronome", false));
+    keyCommandsXml = p.getValue ("keyCommands", {});
     rowListWidth = p.getIntValue ("rowListWidth", 0);
     if (rowListWidth != 0) rowListWidth = juce::jlimit (160, 520, rowListWidth);
 }
@@ -49,6 +50,7 @@ void SourceweaverProcessor::savePreferences()
     p.setValue ("preListen", preListen);
     p.setValue ("showTooltips", showTooltips);
     p.setValue ("metronome", engine.isClickOn());
+    p.setValue ("keyCommands", keyCommandsXml);
     p.setValue ("rowListWidth", rowListWidth);
     p.saveIfNeeded();
 }
@@ -417,6 +419,7 @@ juce::String SourceweaverProcessor::renderPattern (int pattern, const ExportOpti
     off->setTempo (0, bpm);
     off->setQuantizeIndex (0, engine.getQuantizeIndex (pattern));
     off->setPatternLength (0, engine.getPatternLength (pattern));
+    off->setLoopStart (0, engine.getLoopStart (pattern));
     off->setMasterVolume (engine.getMasterVolume());
     off->setSyncToHost (false);
     off->setRandomSeed (0x5eed);
@@ -447,7 +450,8 @@ juce::String SourceweaverProcessor::renderPattern (int pattern, const ExportOpti
 
     off->setPlaying (true);
 
-    const auto frames = (long long) std::llround (engine.getPatternLength (pattern) * off->getSamplesPerStep());
+    // One pass of the loop (from its start to the end).
+    const auto frames = (long long) std::llround ((engine.getPatternLength (pattern) - engine.getLoopStart (pattern)) * off->getSamplesPerStep());
     if (frames <= 0) return "The pattern has no length.";
     const auto maxTail = (long long) (kMaxTailSeconds * opt.sampleRate);
 
@@ -576,7 +580,8 @@ juce::String SourceweaverProcessor::exportMidi (int pattern, const juce::File& f
     const float bpm = engine.isUsingHostTempo() ? engine.getEffectiveTempo() : engine.getTempo (pattern);
     const double stepBeats = src::getNoteLength (engine.getQuantizeIndex (pattern)).beats;
     const int length = engine.getPatternLength (pattern);
-    const double endTick = length * stepBeats * ppq;
+    const int loopStart = engine.getLoopStart (pattern);   // the file starts at the loop start
+    const double endTick = (length - loopStart) * stepBeats * ppq;
 
     juce::MidiMessageSequence conductor;
     auto name = juce::MidiMessage::textMetaEvent (3, suggestedExportName (pattern));
@@ -594,14 +599,14 @@ juce::String SourceweaverProcessor::exportMidi (int pattern, const juce::File& f
         juce::MidiMessageSequence track;
         const auto trackName = isSlotEmpty (row) && getSlotName (row).isEmpty() ? "Row " + juce::String (row + 1) : getSlotName (row);
         track.addEvent (juce::MidiMessage::textMetaEvent (3, trackName), 0.0);
-        for (int col = 0; col < length; ++col)
+        for (int col = loopStart; col < length; ++col)
         {
             const auto c = pat.get (row, col);
             if (! c.active) continue;
             int channel = 1;
             const int note = midiNoteForRow (row, c.pitch, channel);
             const auto vel = (juce::uint8) juce::jlimit (1, 127, (int) std::lround (c.volume * 127.0f));
-            const double start = col * stepBeats * ppq;
+            const double start = (col - loopStart) * stepBeats * ppq;
             // Repeat timing = several notes inside the step; stretch = one longer note.
             double len = stepBeats * ppq;
             int hits = 1;
@@ -682,7 +687,7 @@ std::vector<int> SourceweaverProcessor::stemRows (int pattern)
     for (int r = 0; r < src::kNumRows; ++r)
     {
         if (! engine.rowAudible (r) || (isSlotEmpty (r) && ! engine.rowSendsMidi (r))) continue;
-        for (int c = 0; c < length; ++c)
+        for (int c = engine.getLoopStart (pattern); c < length; ++c)
             if (pat.get (r, c).active) { rows.push_back (r); break; }
     }
     return rows;

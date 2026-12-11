@@ -1698,6 +1698,146 @@ int main (int argc, char** argv)
         ed.reset();
     }
 
+    // Key commands, Settings -> My commands, and the loop bar.
+    {
+        proc.newProject();
+        proc.prepareToPlay (48000.0, 512);
+        std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
+        ed->setSize (1300, 800);
+        auto& se = dynamic_cast<SourceweaverEditor&> (*ed);
+        auto& cmds = se.getCommandsForTest();
+        auto& eng = proc.getEngine();
+        cmds.resetToDefaults();
+        const auto space = juce::KeyPress (juce::KeyPress::spaceKey);
+        const auto q = juce::KeyPress ('Q', juce::ModifierKeys(), 0);
+        const auto b = juce::KeyPress ('B', juce::ModifierKeys(), 0);
+        se.keyPressed (space);
+        const bool spacePlays = eng.isPlaying();
+        se.keyPressed (space);
+        check (spacePlays && ! eng.isPlaying() && cmds.size() > 80, "key commands: Space plays and stops ("
+                                                                       + juce::String (cmds.size()) + " commands)");
+        se.keyPressed (juce::KeyPress ('L', juce::ModifierKeys(), 0));
+        const bool lineTool = se.getGrid().getTool() == GridView::Tool::line;
+        se.keyPressed (juce::KeyPress ('3', juce::ModifierKeys(), 0));
+        const bool pattern3 = eng.getSelectedPattern() == 2;
+        se.keyPressed (juce::KeyPress ('1', juce::ModifierKeys(), 0));
+        check (lineTool && pattern3, "key commands: L picks the Line tool, 3 picks pattern 3");
+
+        // Settings -> My commands: search, then give Play / Stop the Q key.
+        se.openSettings();
+        auto* st = se.getSettingsForTest();
+        check (st != nullptr, "Settings opens (My commands page)");
+        if (st != nullptr)
+        {
+            st->setSearchForTest ("loop");
+            bool allLoop = st->getNumShown() >= 7;
+            for (int r = 0; r < st->getNumShown(); ++r)
+            {
+                const auto& c = cmds[st->getShownCommand (r)];
+                allLoop = allLoop && (c.category + c.name).containsIgnoreCase ("loop");
+            }
+            st->setSearchForTest ("ctrl s");
+            bool hasSave = false;
+            for (int r = 0; r < st->getNumShown(); ++r) hasSave = hasSave || cmds[st->getShownCommand (r)].id == "project.save";
+            check (allLoop && hasSave, "My commands: search finds commands by name and by key (\"loop\", \"ctrl s\")");
+            {
+                auto img = ed->createComponentSnapshot (ed->getLocalBounds());
+                juce::PNGImageFormat png;
+                auto pf = out.getChildFile ("settings_commands.png");
+                pf.deleteFile();
+                juce::FileOutputStream os (pf);
+                png.writeImageToStream (img, os);
+            }
+            const int play = cmds.indexOf ("transport.play"), draw = cmds.indexOf ("tool.draw");
+            st->selectCommandForTest (play);
+            st->startAssignForTest (false);
+            const bool waiting = st->isWaitingForKey();
+            st->keyPressed (q);
+            check (waiting && cmds[play].keys.size() == 1 && cmds[play].keys[0] == q, "My commands: Assign key gives Play / Stop the Q key");
+            // A key another command uses: moved over (the other command loses it).
+            st->setConflictAnswerForTest (true);
+            st->startAssignForTest (true);
+            st->keyPressed (b);
+            check (cmds[play].keys.size() == 2 && cmds[draw].keys.isEmpty(), "My commands: a key that Draw used moves to Play / Stop (Draw loses it)");
+            st->keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
+        }
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+        check (se.getSettingsForTest() == nullptr, "Settings: Esc closes it");
+        se.keyPressed (space);
+        const bool spaceStill = eng.isPlaying();
+        se.keyPressed (q);
+        const bool qPlays = eng.isPlaying();
+        se.keyPressed (q);
+        check (! spaceStill && qPlays && ! eng.isPlaying(), "key commands: after the change, Q plays and Space doesn't");
+        check (proc.getKeyCommandsXml().contains ("transport.play"), "key commands: your changes are kept in the preferences");
+
+        // Export, reset, import: the same keys come back (and a file from elsewhere is refused).
+        const auto xml = cmds.toXml();
+        const auto xf = out.getChildFile ("Sourceweaver key commands.xml");
+        xml->writeTo (xf);
+        cmds.resetToDefaults();
+        const bool reset = cmds[cmds.indexOf ("transport.play")].keys[0] == space;
+        const auto back = juce::parseXML (xf);
+        const int read = back != nullptr ? cmds.fromXml (*back) : -1;
+        juce::XmlElement wrong ("NotKeys");
+        check (reset && read == cmds.size() && cmds[cmds.indexOf ("transport.play")].keys.contains (q)
+                   && cmds[cmds.indexOf ("tool.draw")].keys.isEmpty() && cmds.fromXml (wrong) == -1,
+               "key commands: export to .xml, reset, import gives the same keys back");
+        cmds.resetToDefaults();   // leave the real preferences as they were
+        check (proc.getKeyCommandsXml().contains ("transport.play") == false, "key commands: Reset all puts the defaults back");
+
+        // The loop bar: drag its left edge to step 5, drag the bar right, Ctrl + click jumps it.
+        auto& lb = se.getLoopBar();
+        const float cw = (float) lb.getWidth() / 32.0f;
+        auto ev = [&] (float x, float downX, bool ctrlDown, bool dragged)
+        {
+            const auto now = juce::Time::getCurrentTime();
+            const float y = (float) lb.getHeight() * 0.5f;
+            return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), { x, y },
+                                     juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier | (ctrlDown ? juce::ModifierKeys::ctrlModifier : 0)),
+                                     0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &lb, &lb, now, { downX, y }, now, 1, dragged);
+        };
+        auto drag = [&] (float from, float to, bool ctrlDown)
+        {
+            lb.mouseDown (ev (from, from, ctrlDown, false));
+            lb.mouseDrag (ev (to, from, ctrlDown, true));
+            lb.mouseUp (ev (to, from, ctrlDown, true));
+        };
+        drag (1.0f, 4.0f * cw + 1.0f, false);
+        const bool startMoved = eng.getLoopStart() == 4 && eng.getPatternLength() == 32;
+        drag (32.0f * cw - 2.0f, 16.0f * cw, false);   // the end edge back to 16
+        const bool endMoved = eng.getLoopStart() == 4 && eng.getPatternLength() == 16;
+        drag (8.0f * cw, 12.0f * cw, false);    // the middle: the whole loop moves 4 steps, keeping 12 steps
+        const bool moved = eng.getLoopStart() == 8 && eng.getPatternLength() == 20;
+        drag (28.5f * cw, 28.5f * cw, true);   // Ctrl + click outside the loop: it jumps there (centred)
+        const bool jumped = eng.getPatternLength() - eng.getLoopStart() == 12 && eng.getLoopStart() == 20 && eng.getPatternLength() == 32;
+        check (startMoved && endMoved && moved && jumped,
+               "loop bar: drag the start and end edges, drag the bar to move the loop, Ctrl + click jumps it (now "
+                   + juce::String (eng.getLoopStart() + 1) + "-" + juce::String (eng.getPatternLength()) + ")");
+        se.keyPressed (juce::KeyPress (juce::KeyPress::leftKey, juce::ModifierKeys::altModifier | juce::ModifierKeys::ctrlModifier, 0));
+        check (eng.getLoopStart() == 19 && eng.getPatternLength() == 31, "key commands: Alt + Ctrl + Left moves the loop one step left");
+        {
+            eng.setLoopStart (4);
+            eng.setPatternLength (28);
+            for (int c = 0; c < 32; c += 2) eng.getPattern().set (c % 8, c, { true, 0.8f });
+            se.resized();
+            auto img = ed->createComponentSnapshot (ed->getLocalBounds());
+            juce::PNGImageFormat png;
+            auto pf = out.getChildFile ("window_loop.png");
+            pf.deleteFile();
+            juce::FileOutputStream os (pf);
+            png.writeImageToStream (img, os);
+        }
+        const auto lf = out.getChildFile ("loopstart.srcproj");
+        proc.saveToFile (proc.projectToTree (lf), lf);
+        proc.newProject();
+        const bool cleared = eng.getLoopStart() == 0;
+        proc.loadFile (lf);
+        check (cleared && eng.getLoopStart() == 4 && eng.getPatternLength() == 28, "loop start is saved with the project");
+        proc.newProject();
+        ed.reset();
+    }
+
     // The app icon, drawn from the same mark (copied into plugin/resources by hand when the mark changes).
     for (int size : { 1024, 256 })
     {

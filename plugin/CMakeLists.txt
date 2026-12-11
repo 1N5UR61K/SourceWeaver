@@ -38,7 +38,7 @@ target_sources(Sourceweaver PRIVATE
   GridView.cpp
   RowList.cpp
   CellEditor.cpp
-  SoundPanel.cpp ToolPanels.cpp PatternStrip.cpp PluginMidiExport.cpp
+  SoundPanel.cpp ToolPanels.cpp PatternStrip.cpp PluginMidiExport.cpp KeyCommands.cpp PluginCommands.cpp
   StandaloneApp.cpp PluginRecursive.cpp
   recursive/RecursiveParams.cpp recursive/RecursiveUI.cpp recursive/Visualizers.cpp
   recursive/RecursiveMod.cpp recursive/ModPanel.cpp)

@@ -76,6 +76,16 @@ bool GridView::lengthEdgeAt (juce::Point<float> p, int& row, int& col) const
     return false;
 }
 
+bool GridView::overStartLine (juce::Point<float> p) const
+{
+    const int start = proc.getEngine().getLoopStart();
+    const float x = origin.x + (float) start * cellW;
+    const float grab = juce::jmax (4.0f, cellW * 0.25f);
+    const bool inY = p.y >= origin.y - 2.0f && p.y <= origin.y + cellH * (float) kNumRows + 2.0f;
+    // At step 1 the line is the grid's left edge: clicks there draw (the loop bar above moves the start).
+    return inY && start > 0 && std::abs (p.x - x) <= grab;
+}
+
 bool GridView::overEndLine (juce::Point<float> p) const
 {
     const float x = juce::jmin (origin.x + (float) proc.getEngine().getPatternLength() * cellW - 1.0f, (float) getWidth() - 2.0f);
@@ -290,6 +300,25 @@ void GridView::paint (juce::Graphics& g)
         handle.addTriangle (x0 + 1.0f - hw, origin.y, x0 + 1.0f + hw, origin.y, x0 + 1.0f, origin.y + hw * 1.4f);
         handle.addTriangle (x0 + 1.0f - hw, origin.y + usedH, x0 + 1.0f + hw, origin.y + usedH, x0 + 1.0f, origin.y + usedH - hw * 1.4f);
         g.fillPath (handle);
+
+        // The loop start: steps before it are kept but don't play (shaded too), and its line drags the same way.
+        const int loopStart = engine.getLoopStart();
+        const float xs = origin.x + (float) loopStart * cellW;
+        if (loopStart > 0)
+        {
+            g.setColour (look::background.withAlpha (0.62f));
+            g.fillRect (origin.x, origin.y, xs - origin.x, usedH);
+        }
+        const bool hotS = gesture == Gesture::dragStart || hoverStart;
+        if (loopStart > 0 || hotS)
+        {
+            g.setColour (look::accent.withAlpha (hotS ? 1.0f : 0.7f));
+            g.fillRect (xs - 1.0f, origin.y, hotS ? 3.0f : 2.0f, usedH);
+            juce::Path sh;
+            sh.addTriangle (xs - hw, origin.y, xs + hw, origin.y, xs, origin.y + hw * 1.4f);
+            sh.addTriangle (xs - hw, origin.y + usedH, xs + hw, origin.y + usedH, xs, origin.y + usedH - hw * 1.4f);
+            g.fillPath (sh);
+        }
     }
 
     if (playCol >= 0)
@@ -786,6 +815,12 @@ void GridView::mouseDown (const juce::MouseEvent& e)
         gesture = Gesture::dragEnd;
         return;
     }
+    // The loop start line: drag it to choose where the pattern starts looping.
+    if (! onStepEdge && ! e.mods.isPopupMenu() && overStartLine (e.position))
+    {
+        gesture = Gesture::dragStart;
+        return;
+    }
     if (onStepEdge)
     {
         proc.getHistory().begin();
@@ -1013,6 +1048,18 @@ void GridView::mouseDrag (const juce::MouseEvent& e)
             break;
         }
 
+        case Gesture::dragStart:
+        {
+            auto& engine = proc.getEngine();
+            const int s = juce::jlimit (0, engine.getPatternLength() - 1, (int) std::lround ((e.position.x - origin.x) / cellW));
+            if (s != engine.getLoopStart())
+            {
+                engine.setLoopStart (s);
+                if (onLengthChanged) onLengthChanged();
+            }
+            break;
+        }
+
         case Gesture::line:
             drawLinePreview (row, col, e.mods.isShiftDown());
             lastRow = row; lastCol = col;
@@ -1083,8 +1130,10 @@ void GridView::mouseMove (const juce::MouseEvent& e)
     int row, col;
     int er, ec;
     const bool overEnd = ! lengthEdgeAt (e.position, er, ec) && overEndLine (e.position);
-    const bool edge = overEnd || lengthEdgeAt (e.position, er, ec);
+    const bool overStart = ! overEnd && ! lengthEdgeAt (e.position, er, ec) && overStartLine (e.position);
+    const bool edge = overEnd || overStart || lengthEdgeAt (e.position, er, ec);
     if (overEnd != hoverEnd) { hoverEnd = overEnd; repaint(); }
+    if (overStart != hoverStart) { hoverStart = overStart; repaint(); }
     if (edge != overLengthEdge)
     {
         overLengthEdge = edge;
@@ -1104,7 +1153,7 @@ void GridView::mouseMove (const juce::MouseEvent& e)
 void GridView::mouseExit (const juce::MouseEvent&)
 {
     hoverRow = hoverCol = -1;
-    hoverEnd = false;
+    hoverEnd = hoverStart = false;
     if (onHover) onHover (-1, -1);
     repaint();
 }
@@ -1115,14 +1164,16 @@ void GridView::timerCallback()
     auto& engine = proc.getEngine();
     const int playCol = engine.getPlayingPattern() == engine.getSelectedPattern() ? engine.getPlayheadColumn() : -1;
     const int len = engine.getPatternLength();
-    if (playCol >= 0 && playCol < len && playCol != lastPlayhead)
+    const int loopStart = engine.getLoopStart(), loopLen = juce::jmax (1, len - loopStart);
+    if (playCol >= loopStart && playCol < len && playCol != lastPlayhead)
     {
-        // At fast tempos several columns can pass between two screen refreshes.
-        int steps = lastPlayhead < 0 ? 1 : (playCol - lastPlayhead + len) % len;
-        steps = juce::jlimit (1, len, steps);
+        // At fast tempos several columns can pass between two screen refreshes (counted inside the loop).
+        const bool inLoop = lastPlayhead >= loopStart && lastPlayhead < len;
+        int steps = ! inLoop ? 1 : (playCol - lastPlayhead + loopLen) % loopLen;
+        steps = juce::jlimit (1, loopLen, steps);
         for (int s = steps - 1; s >= 0; --s)
         {
-            const int col = (playCol - s + len) % len;
+            const int col = loopStart + (playCol - loopStart - s + loopLen) % loopLen;
             for (int row = 0; row < kNumRows; ++row)
                 if (pat().get (row, col).active)
                     flash[(size_t) (row * kNumSteps + col)] = 1.0f;

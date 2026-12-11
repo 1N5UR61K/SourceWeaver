@@ -790,6 +790,7 @@ juce::ValueTree SourceweaverProcessor::patternToTree (int p, const juce::File&)
     t.setProperty ("tempo", engine.getTempo (p), nullptr);
     t.setProperty ("grid", src::getNoteLength (engine.getQuantizeIndex (p)).name, nullptr);
     t.setProperty ("length", engine.getPatternLength (p), nullptr);
+    if (engine.getLoopStart (p) > 0) t.setProperty ("loopStart", engine.getLoopStart (p), nullptr);
     const auto& pat = engine.getPattern (p);
     for (int r = 0; r < src::kNumRows; ++r)
         for (int c = 0; c < src::kNumSteps; ++c)
@@ -821,6 +822,7 @@ juce::String SourceweaverProcessor::loadPatternTree (int p, const juce::ValueTre
     const int q = src::findNoteLength (t.getProperty ("grid", "1/16").toString().toRawUTF8());
     engine.setQuantizeIndex (p, q >= 0 ? q : src::getDefaultQuantizeIndex());
     engine.setPatternLength (p, juce::jmin (gridColumns, (int) t.getProperty ("length", src::kDefaultSteps)));
+    engine.setLoopStart (p, (int) t.getProperty ("loopStart", 0));
 
     src::CellGrid grid {};
     for (const auto& cell : t)
@@ -929,6 +931,7 @@ juce::String SourceweaverProcessor::loadProjectTree (const juce::ValueTree& t, c
         engine.setTempo (p, src::kDefaultTempo);
         engine.setQuantizeIndex (p, src::getDefaultQuantizeIndex());
         engine.setPatternLength (p, src::kDefaultSteps);
+        engine.setLoopStart (p, 0);
     }
     for (const auto& pt : t.getChildWithName ("Patterns"))
     {
@@ -1111,12 +1114,14 @@ void SourceweaverProcessor::recordInput (const juce::AudioBuffer<float>&, int n)
         // Armed while stopped: starts with the transport. Armed while playing: starts on the next beat.
         // Either way it records exactly one pass of the pattern from there.
         if (blockBeatStart < 0 || armedRows.load() == 0) return;
-        const int steps = juce::jlimit (1, src::kNumSteps, engine.getPlayingLength());
+        const int loopStart = engine.getPlayingLoopStart();
+        const int steps = juce::jlimit (1, src::kNumSteps, engine.getPlayingLength() - loopStart);   // one pass of the loop
+        takeLoopStart.store (loopStart);
         const auto cap = (long long) takeBuf[0].size();
         takeRows.store (armedRows.load());
         takePattern.store (engine.getPlayingIndex());
         takeSteps.store (steps);
-        takeStartColumn.store (juce::jlimit (0, steps - 1, blockBeatColumn));
+        takeStartColumn.store (juce::jlimit (0, steps - 1, blockBeatColumn - loopStart));   // counted from the loop start
         takeTarget.store (juce::jmin (cap, (long long) std::llround ((double) steps * engine.getPlayingSamplesPerStep())));
         takeFrames.store (0);
         takeState.store ((int) TakeState::recording);
@@ -1181,7 +1186,7 @@ void SourceweaverProcessor::collectTake()
             src::CellValue v;
             v.active = true;
             v.slice = k;
-            pat.set (r, (firstColumn + k) % steps, v);
+            pat.set (r, takeLoopStart.load() + (firstColumn + k) % steps, v);
         }
     }
     if (shown) history.commit();

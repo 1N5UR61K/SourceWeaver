@@ -213,8 +213,8 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
     addAndMakeVisible (lengthLabel);
     lengthBox.setValue (engine.getPatternLength(), juce::dontSendNotification);
     lengthBox.setDefaultValue (src::kNumSteps);
-    lengthBox.setTooltip ("Length of this pattern, in steps (e.g. 12 or 24 for 3/4).\n"
-                          "Steps after the end are kept (shaded) but don't play.\n"
+    lengthBox.setTooltip ("Length of this pattern, in steps (e.g. 12 or 24 for 3/4): where its loop ends.\n"
+                          "Steps after the end (or before the loop start, on the bar above the grid) are kept, shaded, but don't play.\n"
                           "Drag up/down or scroll, double-click to type, Alt-click for 32.");
     lengthBox.onValueChange = [this]
     {
@@ -470,7 +470,7 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
 
     grid.onHover = [this] (int row, int col) { setHoverText (row, col); };
     grid.onEdited = [this] { updateUndoButtons(); };
-    grid.onLengthChanged = [this] { lengthBox.setValue (proc.getEngine().getPatternLength(), juce::dontSendNotification); };
+    grid.onLengthChanged = [this] { lengthBox.setValue (proc.getEngine().getPatternLength(), juce::dontSendNotification); loopBar.repaint(); };
     grid.onCursorMoved = [this] (int row, int col)
     {
         // Up / Down: the row becomes the selected one (settings on the right), and Pre-listen plays it.
@@ -489,6 +489,8 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
         juce::CallOutBox::launchAsynchronously (std::move (editor), getLocalArea (&grid, cellArea), this);
     };
     addAndMakeVisible (grid);
+    addAndMakeVisible (loopBar);
+    loopBar.onChanged = [this] { lengthBox.setValue (proc.getEngine().getPatternLength(), juce::dontSendNotification); grid.repaint(); };
 
     voidPad.onClick = [this] { showSecretMenu (&voidPad); };
     addChildComponent (voidPad);
@@ -522,6 +524,7 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
     setSize (1300, 800);
     selectTool (GridView::Tool::draw);
     refreshPatternControls();
+    registerCommands();
 
     // Reopened with sounds that have moved? Offer to find them.
     if (! proc.getMissing().empty())
@@ -598,6 +601,7 @@ void SourceweaverEditor::paint (juce::Graphics& g)
 void SourceweaverEditor::resized()
 {
     auto area = getLocalBounds();
+    if (settings != nullptr) settings->setBounds (area);
     captions.clear();
     // Each group of controls gets a caption above it (drawn in paint()).
     auto group = [this] (const juce::String& name, std::initializer_list<juce::Component*> comps)
@@ -809,6 +813,9 @@ void SourceweaverEditor::resized()
     const auto gridCell0 = grid.getCellBounds (0, 0);
     rowList.setBounds (rows.getX(), area.getY(), rows.getWidth(), area.getHeight());
     rowList.setLayout ((float) gridCell0.getY(), grid.getCellSize());
+    // The loop bar: just above the grid's first row, as wide as its columns.
+    loopBar.setBounds (grid.getX() + gridCell0.getX(), grid.getY() + gridCell0.getY() - 15, (int) std::ceil (grid.getCellSize() * (float) cols), 11);
+    loopBar.setLayout (grid.getCellSize(), cols);
     if (learnOverlay != nullptr) learnOverlay->setBounds (getLocalBounds());
 }
 
@@ -1054,80 +1061,13 @@ void SourceweaverEditor::updateModRings()
 }
 bool SourceweaverEditor::keyPressed (const juce::KeyPress& key)
 {
-    const auto mods = key.getModifiers();
     src::setGridColumns (proc.getGridColumns());
     if (learnOverlay != nullptr && key == juce::KeyPress::escapeKey) { setLearnMode (false); return true; }
-    if (key == juce::KeyPress::spaceKey) { togglePlay(); return true; }
-    if (mods.isCommandDown() && key.getKeyCode() == 'Z')
-    {
-        if (mods.isShiftDown()) doRedo(); else doUndo();
-        return true;
-    }
-    if (mods.isCommandDown() && key.getKeyCode() == 'Y') { doRedo(); return true; }
-
-    // Selection and clipboard.
-    if (mods.isCommandDown())
-    {
-        switch (key.getKeyCode())
-        {
-            case 'C': grid.copySelection(); return true;
-            case 'X': grid.cutSelection(); return true;
-            case 'V': grid.paste(); return true;
-            case 'D': grid.duplicate(); return true;
-            case 'A': selectTool (GridView::Tool::select); grid.selectAll(); return true;
-            case 'S': saveProject (mods.isShiftDown() || proc.getProjectFile() == juce::File()); return true;
-            case 'O': openProject(); return true;
-            default: break;
-        }
-    }
-    if (key == juce::KeyPress::deleteKey)
-    {
-        // Delete: the step under the keyboard cursor (or, with no cursor showing, the selected steps).
-        if (! grid.deleteAtCursor()) grid.deleteSelection();
-        updateUndoButtons();
-        return true;
-    }
-    if (key == juce::KeyPress::backspaceKey)
-    {
-        // Backspace: the selected steps, or with nothing selected the whole grid (Undo brings it back).
-        if (grid.getSelection().any()) grid.deleteSelection(); else grid.clearAll();
-        updateUndoButtons();
-        return true;
-    }
-    if (key == juce::KeyPress::escapeKey)
-    {
-        // Esc leaves full screen first (standalone), then selects nothing.
-        if (auto* top = getTopLevelComponent(); top != this && (bool) top->getProperties()["sourceweaverFullScreen"])
-            top->postCommandMessage (1);
-        else
-            grid.clearSelection();
-        return true;
-    }
-    if (key == juce::KeyPress::F11Key && proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
-    {
-        if (auto* top = getTopLevelComponent(); top != this) top->postCommandMessage (2);
-        return true;
-    }
-    if (key.isKeyCode (juce::KeyPress::returnKey)) { grid.toggleAtCursor(); return true; }
-
-    // Arrow keys: Up / Down pick the row, Left / Right the column (the cursor on the grid).
-    // Shift + arrows select cells, Ctrl + arrows move the selected steps (or, with the Move tool, the whole grid).
-    int dRow = 0, dCol = 0;
-    if (key.isKeyCode (juce::KeyPress::leftKey))  dCol = -1;
-    if (key.isKeyCode (juce::KeyPress::rightKey)) dCol = 1;
-    if (key.isKeyCode (juce::KeyPress::upKey))    dRow = -1;
-    if (key.isKeyCode (juce::KeyPress::downKey))  dRow = 1;
-    if (dRow != 0 || dCol != 0)
-    {
-        if (mods.isCommandDown())
-        {
-            if (grid.getSelection().any() || grid.getTool() == GridView::Tool::move) grid.nudge (dRow, dCol);
-        }
-        else
-            grid.moveCursor (dRow, dCol, mods.isShiftDown());
-        return true;
-    }
-    return false;
+    if (settings != nullptr) return true;   // Settings takes its own keys
+    // Every shortcut is a key command (PluginCommands.cpp; Settings -> My commands changes them).
+    if (! commands.perform (key)) return false;
+    updateUndoButtons();
+    return true;
 }
 
 //==============================================================================
@@ -1760,10 +1700,10 @@ void SourceweaverEditor::showFileMenu()
     const int pat = proc.getEngine().getSelectedPattern() + 1;
     juce::PopupMenu m;
     m.addSectionHeader (project == juce::File() ? juce::String ("Project (not saved yet)") : "Project: " + project.getFileNameWithoutExtension());
-    m.addItem (1, "New project");
-    m.addItem (2, "Open project...   (Ctrl+O)");
-    m.addItem (3, "Save project   (Ctrl+S)");
-    m.addItem (4, "Save project as...   (Ctrl+Shift+S)");
+    m.addItem (1, "New project" + keysFor ("project.new"));
+    m.addItem (2, "Open project..." + keysFor ("project.open"));
+    m.addItem (3, "Save project" + keysFor ("project.save"));
+    m.addItem (4, "Save project as..." + keysFor ("project.saveAs"));
     m.addSeparator();
     m.addItem (5, "Save pattern " + juce::String (pat) + " to a file...");
     m.addItem (6, "Load a pattern file into pattern " + juce::String (pat) + "...");
@@ -1772,6 +1712,8 @@ void SourceweaverEditor::showFileMenu()
     m.addItem (8, "Load Source...");
     m.addSeparator();
     m.addItem (9, "Show the Sourceweaver folder");
+    m.addSeparator();
+    m.addItem (12, "Settings: My commands (key commands)..." + keysFor ("view.myCommands"));
     const bool standalone = proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone;
     if (standalone)
     {
@@ -1780,7 +1722,18 @@ void SourceweaverEditor::showFileMenu()
         m.addItem (11, "Close");
     }
 
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&fileButton), [this] (int r)
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&fileButton),
+                     [safe = juce::Component::SafePointer<SourceweaverEditor> (this)] (int r) { if (safe != nullptr) safe->fileAction (r); });
+}
+
+juce::String SourceweaverEditor::keysFor (const juce::String& id) const
+{
+    const int i = commands.indexOf (id);
+    return i >= 0 && ! commands[i].keys.isEmpty() ? "   (" + KeyCommandSet::describe (commands[i].keys) + ")" : juce::String();
+}
+
+void SourceweaverEditor::fileAction (int r)
+{
     {
         const int p = proc.getEngine().getSelectedPattern();
         switch (r)
@@ -1810,9 +1763,10 @@ void SourceweaverEditor::showFileMenu()
             case 7: saveSourceFile(); break;
             case 8: loadSourceFile(); break;
             case 9: SourceweaverProcessor::getUserFolder ({}).revealToUser(); break;
+            case 12: openSettings(); break;
             default: break;
         }
-    });
+    }
 }
 
 void SourceweaverEditor::openProject()

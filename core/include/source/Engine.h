@@ -190,6 +190,12 @@ public:
     int   getQuantizeIndex() const         { return getQuantizeIndex (selectedPattern.load()); }
     void  setPatternLength (int steps)     { setPatternLength (selectedPattern.load(), steps); }
     int   getPatternLength() const         { return getPatternLength (selectedPattern.load()); }
+    /** Loop start: the step the pattern wraps back to (0 = the first). Always before the end (the length). */
+    void  setLoopStart (int step)          { setLoopStart (selectedPattern.load(), step); }
+    int   getLoopStart() const             { return getLoopStart (selectedPattern.load()); }
+    void  setLoopStart (int pattern, int step);
+    int   getLoopStart (int pattern) const;
+    int   getPlayingLoopStart() const noexcept { return getLoopStart (playIdx); }
 
     void  setTempo (int pattern, float bpm);
     float getTempo (int pattern) const     { return patTempo[(size_t) clampIndex (pattern)].load(); }
@@ -397,6 +403,7 @@ private:
     std::array<std::atomic<float>, kNumPatterns> patTempo;
     std::array<std::atomic<int>,   kNumPatterns> patQuantize;
     std::array<std::atomic<int>,   kNumPatterns> patLength;
+    std::array<std::atomic<int>,   kNumPatterns> patLoopStart;
     std::atomic<int>  selectedPattern { 0 };
     std::atomic<int>  playingPatternPublic { 0 };
     std::atomic<bool> syncToHost { true };

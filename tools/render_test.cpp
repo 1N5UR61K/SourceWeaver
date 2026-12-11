@@ -1108,6 +1108,38 @@ void testStepLengths (double sr)
 // woodblock sound itself: starts softly (no click), warm (no harsh highs) and short.
 // Sub-steps (drawn on a Grid finer than the Speed): only the chosen quarters of a step play, each its own length;
 // and the hit pattern survives the cell packing next to volume / pan / pitch.
+// Loop start: the pattern plays from its loop start to its end and wraps back to the loop start (never step 1),
+// free-running and when following the DAW (beat 0 = the loop's first step).
+static void testLoopStart (double sr)
+{
+    for (int block : { 512, 41 })
+    {
+        Engine e;
+        e.prepare (sr, block);
+        for (int c = 0; c < 8; ++c) e.getPattern().set (c, c, on (1.0f));   // row c (note 36 + c) on step c
+        e.setPatternLength (8);
+        e.setLoopStart (4);
+        e.setPlaying (true);
+        const double sps = e.getSamplesPerStep();
+        const auto ev = renderMidi (e, (long long) (10.0 * sps), block);
+        std::vector<std::pair<long long, int>> ons;
+        for (const auto& x : ev) if ((x.status & 0xF0) == 0x90) ons.push_back ({ x.at, x.d1 - 36 });
+        bool ok = ons.size() == 10;
+        for (size_t k = 0; k < ons.size() && ok; ++k)
+            ok = ons[k].second == 4 + (int) (k % 4) && std::llabs (ons[k].first - (long long) std::ceil ((double) k * sps - 1e-6)) <= 1;
+        check (ok, "loop start: steps 5-8 loop (5 6 7 8 5 6 ...), steps 1-4 never play (block " + std::to_string (block) + ", "
+                       + std::to_string (ons.size()) + " notes)");
+    }
+    {
+        Engine e;
+        e.prepare (sr, 256);
+        e.setPatternLength (8);
+        e.setLoopStart (6);
+        e.setPatternLength (4);   // the end moved before the start: the loop is just the last step
+        check (e.getLoopStart() == 3, "loop start: always before the end (" + std::to_string (e.getLoopStart()) + ")");
+    }
+}
+
 static void testSubSteps (double sr)
 {
     {
@@ -1256,6 +1288,9 @@ int main (int argc, char** argv)
 
     std::printf ("Performance\n");
     testPerformance (sr);
+
+    std::printf ("Loop start\n");
+    testLoopStart (sr);
 
     std::printf ("Sub-steps\n");
     testSubSteps (sr);

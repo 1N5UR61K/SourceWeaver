@@ -219,6 +219,17 @@ Not in yet: Strata FX (Phase 8). See `PLAN.md`, section 13.
   column on a big window; otherwise **MOD PAGE** shows them in place of the module page (click a module to go back).
   Each modulator has a **Unipolar / Bipolar** switch; modulated knobs show the range as a green band.
 
+## Update 5 (2026-12-11)
+- **Loop start:** a loop bar above the grid (like Recursive's sampler). Drag its left edge = where the pattern starts
+  looping, its right edge = where it ends (the Steps), the middle = move the whole loop (keeps its length, keeps
+  playing, like a grain position). Ctrl + drag anywhere on the bar moves it; Ctrl + click outside the loop jumps it
+  there. The start line on the grid drags too. Exports, recorded takes and DAW sync follow the loop.
+- **Key commands:** every shortcut is now a command you can change in **File > Settings: My commands** (Ctrl+K):
+  search, Assign key / Add key / Remove keys / Default, Reset all, and **Export / Import** as an .xml file (keep a
+  copy for a new computer). Many new shortcuts: tools (B L E S M T C, O = Mono), Weave (Shift+P/C/F/M), Guide (G),
+  patterns (1-9, 0, Shift+1-6, Page Up/Down), loop (Alt+arrows), Click (K), Tap (Shift+T), export (Ctrl+E),
+  new project (Ctrl+N), MIDI Learn (Ctrl+L), tooltips (F1) and more.
+
 ## Update 4 (2026-12-11)
 - **Mutate** starts fresh every time: the box opens with all sliders at zero, and pressing **Mutate** keeps the
   result and sets the sliders back to zero for a new, different mutation. **Re-roll** = new random values, same sliders.

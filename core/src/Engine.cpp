@@ -151,6 +151,7 @@ Engine::Engine()
         patTempo[(size_t) p].store (kDefaultTempo);
         patQuantize[(size_t) p].store (getDefaultQuantizeIndex());
         patLength[(size_t) p].store (kDefaultSteps);
+        patLoopStart[(size_t) p].store (0);
     }
     for (int r = 0; r < kNumRows; ++r)
         rowMidi[(size_t) r].note.store (36 + r);   // like MIDI in "by note": C1 = row 1
@@ -213,6 +214,18 @@ void Engine::setTempo (int p, float bpm)
 void Engine::setQuantizeIndex (int p, int index)
 {
     patQuantize[(size_t) clampIndex (p)].store (clampT (index, 0, getNumNoteLengths() - 1));
+}
+
+void Engine::setLoopStart (int p, int step)
+{
+    patLoopStart[(size_t) clampIndex (p)].store (clampT (step, 0, kNumSteps - 1));
+}
+
+int Engine::getLoopStart (int p) const
+{
+    const auto i = (size_t) clampIndex (p);
+    const int len = std::max (1, patLength[i].load (std::memory_order_relaxed));
+    return clampT (patLoopStart[i].load (std::memory_order_relaxed), 0, len - 1);
 }
 
 void Engine::setPatternLength (int p, int steps)
@@ -331,7 +344,7 @@ int Engine::recordNote (int row, const CellValue& cell, CellValue* previous) noe
     if (early)
     {
         col = column + 1;
-        if (col >= patLength[(size_t) playIdx].load (std::memory_order_relaxed)) col = 0;
+        if (col >= patLength[(size_t) playIdx].load (std::memory_order_relaxed)) col = getLoopStart (playIdx);
     }
     CellValue c = cell;
     c.active = true;
@@ -910,8 +923,8 @@ void Engine::handleTransport (int numSamples) noexcept
     {
         playIdx = selectedPattern.load (std::memory_order_relaxed);
         if (! sync) effectiveTempo = (double) patTempo[(size_t) playIdx].load (std::memory_order_relaxed);
-        column = -1;
-        samplesToNextStep = 0.0;   // fire column 0 on the very first sample
+        column = getLoopStart (playIdx) - 1;
+        samplesToNextStep = 0.0;   // fire the loop's first step on the very first sample
         for (auto& r : ratchets) r.active = false;
         skipColumn.fill (-1);
         freeBeats = passBeat = 0.0;
@@ -958,10 +971,11 @@ void Engine::resyncToBeat (double beats, double sps) noexcept
 {
     const double stepBeats = getNoteLength (patQuantize[(size_t) playIdx].load (std::memory_order_relaxed)).beats;
     const int len = std::max (1, patLength[(size_t) playIdx].load (std::memory_order_relaxed));
+    const int start = getLoopStart (playIdx), loopLen = std::max (1, len - start);   // beat 0 = the loop's first step
     const double pos = beats / stepBeats;
     const auto idx = (long long) std::floor (pos);
     const double fracSamples = (pos - (double) idx) * sps;
-    const auto wrap = [len] (long long v) { long long m = v % len; return (int) (m < 0 ? m + len : m); };
+    const auto wrap = [start, loopLen] (long long v) { long long m = v % loopLen; return start + (int) (m < 0 ? m + loopLen : m); };
 
     for (auto& r : ratchets) r.active = false;
     if (fracSamples < 0.5 || fracSamples > sps - 0.5)
@@ -1050,10 +1064,11 @@ void Engine::process (float* L, float* R, int n) noexcept
         {
             if (samplesToNextStep <= kEps)
             {
-                // Wrap at the pattern's length; at the start of each pass, move to the selected pattern.
+                // Wrap at the pattern's end back to its loop start; at the start of each pass, move to the selected pattern.
                 int next = column + 1;
-                if (next >= patLength[(size_t) playIdx].load (std::memory_order_relaxed)) next = 0;
-                if (next == 0)
+                if (next >= patLength[(size_t) playIdx].load (std::memory_order_relaxed)) next = getLoopStart (playIdx);
+                const bool passStart = next == getLoopStart (playIdx);
+                if (passStart)
                 {
                     const int want = selectedPattern.load (std::memory_order_relaxed);
                     if (want != playIdx)
@@ -1065,15 +1080,16 @@ void Engine::process (float* L, float* R, int n) noexcept
                         sps = playingSamplesPerStep();
                         lastSamplesPerStep = sps;
                         lastQuantize = patQuantize[(size_t) playIdx].load (std::memory_order_relaxed);
+                        next = getLoopStart (playIdx);   // the new pattern's own loop start
                     }
                     passBeat = freeBeats;
                 }
                 column = next;
-                if (next == 0 && passStartOffset < 0) passStartOffset = i;
+                if (passStart && passStartOffset < 0) passStartOffset = i;
                 if (beatStartOffset < 0)
                 {
                     // Does this step start on a whole beat (counted from the pattern's start)?
-                    const double b = (double) next * getNoteLength (patQuantize[(size_t) playIdx].load (std::memory_order_relaxed)).beats;
+                    const double b = (double) (next - getLoopStart (playIdx)) * getNoteLength (patQuantize[(size_t) playIdx].load (std::memory_order_relaxed)).beats;
                     if (std::abs (b - std::round (b)) < 1.0e-6) { beatStartOffset = i; beatStartColumn = next; }
                 }
                 fireColumn (column, sps);
