@@ -358,7 +358,11 @@ void SourceweaverProcessor::timerCallback()
                 burstBefore = engine.getPattern (burstPattern).capture();
                 for (auto it = notes.rbegin(); it != notes.rend(); ++it)
                     if (it->pattern == burstPattern)
-                        burstBefore.cells[(size_t) (it->row * src::kNumSteps + it->col)] = src::Pattern::pack (it->previous);
+                    {
+                        const auto i = (size_t) (it->row * src::kNumSteps + it->col);
+                        burstBefore.cells[i] = src::Pattern::pack (it->previous);
+                        burstBefore.extra[i] = src::Pattern::packExtra (it->previous);
+                    }
             }
             lastRecordedMs = now;
         }
@@ -612,15 +616,15 @@ juce::String SourceweaverProcessor::exportMidi (int pattern, const juce::File& f
             int hits = 1;
             if (const int mask = src::hitMask (c); mask != 0)
             {
-                // Sub-steps: a note on each chosen quarter of the step, each the step's own length.
+                // Sub-steps: a note on each chosen eighth of the step, each the step's own length.
                 const double rowLen = (double) engine.getRowMidi (row).length;
                 const double subLen = len * std::min (1.0, (double) c.length);
                 const double subGate = engine.rowSendsMidi (row) ? subLen * rowLen : subLen - 1.0;
                 const int subMod = juce::jlimit (0, 127, (int) std::lround ((c.pan + 1.0f) * 63.5f));
-                for (int q = 0; q < 4; ++q)
+                for (int q = 0; q < src::kSubSteps; ++q)
                 {
                     if (((mask >> q) & 1) == 0) continue;
-                    const double on = start + q * 0.25 * len;
+                    const double on = start + q * len / src::kSubSteps;
                     if (engine.rowSendsMidi (row) && subMod != lastMod[(size_t) (channel - 1)])
                     {
                         track.addEvent (juce::MidiMessage::controllerEvent (channel, 1, subMod), on);

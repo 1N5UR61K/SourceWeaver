@@ -807,7 +807,7 @@ juce::ValueTree SourceweaverProcessor::patternToTree (int p, const juce::File&)
             if (v.timing >= 0) cell.setProperty ("timing", src::getNoteLength (v.timing).name, nullptr);
             if (std::abs (v.length - 1.0f) > 1.0e-4f) cell.setProperty ("length", v.length, nullptr);
             if (v.slice >= 0) cell.setProperty ("slice", v.slice, nullptr);
-        if (v.hits != 0) cell.setProperty ("hits", v.hits, nullptr);
+        if (v.hits != 0) cell.setProperty ("hits8", v.hits, nullptr);   // eighths of the step
             t.appendChild (cell, nullptr);
         }
     return t;
@@ -839,7 +839,14 @@ juce::String SourceweaverProcessor::loadPatternTree (int p, const juce::ValueTre
         v.timing = cell.hasProperty ("timing") ? src::findNoteLength (cell.getProperty ("timing").toString().toRawUTF8()) : -1;
         v.length = cell.getProperty ("length", 1.0f);
         v.slice = cell.getProperty ("slice", -1);
-        v.hits = juce::jlimit (0, 15, (int) cell.getProperty ("hits", 0));
+        if (cell.hasProperty ("hits8")) v.hits = juce::jlimit (0, 255, (int) cell.getProperty ("hits8"));
+        else
+        {
+            // Saved by the first sub-step version: quarters of the step (quarter q = eighth 2q).
+            const int quarters = juce::jlimit (0, 15, (int) cell.getProperty ("hits", 0));
+            v.hits = 0;
+            for (int q = 0; q < 4; ++q) if ((quarters >> q) & 1) v.hits |= 1 << (2 * q);
+        }
         grid[(size_t) src::cellIndex (r, c)] = v;
     }
     src::writeGrid (engine.getPattern (p), grid);

@@ -1146,10 +1146,20 @@ static void testSubSteps (double sr)
         Pattern p;
         CellValue c = on (0.8f);
         c.pan = -0.5f; c.pitch = 7.5f; c.length = 0.5f;
-        setHitMask (c, 0b1010);
+        setHitMask (c, 0b10001000);
         p.set (4, 9, c);
         const auto b = p.get (4, 9);
-        check (hitMask (b) == 0b1010 && std::abs (b.volume - 0.8f) < 0.001f && std::abs (b.pan + 0.5f) < 0.001f
+        CellValue e8 = on (0.5f);
+        e8.length = 0.125f;
+        setHitMask (e8, 0b00101000);
+        p.set (5, 9, e8);
+        const auto b8 = p.get (5, 9);
+        const auto st = p.capture();
+        p.clear();
+        p.restore (st);
+        check (hitMask (b8) == 0b00101000 && b8.length == 0.125f && hitMask (p.get (5, 9)) == 0b00101000 && p.get (5, 9).length == 0.125f,
+               "sub-steps: eighth hits and 1/8-step lengths are stored, and kept by undo");
+        check (hitMask (b) == 0b10001000 && std::abs (b.volume - 0.8f) < 0.001f && std::abs (b.pan + 0.5f) < 0.001f
                    && std::abs (b.pitch - 7.5f) < 0.001f && b.length == 0.5f && b.active,
                "sub-steps: the hits are stored with the step (volume, pan, half-semitone pitch exact)");
     }
@@ -1159,26 +1169,30 @@ static void testSubSteps (double sr)
         e.prepare (sr, block);
         CellValue c = on (1.0f);
         c.length = 0.5f;
-        setHitMask (c, 0b0101);                 // 1/32 at Speed 1/16: both halves of step 1
+        setHitMask (c, 0b00010001);             // 1/32 at Speed 1/16: both halves of step 1
         e.getPattern().set (0, 0, c);
         CellValue late = on (1.0f);
         late.length = 0.5f;
-        setHitMask (late, 0b0100);              // only the second half of step 3
+        setHitMask (late, 0b00010000);          // only the second half of step 3
         e.getPattern().set (0, 2, late);
         CellValue q = on (1.0f);
         q.length = 0.25f;
-        setHitMask (q, 0b1111);                 // 1/64: four hits in step 5
+        setHitMask (q, 0b01010101);             // 1/64: four hits in step 5
         e.getPattern().set (0, 4, q);
+        CellValue t = on (1.0f);
+        t.length = 0.125f;
+        setHitMask (t, 0b00001010);             // eighths (Speed 1/4, Grid 1/32): hits at 1/8 and 3/8 of step 6
+        e.getPattern().set (0, 5, t);
         e.setPlaying (true);
         const double sps = e.getSamplesPerStep();
-        const auto ev = renderMidi (e, (long long) (6.0 * sps), block);
+        const auto ev = renderMidi (e, (long long) (6.9 * sps), block);
         std::vector<long long> ons, offs;
         for (const auto& x : ev)
         {
             if ((x.status & 0xF0) == 0x90) ons.push_back (x.at);
             if ((x.status & 0xF0) == 0x80) offs.push_back (x.at);
         }
-        const std::vector<double> want { 0.0, 0.5, 2.5, 4.0, 4.25, 4.5, 4.75 };
+        const std::vector<double> want { 0.0, 0.5, 2.5, 4.0, 4.25, 4.5, 4.75, 5.125, 5.375 };
         bool ok = ons.size() == want.size();
         for (size_t k = 0; k < want.size() && ok; ++k)
             ok = std::llabs (ons[k] - (long long) std::ceil (want[k] * sps - 1e-6)) <= 1;

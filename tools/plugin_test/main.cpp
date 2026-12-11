@@ -1574,8 +1574,8 @@ int main (int argc, char** argv)
             const auto second = sp.get (5, 3);
             click (at (5, 3, 0.2f));
             const auto both = sp.get (5, 3);
-            check (second.active && src::hitMask (second) == 0b0100 && std::abs (second.length - 0.5f) < 1.0e-6f
-                       && src::hitMask (both) == 0b0101,
+            check (second.active && src::hitMask (second) == 0b00010000 && std::abs (second.length - 0.5f) < 1.0e-6f
+                       && src::hitMask (both) == 0b00010001,
                    "Grid 1/32 at Speed 1/16: a click on the second half of a cell draws a 1/32 hit there; the first half adds another");
             {
                 const auto from = at (6, 0, 0.1f), to = at (6, 3, 0.9f);
@@ -1585,19 +1585,35 @@ int main (int argc, char** argv)
                 sg.mouseUp (ev (to, from, false, true));
             }
             bool filled = true;
-            for (int c = 0; c < 4; ++c) filled = filled && src::hitMask (sp.get (6, c)) == 0b0101;
+            for (int c = 0; c < 4; ++c) filled = filled && src::hitMask (sp.get (6, c)) == 0b00010001;
             check (filled && ! sp.get (6, 4).active, "Grid 1/32: dragging along a row fills every half step");
             click (at (5, 3, 0.75f), true);
-            check (src::hitMask (sp.get (5, 3)) == 0b0001, "Grid 1/32: right-click erases just that half");
+            check (src::hitMask (sp.get (5, 3)) == 0b00000001, "Grid 1/32: right-click erases just that half");
             proc.setDrawGridIndex (src::findNoteLength ("1/64"));
             click (at (7, 8, 0.6f));
             const auto q = sp.get (7, 8);
-            check (src::hitMask (q) == 0b0100 && std::abs (q.length - 0.25f) < 1.0e-6f, "Grid 1/64: a click draws a 1/64 hit on its quarter");
+            check (src::hitMask (q) == 0b00010000 && std::abs (q.length - 0.25f) < 1.0e-6f, "Grid 1/64: a click draws a 1/64 hit on its quarter");
+            // Speed 1/4 with Grid 1/32: eighths of a step (the owner's case).
+            eng.setQuantizeIndex (src::findNoteLength ("1/4"));
+            proc.setDrawGridIndex (src::findNoteLength ("1/32"));
+            click (at (9, 2, 0.4f));
+            {
+                const auto from = at (10, 0, 0.02f), to = at (10, 0, 0.98f);
+                sg.mouseDown (ev (from, from, false, false));
+                for (float k = 0.1f; k <= 1.0f; k += 0.1f)
+                    sg.mouseDrag (ev (from + (to - from) * k, from, false, true));
+                sg.mouseUp (ev (to, from, false, true));
+            }
+            const auto e1 = sp.get (9, 2);
+            check (src::hitMask (e1) == 0b00001000 && std::abs (e1.length - 0.125f) < 1.0e-6f && src::hitMask (sp.get (10, 0)) == 0xff,
+                   "Grid 1/32 at Speed 1/4: a click draws a 1/32 hit on its eighth; a drag fills all eight");
+            eng.setQuantizeIndex (src::findNoteLength ("1/16"));
             const auto sf = out.getChildFile ("substeps.srcproj");
             proc.saveToFile (proc.projectToTree (sf), sf);
             proc.newProject();
             proc.loadFile (sf);
-            check (src::hitMask (sp.get (5, 3)) == 0b0001 && src::hitMask (sp.get (7, 8)) == 0b0100 && src::hitMask (sp.get (6, 2)) == 0b0101,
+            check (src::hitMask (sp.get (5, 3)) == 0b1 && src::hitMask (sp.get (7, 8)) == 0b00010000 && src::hitMask (sp.get (6, 2)) == 0b00010001
+                       && src::hitMask (sp.get (9, 2)) == 0b00001000 && std::abs (sp.get (9, 2).length - 0.125f) < 1.0e-6f,
                    "sub-steps are saved with the project");
             proc.newProject();
         }

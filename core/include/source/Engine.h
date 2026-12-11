@@ -99,15 +99,17 @@ struct CellValue
     float pitch  = 0.0f;        // semitones, -24..+24
     float probability = 1.0f;   // 0..1, rolled every time the playhead reaches the cell
     int   timing = -1;          // -1 = same as the grid, else an index into the note-length table
-    float length = 1.0f;        // in cells, quarter steps from 0.25 to 15.75 (longer = stretched / longer note)
+    float length = 1.0f;        // in cells, eighth steps from 0.125 to 15.75 (longer = stretched / longer note)
     int   slice = -1;           // sliced rows (recorded into the row): which slice plays, -1 = its own column's
-    int   hits = 0;             // sub-steps (drawn with a Grid finer than the Speed): bit q = a hit on quarter q of the
-                                // step (0b0101 = two 1/32 hits at Speed 1/16), each `length` long. 0 = one normal hit.
+    int   hits = 0;             // sub-steps (drawn with a Grid finer than the Speed): bit e = a hit on eighth e of the
+                                // step (0b00010001 = two 1/32 hits at Speed 1/16; at Speed 1/4 each bit is a 1/32),
+                                // each `length` long. 0 = one normal hit.
 };
-/** The quarters of a step that play (bits 0-3; 0 = the whole step, as usual). */
-inline int  hitMask (const CellValue& c) noexcept            { return c.hits & 0xf; }
-inline void setHitMask (CellValue& c, int mask) noexcept     { c.hits = mask & 0xf; }
-constexpr float kMinCellLength = 0.25f, kMaxCellLength = 15.75f;
+constexpr int kSubSteps = 8;    // sub-step positions in a step (eighths)
+/** The eighths of a step that play (bits 0-7; 0 = the whole step, as usual). */
+inline int  hitMask (const CellValue& c) noexcept            { return c.hits & 0xff; }
+inline void setHitMask (CellValue& c, int mask) noexcept     { c.hits = mask & 0xff; }
+constexpr float kMinCellLength = 0.125f, kMaxCellLength = 15.75f;
 
 /** 32 rows x 64 steps. Each cell is one lock-free 64-bit atomic. */
 class Pattern
@@ -117,7 +119,8 @@ public:
     struct State
     {
         std::array<uint64_t, kNumRows * kNumSteps> cells {};
-        bool operator== (const State& o) const { return cells == o.cells; }
+        std::array<uint16_t, kNumRows * kNumSteps> extra {};   // see Pattern::packExtra
+        bool operator== (const State& o) const { return cells == o.cells && extra == o.extra; }
         bool operator!= (const State& o) const { return ! (*this == o); }
     };
 
@@ -131,9 +134,13 @@ public:
 
     static uint64_t  pack (const CellValue& v);
     static CellValue unpack (uint64_t bits);
+    /** The rest of a cell that doesn't fit in its 64 bits: the sub-step hits (bits 0-7) and an extra eighth of length (bit 8). */
+    static uint16_t  packExtra (const CellValue& v);
+    static CellValue unpack (uint64_t bits, uint16_t extra);
 
 private:
     std::array<std::atomic<uint64_t>, kNumRows * kNumSteps> cells;
+    std::array<std::atomic<uint16_t>, kNumRows * kNumSteps> extra;
 };
 
 //==============================================================================
@@ -338,8 +345,8 @@ private:
         int remaining = 0;
         CellValue cell;
         long long gate = 0;
-        int quarterMask = 0;      // sub-steps: the quarters still to play (0 = evenly spaced repeats)
-        int quarter = 0;          // sub-steps: the quarter that plays next
+        int quarterMask = 0;      // sub-steps: the eighths of the step to play (0 = evenly spaced repeats)
+        int quarter = 0;          // sub-steps: the eighth that plays next
         double stretch = 1.0;
         bool shortened = false;
     };

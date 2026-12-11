@@ -229,6 +229,8 @@ Not in yet: Strata FX (Phase 8). See `PLAN.md`, section 13.
   copy for a new computer). Many new shortcuts: tools (B L E S M T C, O = Mono), Weave (Shift+P/C/F/M), Guide (G),
   patterns (1-9, 0, Shift+1-6, Page Up/Down), loop (Alt+arrows), Click (K), Tap (Shift+T), export (Ctrl+E),
   new project (Ctrl+N), MIDI Learn (Ctrl+L), tooltips (F1) and more.
+- **Eighths:** sub-steps now go down to an eighth of a step, so Grid 1/32 works at Speed 1/4 (and 1/64 at 1/8);
+  steps can be as short as 1/8 of a cell. Projects saved with the earlier quarter sub-steps open as before.
 
 ## Update 4 (2026-12-11)
 - **Mutate** starts fresh every time: the box opens with all sliders at zero, and pressing **Mutate** keeps the
