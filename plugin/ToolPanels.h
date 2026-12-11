@@ -6,8 +6,9 @@
 #include <functional>
 
 /** Mutate pop-up: random (or fixed "offset") changes to the selected steps, heard live.
-    Every slider move recomputes from the steps as they were when the box opened, so the
-    amounts never pile up. The whole visit is one undo step. */
+    Every slider move recomputes from the starting point, so the amounts never pile up. The box opens
+    with every slider at zero; Mutate applies the changes and zeroes the sliders for a new mutation.
+    The whole visit is one undo step. */
 class MutatePanel : public juce::Component
 {
 public:
@@ -25,6 +26,7 @@ public:
 
     // For the headless test.
     void pressMutate() { if (mutateButton.onClick) mutateButton.onClick(); }
+    void pressReroll() { if (rerollButton.onClick) rerollButton.onClick(); }
     juce::Slider& getVolumeSlider() { return volume; }
     juce::Slider& getLengthSlider() { return length; }
 
@@ -33,6 +35,7 @@ private:
     void setMode (bool offset);
     void loadSliders();
     src::MutateSettings& current() { return state.offsetMode ? state.offset : state.random; }
+    static void zeroAmounts (src::MutateSettings& m) { m.volume = m.pan = m.pitch = m.chance = m.timing = m.length = 0.0f; }
 
     SourceweaverProcessor& proc;
     src::Selection selection;
@@ -46,7 +49,7 @@ private:
     juce::Slider volume, pan, pitch, chance, timing, length;
     juce::Label volumeLabel, panLabel, pitchLabel, chanceLabel, timingLabel, lengthLabel;
     juce::ToggleButton semitones { "Whole semitones" };
-    juce::TextButton mutateButton { "Mutate" }, keepButton { "Keep" }, resetButton { "Reset" };
+    juce::TextButton mutateButton { "Mutate" }, rerollButton { "Re-roll" }, resetButton { "Reset" };
 };
 
 //==============================================================================

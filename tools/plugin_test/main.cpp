@@ -252,11 +252,30 @@ int main (int argc, char** argv)
                     if (pat.get (2, c).active && std::abs (pat.get (2, c).volume - 0.8f) > 0.02f) changed = true;
                 check (changed && row3same, "mutate box: changes the selected steps live, others untouched");
                 const auto rolled = pat.capture();
+                mp.pressReroll();
+                check (pat.capture() != rolled, "mutate box: Re-roll rolls new values");
+                const auto applied = pat.capture();
+                const auto appliedCells = src::readGrid (pat);
                 mp.pressMutate();
-                check (pat.capture() != rolled, "mutate box: Mutate rolls new values");
+                check (pat.capture() == applied && mp.getVolumeSlider().getValue() == 0.0,
+                       "mutate box: Mutate applies the changes and sets the sliders back to zero");
+                mp.getVolumeSlider().setValue (30.0, juce::sendNotificationSync);
+                bool fromApplied = true;   // a new mutation starts from the mutated steps
+                for (int c = 0; c < src::kDefaultSteps; ++c)
+                    if (pat.get (2, c).active && std::abs (pat.get (2, c).volume - appliedCells[(size_t) src::cellIndex (2, c)].volume) > 0.31f) fromApplied = false;
+                check (fromApplied && pat.capture() != applied, "mutate box: the next mutation starts from the mutated steps");
             }
             h.undo();
             check (std::abs (pat.get (2, 0).volume - 0.8f) < 0.001f, "mutate box: undo brings the old volumes back");
+            {
+                // Opening it again starts from zero: nothing changes on its own (another row, another mutation).
+                src::Selection row3; row3.addArea ({ 3, 0, 1, src::kDefaultSteps });
+                const auto before = pat.capture();
+                MutatePanel mp (proc, row3, state, nullptr);
+                check (pat.capture() == before && mp.getVolumeSlider().getValue() == 0.0,
+                       "mutate box: opens with the sliders at zero (the last mutation is not applied again)");
+            }
+            h.undo();
         }
 
         // Curve box: one step per column across the whole grid, drawn as soon as it opens.

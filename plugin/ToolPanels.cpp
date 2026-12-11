@@ -32,12 +32,15 @@ MutatePanel::MutatePanel (SourceweaverProcessor& p, const src::Selection& sel, S
 {
     proc.getHistory().begin();
     base = src::readGrid (proc.getEngine().getPattern());
-    state.offset = {};
+    // Every visit starts from zero: nothing changes until you move a slider (only the mode and
+    // "Whole semitones" are remembered).
+    zeroAmounts (state.random);
+    zeroAmounts (state.offset);
     state.offset.offset = true;
 
     styleTitle (title, sel.any() ? "Mutate the selected steps" : "Mutate the whole grid");
     addAndMakeVisible (title);
-    hint.setText ("Changes are live. Close the box to keep them (Undo takes them back).", juce::dontSendNotification);
+    hint.setText ("Changes are live. Mutate applies them and sets the sliders back to zero.", juce::dontSendNotification);
     hint.setColour (juce::Label::textColourId, look::textDim);
     hint.setFont (juce::FontOptions (12.0f));
     addAndMakeVisible (hint);
@@ -68,24 +71,25 @@ MutatePanel::MutatePanel (SourceweaverProcessor& p, const src::Selection& sel, S
     semitones.onClick = [this] { state.random.wholeSemitones = semitones.getToggleState(); apply(); };
     addAndMakeVisible (semitones);
 
-    mutateButton.setTooltip ("Roll new random values (from the steps as they were when you opened this box).");
-    mutateButton.onClick = [this] { state.random.seed = (uint32_t) random.nextInt(); apply(); };
-    keepButton.setTooltip ("Keep what you hear and carry on mutating from there.");
-    keepButton.onClick = [this]
+    mutateButton.setTooltip ("Apply what you hear, and set the sliders back to zero for a new mutation\n"
+                             "(of the same steps, or close the box and pick others). Closing the box also keeps the changes.");
+    mutateButton.onClick = [this]
     {
-        base = src::readGrid (proc.getEngine().getPattern());
-        if (state.offsetMode) { state.offset = {}; state.offset.offset = true; loadSliders(); }
-        else state.random.seed = (uint32_t) random.nextInt();
+        base = src::readGrid (proc.getEngine().getPattern());   // the mutated steps are now the starting point
+        zeroAmounts (current());
+        state.random.seed = (uint32_t) random.nextInt();
+        loadSliders();
     };
+    rerollButton.setTooltip ("Random mode: roll new random values with the same slider amounts.");
+    rerollButton.onClick = [this] { state.random.seed = (uint32_t) random.nextInt(); apply(); };
     resetButton.setTooltip ("Set the sliders back to zero (no change).");
     resetButton.onClick = [this]
     {
-        auto& m = current();
-        m.volume = m.pan = m.pitch = m.chance = m.timing = m.length = 0.0f;
+        zeroAmounts (current());
         loadSliders();
         apply();
     };
-    for (auto* b : { &mutateButton, &keepButton, &resetButton }) addAndMakeVisible (*b);
+    for (auto* b : { &mutateButton, &rerollButton, &resetButton }) addAndMakeVisible (*b);
 
     random.setSeedRandomly();
     if (state.random.seed == 1) state.random.seed = (uint32_t) random.nextInt();
@@ -120,7 +124,7 @@ void MutatePanel::setMode (bool offset)
     length.setEnabled (! offset);
     lengthLabel.setEnabled (! offset);
     semitones.setEnabled (! offset);
-    mutateButton.setEnabled (! offset);
+    rerollButton.setEnabled (! offset);
     loadSliders();
     apply();
 }
@@ -178,7 +182,7 @@ void MutatePanel::resized()
     auto buttons = area.removeFromTop (28);
     mutateButton.setBounds (buttons.removeFromLeft (110));
     buttons.removeFromLeft (6);
-    keepButton.setBounds (buttons.removeFromLeft (80));
+    rerollButton.setBounds (buttons.removeFromLeft (80));
     resetButton.setBounds (buttons.removeFromRight (80));
 }
 
