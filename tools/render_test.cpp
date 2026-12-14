@@ -1306,8 +1306,11 @@ static void testMetronome (double sr)
             if (i > (int) (sr * 0.15) && i < (int) (sr * 0.17)) late += L[(size_t) i] * L[(size_t) i];
             if (i > 0) diff = std::max (diff, std::abs (L[(size_t) i] - L[(size_t) i - 1]));
         }
-        check (std::abs (L[0]) < 0.01f && peak > 0.15f && peak < 0.5f && late < early * 0.01f && diff < 0.12f && ! c.isActive(),
-               "metronome: the woodblock starts softly, peaks at " + std::to_string (peak) + ", dies away, no sharp edges (max step "
+        // vox2midi's click: quiet (peak ~0.1), dry, gone in 40 ms.
+        float tail = 0.0f;
+        for (int i = (int) (sr * 0.045); i < n; ++i) tail = std::max (tail, std::abs (L[(size_t) i]));
+        check (std::abs (L[0]) < 0.01f && peak > 0.05f && peak < 0.25f && late < early * 0.01f && tail == 0.0f && diff < 0.12f && ! c.isActive(),
+               "metronome: vox2midi's dry wooden tick, starts softly, peaks at " + std::to_string (peak) + ", dies away, no sharp edges (max step "
                    + std::to_string (diff) + ")");
         writeStereoWav24 ("metronome_click.wav", L.data(), R.data(), n, (int) sr);
     }

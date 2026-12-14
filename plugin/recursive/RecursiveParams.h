@@ -6,7 +6,7 @@
 namespace params {
 
 // The modulation section: 4 modulators and a 32-row matrix ("mod<i>_*" / "mm<r>_*" parameters).
-constexpr int kMods = 4, kModRows = 32;
+constexpr int kMods = 8, kModRows = 32;  // 8 modulators (was 4), like Recursive Mod
 
 // One row in a module page: what control to draw for which parameter.
 enum class Ctl { Knob, Choice, Toggle };
@@ -265,6 +265,9 @@ inline const std::vector<juce::String>& modDestinations() {
       "sed_pan", "sed_pitch", "sed_crush", "sed_comb",
       "smp_density", "smp_level", "smp_lstart", "smp_lend", "smp_genamt" };
     for (int i = 1; i <= 4; ++i)
+      for (const char* s : { "_rate", "_shape", "_phase", "_speed", "_slamt", "_macro" })
+        v.push_back("mod" + juce::String(i) + s);
+    for (int i = 5; i <= 8; ++i)  // Dec 2026: modulators 5-8 (append-only list)
       for (const char* s : { "_rate", "_shape", "_phase", "_speed", "_slamt", "_macro" })
         v.push_back("mod" + juce::String(i) + s);
     return v;

@@ -188,7 +188,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout params::createLayout() {
     for (int i = 0; i < mmfx::Modulator::WAVE_COUNT; ++i) waves.add(mmfx::Modulator::waveName(i));
     for (int i = 0; i < mmfx::Modulator::kModels; ++i) models.add(mmfx::Modulator::modelName(i));
     for (int i = 0; i < mmfx::Modulator::kNotes; ++i) notes.add(mmfx::Modulator::noteName(i));
-    for (int m = 0; m < 4; ++m) {
+    for (int m = 0; m < params::kMods; ++m) {   // mod5..mod8 added Dec 2026 (older projects: Off)
       const juce::String pre = "mod" + juce::String(m + 1) + "_", nm = "Mod " + juce::String(m + 1) + " ";
       auto id = [&](const char* s) { return pre + s; };
       auto nmf = [&](const char* s) { return nm + s; };
@@ -250,10 +250,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout params::createLayout() {
         if (prm->getParameterID() == d) { name = prm->getName(64); break; }
       dests.add(name);
     }
+    juce::StringArray sources { "None" };  // append-only: a row stores the slot number
+    for (int m = 0; m < params::kMods; ++m) sources.add("Mod " + juce::String(m + 1));
     for (int r = 0; r < params::kModRows; ++r) {
       const juce::String pre = "mm" + juce::String(r + 1) + "_", nm = "Matrix " + juce::String(r + 1) + " ";
-      p.push_back(std::make_unique<APC>(juce::ParameterID { pre + "src", 1 }, nm + "Source",
-                                        juce::StringArray { "None", "Mod 1", "Mod 2", "Mod 3", "Mod 4" }, 0));
+      p.push_back(std::make_unique<APC>(juce::ParameterID { pre + "src", 1 }, nm + "Source", sources, 0));
       p.push_back(std::make_unique<APC>(juce::ParameterID { pre + "dst", 1 }, nm + "Target", dests, 0));
       p.push_back(std::make_unique<APF>(juce::ParameterID { pre + "amt", 1 }, nm + "Amount", Range(-1.0f, 1.0f, 0.0001f), 0.5f,
                                         attr([](float v) { return percent(v); })));

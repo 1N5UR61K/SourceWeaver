@@ -187,7 +187,7 @@ int main (int argc, char** argv)
         eng.setSlotSettings (1, {});
         proc.setStateInformation (saved.getData(), (int) saved.getSize());
         check (loopCont && manualRestart && oneShotCont && eng.getSlotSettings (1).subHitsContinue && ! eng.getSlotSettings (5).subHitsContinue,
-               "1/32 hits switch: Loop sets Continue, Restart / Continue can be set by hand, saved with the project (default Restart)");
+               "Sub-hits switch: Loop sets Continue, Restart / Continue can be set by hand, saved with the project (default Restart)");
         for (int s : { 1, 2, 3 }) eng.setSlotSettings (s, {});
     }
 
@@ -1316,6 +1316,32 @@ int main (int argc, char** argv)
             check (hi > 2.0f * lo && proc.rowShown[(size_t) row].load() >= 0.0f,
                    "Recursive modulation: an LFO on Magma's cutoff sweeps it (" + juce::String (juce::roundToInt (lo)) + " .. "
                        + juce::String (juce::roundToInt (hi)) + " Hz)");
+            {
+                // 8 modulators (Dec 2026): the same row driven by Mod 8 sweeps the cutoff too.
+                setPlain ("mod8_type", (float) mmfx::Modulator::LFO);
+                setPlain ("mod8_bip", 1.0f);
+                setPlain ("mod8_sync", 0.0f);
+                setPlain ("mod8_rate", 4.0f);
+                setPlain (params::rowId (row, "src"), 8.0f);
+                float lo8 = 1.0e9f, hi8 = 0.0f;
+                eng.setPlaying (true);
+                for (int b = 0; b < 60; ++b)
+                {
+                    io.clear();
+                    midi.clear();
+                    proc.processBlock (io, midi);
+                    const float c = proc.getChain().filter.params.cutoffHz;
+                    lo8 = juce::jmin (lo8, c);
+                    hi8 = juce::jmax (hi8, c);
+                }
+                eng.setPlaying (false);
+                auto* srcChoice = dynamic_cast<juce::AudioParameterChoice*> (proc.apvts.getParameter (params::rowId (row, "src")));
+                check (SourceweaverProcessor::kMods == 8 && srcChoice != nullptr && srcChoice->choices.size() == 9 && hi8 > 2.0f * lo8,
+                       "Recursive modulation: 8 modulators, Mod 8 sweeps the cutoff (" + juce::String (juce::roundToInt (lo8)) + " .. "
+                           + juce::String (juce::roundToInt (hi8)) + " Hz)");
+                setPlain (params::rowId (row, "src"), 1.0f);
+                setPlain ("mod8_type", 0.0f);
+            }
             // The modulation ring shows on the knob.
             se.getRackForTest()->select (1);
             for (int i = 0; i < 3; ++i) { io.clear(); eng.setPlaying (true); proc.processBlock (io, midi); }
@@ -1768,7 +1794,7 @@ int main (int argc, char** argv)
             return peak;
         };
         const float offPeak = playPeak (false, 10), onPeak = playPeak (true, 10);
-        check (offPeak < 1.0e-4f && onPeak > 0.15f, "metronome: the Click button adds a woodblock on the beat (peak "
+        check (offPeak < 1.0e-4f && onPeak > 0.05f, "metronome: the Click button adds a wooden tick on the beat (peak "
                                                          + juce::String (onPeak, 2) + ", off " + juce::String (offPeak, 4) + ")");
         se.resized();
         proc.setClickOn (false);
