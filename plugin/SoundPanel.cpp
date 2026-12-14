@@ -155,7 +155,7 @@ SoundPanel::SoundPanel (SourceweaverProcessor& p) : proc (p), wave (p)
     addAndMakeVisible (wave);
 
     for (auto [l, t] : { std::pair<juce::Label*, const char*> { &playbackLabel, "Playback" },
-                         { &pitchLabel, "Pitch" }, { &voicesLabel, "Notes" }, { &subHitsLabel, "1/32 hits" } })
+                         { &pitchLabel, "Pitch" }, { &voicesLabel, "Notes" }, { &subHitsLabel, "Sub-hits" } })
     {
         l->setText (t, juce::dontSendNotification);
         l->setColour (juce::Label::textColourId, look::textDim);
@@ -174,11 +174,11 @@ SoundPanel::SoundPanel (SourceweaverProcessor& p) : proc (p), wave (p)
                  "Cut: a new note in this row stops the previous one.",
                  "Overlap: notes ring on top of each other (up to the number set below).");
     setupChoice (restartHits, continueHits, 2004,
-                 "Sub-steps (hits drawn on a Grid finer than the Speed, like 1/32 or 1/64):\n"
-                 "Restart: every hit starts the sound again from its beginning (rolls, retriggers).\n"
+                 "Sub-hits: steps smaller than a column or starting inside one (Grid 1/32, 1/64, 1/128, triplets...).\n"
+                 "Restart: every sub-hit starts the sound again from its beginning (rolls, retriggers).\n"
                  "Switching a row to One-shot sets this too.",
-                 "Sub-steps (hits drawn on a Grid finer than the Speed, like 1/32 or 1/64):\n"
-                 "Continue: every hit plays the sound from where it would be at that moment, so the hits\n"
+                 "Sub-hits: steps smaller than a column or starting inside one (Grid 1/32, 1/64, 1/128, triplets...).\n"
+                 "Continue: every sub-hit plays the sound from where it would be at that moment, so the hits\n"
                  "chop up one running sound (like a gate) instead of restarting it. Switching a row to Loop sets this too.");
 
     setupSlider (overlapCount, overlapLabel, "Max notes", 1, src::kMaxOverlapVoices, 1, 0, "",

@@ -231,8 +231,8 @@ Not in yet: Strata FX (Phase 8). See `PLAN.md`, section 13.
   new project (Ctrl+N), MIDI Learn (Ctrl+L), tooltips (F1) and more.
 - **Eighths:** sub-steps now go down to an eighth of a step, so Grid 1/32 works at Speed 1/4 (and 1/64 at 1/8);
   steps can be as short as 1/8 of a cell. Projects saved with the earlier quarter sub-steps open as before.
-- **1/32 hits: Restart / Continue** (Sound panel, per row): Restart plays the sound again from its start on every
-  sub-step hit; Continue plays it from where it would be at that moment, chopping one running sound like a gate.
+- **Sub-hits: Restart / Continue** (Sound panel, per row; for every step smaller than a column or starting inside
+  one: 1/32, 1/64, 1/128, triplets): Restart plays the sound again from its start on every sub-hit; Continue plays it from where it would be at that moment, chopping one running sound like a gate.
   Switching a row to Loop sets Continue, One-shot sets Restart. Older projects load as Restart (as they sounded).
 
 ## Update 4 (2026-12-11)
