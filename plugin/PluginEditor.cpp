@@ -552,7 +552,21 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
     syncRecursive();
     setResizable (true, true);
     setResizeLimits (1270, 640, 2600, 1800);
-    setSize (1300, 800);
+    {
+        // Opens big enough for full-size grid cells, with nothing beside the grid: the plus (and Recursive) only
+        // appear once the window is made wider. Smaller screens get as much of that as fits.
+        int w = 1590, h = 1250;
+        if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+        {
+            const auto user = d->userArea;
+            if (user.getWidth() > 0 && user.getHeight() > 0)
+            {
+                w = juce::jlimit (1270, w, user.getWidth() - 40);
+                h = juce::jlimit (640, h, user.getHeight() - 80);
+            }
+        }
+        setSize (w, h);
+    }
     selectTool (GridView::Tool::draw);
     refreshPatternControls();
     registerCommands();

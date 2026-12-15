@@ -1106,6 +1106,19 @@ int main (int argc, char** argv)
         check (! proc.isRecursiveOn() && se.getRackForTest() == nullptr && se.voidShownForTest(), "Recursive: hidden to begin with, the void shows on a big window");
         ed->setSize (1270, 800);
         check (! se.voidShownForTest(), "Layout: on a small window there is no void (and no plus)");
+        {
+            // The opening size (owner's screenshot, 15 Dec): full-size grid, no plus until the window is widened.
+            std::unique_ptr<juce::AudioProcessorEditor> fresh (proc.createEditor());
+            fresh->setSize (1590, 1250);
+            auto& fe = dynamic_cast<SourceweaverEditor&> (*fresh);
+            check (! fe.voidShownForTest(), "Layout: at the opening size there is no plus beside the grid");
+            auto img = fresh->createComponentSnapshot (fresh->getLocalBounds());
+            juce::PNGImageFormat png;
+            auto f = out.getChildFile ("window_default.png");
+            f.deleteFile();
+            juce::FileOutputStream os (f);
+            png.writeImageToStream (img, os);
+        }
         ed->setSize (1900, 1050);
         se.showSecretMenuForTest (2);
         check (proc.isRecursiveOn() && se.getRackForTest() != nullptr && se.getRackForTest()->getWidth() > 200
