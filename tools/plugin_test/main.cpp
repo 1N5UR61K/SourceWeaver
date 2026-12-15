@@ -1540,6 +1540,18 @@ int main (int argc, char** argv)
                    + juce::String (proc.getModData (0).steps[3]) + " / " + proc.wavetableName() + ")");
         se.showSecretMenuForTest (2);
         check (! proc.isRecursiveOn() && se.getRackForTest() == nullptr, "Recursive: sent back into the void");
+        // With 64 columns the plus must stay, so Recursive can always be called (and called back) out of the void.
+        proc.setGridColumns (64);
+        se.resized();
+        check (se.voidShownForTest(), "64 columns: the void and its plus still show on a big window");
+        se.showSecretMenuForTest (2);
+        check (proc.isRecursiveOn() && se.getRackForTest() != nullptr, "64 columns: Recursive can be added");
+        se.showSecretMenuForTest (2);
+        check (! proc.isRecursiveOn() && se.voidShownForTest(), "64 columns: after removing Recursive the plus comes back");
+        se.showSecretMenuForTest (2);
+        check (proc.isRecursiveOn() && se.getRackForTest() != nullptr, "64 columns: Recursive can be added again");
+        se.showSecretMenuForTest (2);
+        proc.setGridColumns (32);
         proc.newProject();
     }
 

@@ -277,7 +277,7 @@ plugin test (`SourceweaverPluginTest <input folder> <output folder>`). `plugin/`
   step in every column: that was the "it always draws at the Speed" bug).
 - Sub-steps are now 24 per column (halves, quarters, eighths and triplets), and a step's hits can be longer than
   a column. Older projects open as they were.
-- **64 steps** are back: through the plus beside the grid, Grid 32 / 64 (Ctrl+Shift+G), or by setting Steps past 32.
+- **64 steps** are back: Grid 32 / 64 (Ctrl+Shift+G), or by setting Steps past 32. The grid opens at 32.
 - The grid fills its room and **scrolls sideways** when the columns don't fit (64 steps, Recursive and Modulation open).
   **Ctrl + mouse wheel** zooms (Ctrl+0 = square cells); the plain wheel scrolls.
 - Mutate in Offset mode now also moves Timing (notches) and Length (cells).

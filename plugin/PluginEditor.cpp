@@ -829,13 +829,22 @@ void SourceweaverEditor::resized()
         // The grid: square cells (times the zoom). With 64 columns it fills its room; when the columns don't fit
         // it scrolls sideways instead of squeezing them.
         const int room = area.getWidth() - reserve;
-        const int natural = (int) (std::floor ((float) area.getHeight() / (float) src::kNumRows) * grid.getZoom()) * cols + 1;
-        const int gridW = juce::jmin (room, natural);
-        grid.setBounds (area.removeFromLeft (cols == src::kNumSteps ? room : gridW));
+        const int cell = (int) (std::floor ((float) area.getHeight() / (float) src::kNumRows) * grid.getZoom());
+        const int natural = cell * cols + 1, natural32 = cell * src::kDefaultSteps + 1;
+        int gridW = juce::jmin (room, natural);
+        if (cols == src::kNumSteps)
+        {
+            // 64 columns fill their room and scroll. Without Recursive they still leave the void (and its plus)
+            // wherever 32 columns would, so Recursive can always be called, whatever the number of steps.
+            gridW = room;
+            if (rack == nullptr && room - natural32 >= kMinVoid) gridW = juce::jmax (natural32, room - kRackWidth - kMargin);
+        }
+        grid.setBounds (area.removeFromLeft (gridW));
         // What is left over (a wide or maximised window): the void, or Recursive's rack when it has been called.
         area.removeFromLeft (kMargin);
         // The void (and its plus, the way into Recursive) only appears when the window is big enough.
-        voidPad.setVisible (rack == nullptr && cols == src::kDefaultSteps && area.getWidth() >= kMinVoid);
+        // (Whatever the number of columns: with 64 the plus used to vanish, and Recursive could not come back.)
+        voidPad.setVisible (rack == nullptr && area.getWidth() >= kMinVoid);
         voidPad.setBounds (area);
         if (showRack)   // with the mod matrix in it, the rack takes the full height
             rack->setBounds (area.withWidth (juce::jmin (area.getWidth(), 340))
@@ -884,8 +893,7 @@ void SourceweaverEditor::showSecretMenu (juce::Component* target)
 {
     juce::PopupMenu m;
     m.addSectionHeader (juce::String::fromUTF8 ("\xe2\x80\xa6the weave goes deeper"));
-    m.addItem (1, proc.getGridColumns() == src::kNumSteps ? juce::String::fromUTF8 ("Back to 32 \xc3\x97 32")
-                                                            : juce::String::fromUTF8 ("Make grid 64 \xc3\x97 32  (up to 64 steps per pattern)"));
+    // (The 64-column grid is no longer here: set Steps past 32, or Grid 32 / 64, Ctrl+Shift+G.)
     m.addItem (2, proc.isRecursiveOn() ? juce::String ("Send Recursive back into the void")
                                        : juce::String ("Add Recursive  (its five effect modules, after the sequencer)"));
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target),
@@ -895,14 +903,14 @@ void SourceweaverEditor::showSecretMenu (juce::Component* target)
                      });
 }
 
+void SourceweaverEditor::toggleGridWidth()
+{
+    proc.setGridColumns (proc.getGridColumns() == src::kNumSteps ? src::kDefaultSteps : src::kNumSteps);
+    grid.clearSelection();
+}
+
 void SourceweaverEditor::applySecret (int choice)
 {
-    if (choice == 1)
-    {
-        proc.setGridColumns (proc.getGridColumns() == src::kNumSteps ? src::kDefaultSteps : src::kNumSteps);
-        grid.clearSelection();
-        return;
-    }
     if (choice == 2)
     {
         proc.setRecursiveOn (! proc.isRecursiveOn());

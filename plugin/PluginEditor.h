@@ -282,6 +282,7 @@ public:
     void showSecretMenuForTest (int choice) { applySecret (choice); }
 private:
     void applySecret (int choice);
+    void toggleGridWidth();   // 32 <-> 64 columns (Ctrl+Shift+G)
     int shownGridColumns = -1;
 
     RowList rowList;
