@@ -211,6 +211,7 @@ void Engine::prepare (double newSampleRate, int)
     lastSamplesPerStep = 0.0;
     rng = randomSeed;
 
+    if (bothL.empty()) { bothL.assign (2048, 0.0f); bothR.assign (2048, 0.0f); }
     stretchLimit = sampleRate > 50000.0 ? kMaxStretchVoices / 2 : kMaxStretchVoices;
     // Time-stretchers for Independent mode (all memory is reserved here, not on the audio thread).
     if (stretchers.empty())
@@ -292,6 +293,7 @@ void Engine::setSlotSettings (int slot, const SlotSettings& s)
     a.gainDb.store (clampT (s.gainDb, kMinGainDb, kMaxGainDb));
     a.slices.store (clampT (s.slices, 0, kNumSteps));
     a.subHitsContinue.store (s.subHitsContinue);
+    a.fxRoute.store (clampT (s.fxRoute, 0, (int) fxRouteCount - 1));
 }
 
 SlotSettings Engine::getSlotSettings (int slot) const
@@ -310,6 +312,7 @@ SlotSettings Engine::getSlotSettings (int slot) const
     s.gainDb = a.gainDb.load();
     s.slices = a.slices.load();
     s.subHitsContinue = a.subHitsContinue.load();
+    s.fxRoute = a.fxRoute.load();
     return s;
 }
 
@@ -927,13 +930,40 @@ void Engine::renderStretchVoice (Voice& v, float* L, float* R, int n) noexcept
     }
 }
 
-void Engine::renderVoices (float* L, float* R, int n) noexcept
+void Engine::renderVoices (float* L, float* R, int n, int at) noexcept
 {
+    auto render = [this] (Voice& v, float* l, float* r, int len)
+    {
+        if (v.stretch >= 0) renderStretchVoice (v, l, r, len);
+        else                renderTapeVoice (v, l, r, len);
+    };
     for (auto& v : voices)
     {
         if (v.sample == nullptr) continue;
-        if (v.stretch >= 0) renderStretchVoice (v, L, R, n);
-        else                renderTapeVoice (v, L, R, n);
+        const int route = (! sending || v.chokeGroup == kAuditionGroup || v.slot < 0 || v.slot >= kNumSlots)
+                              ? (int) fxRouteDry : slotSettings[(size_t) v.slot].fxRoute.load (std::memory_order_relaxed);
+        if (route == fxRoute1 || route == fxRoute2)
+            render (v, sendL[route] + at, sendR[route] + at, n);
+        else if (route == fxRouteBoth)
+        {
+            // Rendered once, then half into each Recursive (both untouched = the row at its own level).
+            const int chunk = (int) bothL.size();
+            for (int pos = 0; pos < n; pos += chunk)
+            {
+                const int len = std::min (chunk, n - pos);
+                std::fill (bothL.begin(), bothL.begin() + len, 0.0f);
+                std::fill (bothR.begin(), bothR.begin() + len, 0.0f);
+                render (v, bothL.data(), bothR.data(), len);
+                for (int b = 0; b < 2; ++b)
+                    for (int k = 0; k < len; ++k)
+                    {
+                        sendL[b][at + pos + k] += 0.5f * bothL[(size_t) k];
+                        sendR[b][at + pos + k] += 0.5f * bothR[(size_t) k];
+                    }
+            }
+        }
+        else
+            render (v, L, R, n);
     }
 }
 
@@ -1044,6 +1074,13 @@ void Engine::process (float* L, float* R, int n) noexcept
 
     std::fill (L, L + n, 0.0f);
     std::fill (R, R + n, 0.0f);
+    sending = sendL[0] != nullptr && sendR[0] != nullptr && sendL[1] != nullptr && sendR[1] != nullptr && ! bothL.empty();
+    if (sending)
+        for (int b = 0; b < 2; ++b)
+        {
+            std::fill (sendL[b], sendL[b] + n, 0.0f);
+            std::fill (sendR[b], sendR[b] + n, 0.0f);
+        }
 
     if (midiOutDone) { numMidiOut = 0; midiOutDone = false; }
     segmentOffset = 0;
@@ -1177,7 +1214,7 @@ void Engine::process (float* L, float* R, int n) noexcept
         for (const auto& h : held)
             if (h.on) seg = std::min (seg, (int) std::max<long long> (1, h.remaining));
 
-        renderVoices (L + i, R + i, seg);
+        renderVoices (L + i, R + i, seg, i);
         if (wasPlaying)
         {
             freeBeats += (double) seg * effectiveTempo / (60.0 * sampleRate);
@@ -1200,6 +1237,20 @@ void Engine::process (float* L, float* R, int n) noexcept
 
     // Master volume (smoothed) -> soft safety limiter.
     const float target = clampT (masterVolume.load (std::memory_order_relaxed), 0.0f, 1.0f);
+    if (sending)
+    {
+        // The sends get the same volume; the limiter waits for the final mix (limit()).
+        for (int k = 0; k < n; ++k)
+        {
+            smoothedMaster = target + (smoothedMaster - target) * masterCoeff;
+            L[k] *= smoothedMaster;
+            R[k] *= smoothedMaster;
+            for (int b = 0; b < 2; ++b) { sendL[b][k] *= smoothedMaster; sendR[b][k] *= smoothedMaster; }
+        }
+        sendL[0] = sendL[1] = sendR[0] = sendR[1] = nullptr;
+        sending = false;
+    }
+    else
     for (int k = 0; k < n; ++k)
     {
         smoothedMaster = target + (smoothedMaster - target) * masterCoeff;
@@ -1220,5 +1271,19 @@ void Engine::process (float* L, float* R, int n) noexcept
     int count = 0;
     for (auto& v : voices) count += v.sample != nullptr ? 1 : 0;
     activeVoices.store (count, std::memory_order_relaxed);
+}
+
+void Engine::limit (float* L, float* R, int n) noexcept
+{
+    for (int k = 0; k < n; ++k)
+    {
+        float l = std::isfinite (L[k]) ? L[k] : 0.0f;
+        float r = std::isfinite (R[k]) ? R[k] : 0.0f;
+        const float peak = std::max (std::fabs (l), std::fabs (r));
+        limiterEnv = peak > limiterEnv ? peak : peak + (limiterEnv - peak) * limiterRelease;
+        const float g = limiterEnv > kLimiterThreshold ? kLimiterThreshold / limiterEnv : 1.0f;
+        L[k] = l * g;
+        R[k] = r * g;
+    }
 }
 } // namespace src

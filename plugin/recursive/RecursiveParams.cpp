@@ -36,32 +36,37 @@ juce::AudioProcessorValueTreeState::ParameterLayout params::createLayout() {
     return juce::AudioParameterFloatAttributes().withStringFromValueFunction(
         [f](float v, int) { return f(v); });
   };
+  // Recursive 2 (Dec 2026): the same knobs again with "r2_" in front of every ID, "R2 " in front of every name.
+  juce::String pfx, npfx;
+  auto pid = [&](const juce::String& id) { return juce::ParameterID { pfx + id, 1 }; };
+  auto pnm = [&](const juce::String& name) { return npfx + name; };
   auto pct = [&](const char* id, const char* name, float def, float lo = 0.0f, float hi = 1.0f) {
-    p.push_back(std::make_unique<APF>(juce::ParameterID { id, 1 }, name, Range(lo, hi, 0.0001f), def,
+    p.push_back(std::make_unique<APF>(pid(id), pnm(name), Range(lo, hi, 0.0001f), def,
                                       attr([](float v) { return percent(v); })));
   };
   auto dbp = [&](const char* id, const char* name, float lo, float hi, float def) {
-    p.push_back(std::make_unique<APF>(juce::ParameterID { id, 1 }, name, Range(lo, hi, 0.01f), def,
+    p.push_back(std::make_unique<APF>(pid(id), pnm(name), Range(lo, hi, 0.01f), def,
                                       attr([](float v) { return db(v); })));
   };
   auto note = [&](const char* id, const char* name, float lo, float hi, float def) {
-    p.push_back(std::make_unique<APF>(juce::ParameterID { id, 1 }, name, Range(lo, hi, 0.01f), def,
+    p.push_back(std::make_unique<APF>(pid(id), pnm(name), Range(lo, hi, 0.01f), def,
                                       attr([](float v) { return noteName(v); })));
   };
   auto choice = [&](const char* id, const char* name, juce::StringArray items, int def) {
-    p.push_back(std::make_unique<APC>(juce::ParameterID { id, 1 }, name, items, def));
+    p.push_back(std::make_unique<APC>(pid(id), pnm(name), items, def));
   };
   auto toggle = [&](const char* id, const char* name, bool def) {
-    p.push_back(std::make_unique<APB>(juce::ParameterID { id, 1 }, name, def));
+    p.push_back(std::make_unique<APB>(pid(id), pnm(name), def));
   };
   auto msKnob = [&](const char* id, const char* name, float lo, float hi, float centre, float def) {
     Range r(lo, hi, 0.1f);
     r.setSkewForCentre(centre);
-    p.push_back(std::make_unique<APF>(juce::ParameterID { id, 1 }, name, r, def,
+    p.push_back(std::make_unique<APF>(pid(id), pnm(name), r, def,
         attr([](float v) { return juce::String(juce::roundToInt(v)) + " ms"; })));
   };
   auto holdMs = [&](const char* id, const char* name) { msKnob(id, name, 10.0f, 1000.0f, 120.0f, 60.0f); };
 
+  auto addModules = [&] {
   // Global
   dbp("in_gain", "Input Gain", -24.0f, 24.0f, 0.0f);
   dbp("out_gain", "Output Gain", -24.0f, 24.0f, 0.0f);
@@ -72,8 +77,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout params::createLayout() {
   for (int m = 0; m < Chain::kSlots; ++m) {
     juce::String pre = params::slotPrefix(m);
     juce::String nm = Chain::moduleName(m);
-    p.push_back(std::make_unique<APB>(juce::ParameterID { pre + "_on", 1 }, nm + " On", defOn[m]));
-    p.push_back(std::make_unique<APF>(juce::ParameterID { pre + "_mix", 1 }, nm + " Mix",
+    p.push_back(std::make_unique<APB>(pid(pre + "_on"), pnm(nm + " On"), defOn[m]));
+    p.push_back(std::make_unique<APF>(pid(pre + "_mix"), pnm(nm + " Mix"),
                                       Range(0.0f, 1.0f, 0.0001f), defMix[m],
                                       attr([](float v) { return percent(v); })));
   }
@@ -94,7 +99,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout params::createLayout() {
   {
     Range r(20.0f, 20000.0f, 0.01f);
     r.setSkewForCentre(632.0f);
-    p.push_back(std::make_unique<APF>(juce::ParameterID { "flt_cutoff", 1 }, "Magma Cutoff", r, 8000.0f,
+    p.push_back(std::make_unique<APF>(pid("flt_cutoff"), pnm("Magma Cutoff"), r, 8000.0f,
         attr([](float v) { return v < 1000.0f ? juce::String(juce::roundToInt(v)) + " Hz"
                                               : juce::String(v / 1000.0f, 2) + " kHz"; })));
   }
@@ -105,7 +110,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout params::createLayout() {
   {
     Range r(5.0f, 1000.0f, 0.1f);
     r.setSkewForCentre(120.0f);
-    p.push_back(std::make_unique<APF>(juce::ParameterID { "flt_release", 1 }, "Magma Env Release", r, 120.0f,
+    p.push_back(std::make_unique<APF>(pid("flt_release"), pnm("Magma Env Release"), r, 120.0f,
         attr([](float v) { return juce::String(juce::roundToInt(v)) + " ms"; })));
   }
 
@@ -125,7 +130,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout params::createLayout() {
   choice("wrp_notes", "Morphic Notes", noteModeNames(), 0);
   pct("wrp_nvar", "Morphic Pattern", 0.5f);
   choice("wrp_scale", "Morphic Scale", scaleNames(), 3);
-  p.push_back(std::make_unique<APF>(juce::ParameterID { "wrp_range", 1 }, "Morphic Note Range",
+  p.push_back(std::make_unique<APF>(pid("wrp_range"), pnm("Morphic Note Range"),
       Range(1.0f, 3.0f, 1.0f), 1.0f, attr([](float v) { return juce::String(juce::roundToInt(v)) + " oct"; })));
   dbp("wrp_tthr", "Morphic Threshold", -60.0f, 0.0f, -30.0f);
   pct("wrp_tsens", "Morphic Trigger Sensitivity", 0.5f);
@@ -147,7 +152,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout params::createLayout() {
   choice("rng_notes", "Plangent Notes", noteModeNames(), 0);
   pct("rng_nvar", "Plangent Pattern", 0.5f);
   choice("rng_scale", "Plangent Scale", scaleNames(), 3);
-  p.push_back(std::make_unique<APF>(juce::ParameterID { "rng_range", 1 }, "Plangent Note Range",
+  p.push_back(std::make_unique<APF>(pid("rng_range"), pnm("Plangent Note Range"),
       Range(1.0f, 3.0f, 1.0f), 1.0f, attr([](float v) { return juce::String(juce::roundToInt(v)) + " oct"; })));
   dbp("rng_tthr", "Plangent Trigger Threshold", -60.0f, 0.0f, -30.0f);
   pct("rng_tsens", "Plangent Trigger Sensitivity", 0.5f);
@@ -156,7 +161,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout params::createLayout() {
   // Sediment (glitch slicer)
   auto num = [&](const char* id, const char* name, float lo, float hi, float def, float step, const char* suffix) {
     juce::String suf(suffix);
-    p.push_back(std::make_unique<APF>(juce::ParameterID { id, 1 }, name, Range(lo, hi, step), def,
+    p.push_back(std::make_unique<APF>(pid(id), pnm(name), Range(lo, hi, step), def,
         attr([suf, step](float v) { return (step >= 1.0f ? juce::String(juce::roundToInt(v)) : juce::String(v, 1)) + suf; })));
   };
   choice("sed_style", "Sediment Style", { "Stutter", "Warp", "Pusher" }, 0);
@@ -166,20 +171,26 @@ juce::AudioProcessorValueTreeState::ParameterLayout params::createLayout() {
   pct("sed_stutter", "Sediment Stutter", 0.8f);
   pct("sed_area", "Sediment Stutter Area", 0.5f);
   pct("sed_straight", "Sediment Straight", 0.3f);
-  p.push_back(std::make_unique<APF>(juce::ParameterID { "sed_speed", 1 }, "Sediment Roll Speed",
+  p.push_back(std::make_unique<APF>(pid("sed_speed"), pnm("Sediment Roll Speed"),
       Range(0.5f, 0.99f, 0.001f), 0.9f, attr([](float v) { return juce::String(juce::roundToInt((v - 0.5f) / 0.49f * 100.0f)) + "%"; })));
   pct("sed_activity", "Sediment Activity", 0.5f);
   pct("sed_gate", "Sediment Gate", 1.0f);
   num("sed_fade", "Sediment Fade", 0.0f, 20.0f, 2.0f, 0.1f, " ms");
   pct("sed_ampvar", "Sediment Volume Random", 0.0f);
   pct("sed_pan", "Sediment Pan Spread", 0.2f);
-  p.push_back(std::make_unique<APF>(juce::ParameterID { "sed_pitch", 1 }, "Sediment Pitch",
+  p.push_back(std::make_unique<APF>(pid("sed_pitch"), pnm("Sediment Pitch"),
       Range(-24.0f, 24.0f, 0.01f), 0.0f,
       attr([](float v) { return (v > 0 ? "+" : "") + juce::String(v, 1) + " st"; })));
   pct("sed_crush", "Sediment Crush", 0.0f);
   pct("sed_comb", "Sediment Comb", 0.0f);
   num("sed_bpm", "Sediment Free BPM", 40.0f, 240.0f, 120.0f, 0.1f, " bpm");
   choice("sed_sync", "Sediment Tempo", { "DAW", "Free" }, 0);
+
+  };
+  addModules();
+  pfx = "r2_"; npfx = "R2 ";
+  addModules();
+  pfx = {}; npfx = {};
 
   // Modulators (4 slots).
   {

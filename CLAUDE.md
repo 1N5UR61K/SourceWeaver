@@ -20,3 +20,14 @@
 - No audio-thread allocations or locks. Anti-click fades on every voice start/stop.
 - Drum generator: ship statistics learned from the Pocket Operations book, never the book's patterns themselves.
 - Commit working states often with clear messages, so the owner can roll back in GitHub Desktop.
+
+## Two Recursives + Recursive Mod (15 Dec 2026)
+- Recursive 2's knobs = every Recursive module knob with `r2_` in front (`params::unitId`), appended to
+  `modDestinations()`. Processor: `chains[2]`, `recursiveOn[2]`, `recursiveOrder[2]`, `unitRaw[2]` (raw pointers by plain
+  ID, no string building on the audio thread), `modOn` (Recursive Mod device; state "modOn", "on2", "order2").
+- Engine sends: `SlotSettings::fxRoute` (0 = 1, 1 = 2, 2 = both at half, 3 = dry; saved as row property "fx").
+  `Engine::setSends()` before `process()` splits rows into send buses (no limiter then); the processor runs each
+  Recursive on its bus, delays the dry rows (and rows of an absent Recursive) by the chain latency, sums, `Engine::limit()`.
+- UI: `Rack(proc, unit)`, `ModulePage(proc, id, unit)`, `recursive::ModCard` (Recursive Mod: MOD PAGE + matrix);
+  pluses `plus2Pad` (beside the rack) and `modPad` (under it). Secret menu choices: 2/3 toggle Recursive 1/2, 4 = Mod.
+

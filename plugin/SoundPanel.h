@@ -46,6 +46,8 @@ public:
     void clickLoopForTest (bool on) { (on ? loop : oneShot).setToggleState (true, juce::dontSendNotification); push (Field::playback); }
     void clickSubHitsForTest (bool cont) { (cont ? continueHits : restartHits).setToggleState (true, juce::dontSendNotification); push (Field::subHits); }
     bool subHitsContinueShown() const { return continueHits.getToggleState(); }
+    void clickFxForTest (int route) { fxButtons[(size_t) route].setToggleState (true, juce::dontSendNotification); push (Field::fx); }
+    bool fxShownForTest() const { return fxLabel.isVisible(); }
     void setGainForTest (double db) { gain.setValue (db, juce::sendNotificationSync); }
     /** Re-reads the name and settings (after loading a new file, for example). */
     void refresh();
@@ -54,7 +56,7 @@ public:
     void resized() override;
 
 private:
-    enum class Field { playback, pitch, voices, subHits, overlapCount, gain, fadeIn, fadeOut,
+    enum class Field { playback, pitch, voices, subHits, fx, overlapCount, gain, fadeIn, fadeOut,
                        midiOutput, midiNote, midiChannel, midiLength };
     void push (Field);
     std::vector<int> slots { 0 };
@@ -74,6 +76,11 @@ private:
     juce::TextButton tape { "Tape" }, independent { "Independent" };
     juce::TextButton cut { "Cut" }, overlap { "Overlap" };
     juce::TextButton restartHits { "Restart" }, continueHits { "Continue" };
+    // FX: which Recursive the row plays into (shown while a Recursive is out of the void).
+    juce::Label fxLabel;
+    std::array<juce::TextButton, 4> fxButtons { juce::TextButton { "1" }, juce::TextButton { "2" },
+                                                juce::TextButton { "1+2" }, juce::TextButton { "Dry" } };
+    bool fxRowShown = false;
     juce::Slider overlapCount, gain, fadeIn, fadeOut;
     juce::Label overlapLabel, gainLabel, fadeInLabel, fadeOutLabel;
     juce::Label help;

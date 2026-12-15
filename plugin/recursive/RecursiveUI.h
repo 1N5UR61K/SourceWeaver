@@ -56,21 +56,23 @@ private:
 class Rack : public juce::Component, private juce::Timer
 {
 public:
-    explicit Rack (SourceweaverProcessor&);
+    /** unit 0 = Recursive, 1 = Recursive 2 (its knobs are the "r2_*" ones). */
+    explicit Rack (SourceweaverProcessor&, int unit = 0);
     ~Rack() override;
+    int getUnit() const { return unit; }
+    /** The height it wants (compact: with Recursive Mod under it). */
+    int preferredHeight() const;
     void paint (juce::Graphics&) override;
     void resized() override;
 
     void select (int moduleId);            // -1 = none
+    void clearSelection();                 // (no onSelect: the other Recursive's module was picked)
     int  getSelected() const { return selected; }
     void moveModule (int moduleId, int newPosition);
 
     std::function<void (int)> onSelect;    // a module was clicked
-    std::function<void()> onModulation;    // the MODULATION button: shows / hides the Modulation panel
-    /** Modulation on: the cards get compact and the room under the MODULATION button is handed to onExtraArea
-        (Sourceweaver puts MOD PAGE and the mod matrix there). */
-    void setModulationShown (bool on)      { modButton.setToggleState (on, juce::dontSendNotification); modOpen = on; resized(); }
-    std::function<void (juce::Rectangle<int>)> onExtraArea;
+    /** Recursive Mod in the void: the cards get compact, to leave room for it under the rack. */
+    void setModulationShown (bool on)      { modOpen = on; resized(); }
     std::function<void()> onClose;         // the small x: Recursive leaves the void
 
 private:
@@ -78,13 +80,13 @@ private:
     void layoutCards();
 
     SourceweaverProcessor& proc;
+    const int unit;
     Look look;
     std::vector<std::unique_ptr<Card>> cards;   // by module id
     int selected = -1;
     ModSlider inGain, outGain;
     juce::Label inLabel, outLabel;
     juce::TextButton closeButton { "x" };
-    juce::TextButton modButton { "MODULATION" };   // shows / hides the Modulation panel (beside the module page)
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> aIn, aOut;
     std::array<int, mmfx::Chain::kSlots> shownOrder {};
     juce::Rectangle<int> cardsArea;
@@ -95,7 +97,8 @@ private:
 class ModulePage : public juce::Component, private juce::Timer
 {
 public:
-    ModulePage (SourceweaverProcessor&, int moduleId);
+    ModulePage (SourceweaverProcessor&, int moduleId, int unit = 0);
+    int getUnit() const { return unit; }
     ~ModulePage() override;
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -121,8 +124,9 @@ private:
 
     SourceweaverProcessor& proc;
     int moduleId;
+    int unit;
     Look look;
-    std::vector<std::unique_ptr<Control>> controls;
+    std::vector<std::unique_ptr<Control>> controls;   // (Control::id = the plain ID, without "r2_")
     std::vector<std::unique_ptr<vis::Visual>> visuals;
     juce::String blurb;
     juce::Label tempoInfo;
@@ -135,5 +139,18 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
     float hitGlow = 0.0f;
     bool hitActive = false;
+};
+/** Recursive Mod in the void (under the rack): its 8 modulators move the knobs of both Recursives. It holds
+    MOD PAGE and the mod matrix (handed to onExtraArea); the modulators show beside the module page. */
+class ModCard : public juce::Component
+{
+public:
+    ModCard();
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    std::function<void (juce::Rectangle<int>)> onExtraArea;
+    std::function<void()> onClose;   // the small x: Recursive Mod leaves the void
+private:
+    juce::TextButton closeButton { "x" };
 };
 } // namespace recursive

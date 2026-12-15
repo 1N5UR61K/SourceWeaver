@@ -9,36 +9,70 @@ using mmfx::Chain;
 
 namespace
 {
-float getRawF (juce::AudioProcessorValueTreeState& s, const char* id) { return s.getRawParameterValue (id)->load(); }
-int   getI (juce::AudioProcessorValueTreeState& s, const char* id) { return juce::roundToInt (s.getRawParameterValue (id)->load()); }
-bool  getB (juce::AudioProcessorValueTreeState& s, const char* id) { return s.getRawParameterValue (id)->load() > 0.5f; }
+float getRawF (const SourceweaverProcessor::UnitRaw& u, const char* id) { auto* a = u (id); return a != nullptr ? a->load() : 0.0f; }
+int   getI (const SourceweaverProcessor::UnitRaw& u, const char* id)    { return juce::roundToInt (getRawF (u, id)); }
+bool  getB (const SourceweaverProcessor::UnitRaw& u, const char* id)    { return getRawF (u, id) > 0.5f; }
 } // namespace
 
-void SourceweaverProcessor::setRecursiveOn (bool on)
+void SourceweaverProcessor::setRecursiveOn (bool on, int unit)
 {
-    if (on && ! recursiveOn.load()) { chain.reset(); modulation.reset(); }   // start clean (no old tails)
-    recursiveOn.store (on);
-    setLatencySamples (on ? chain.latency() : 0);
+    if (! juce::isPositiveAndBelow (unit, kUnits)) return;
+    auto& flag = recursiveOn[(size_t) unit];
+    if (on && ! flag.load())
+    {
+        chains[(size_t) unit].reset();   // start clean (no old tails)
+        if (! anyRecursiveOn()) modulation.reset();
+    }
+    flag.store (on);
+    if (! anyRecursiveOn() && modOn.load()) modOn.store (false);   // Recursive Mod only moves Recursive's knobs
+    updateLatency();
     sendChangeMessage();
 }
 
-std::array<int, Chain::kSlots> SourceweaverProcessor::getRecursiveOrder() const
+void SourceweaverProcessor::setModOn (bool on)
+{
+    on = on && anyRecursiveOn();
+    if (on && ! modOn.load()) modulation.reset();
+    modOn.store (on);
+    apvts.state.setProperty ("modOpen", on, nullptr);   // (the older name: projects from before Recursive Mod)
+    sendChangeMessage();
+}
+
+void SourceweaverProcessor::updateLatency()
+{
+    // Every Recursive has the same, constant latency; the rows around them are delayed to match.
+    setLatencySamples (anyRecursiveOn() ? chains[0].latency() : 0);
+}
+
+std::array<int, Chain::kSlots> SourceweaverProcessor::getRecursiveOrder (int unit) const
 {
     std::array<int, Chain::kSlots> o {};
-    for (int i = 0; i < Chain::kSlots; ++i) o[(size_t) i] = recursiveOrder[(size_t) i].load();
+    const auto& ord = recursiveOrder[(size_t) juce::jlimit (0, kUnits - 1, unit)];
+    for (int i = 0; i < Chain::kSlots; ++i) o[(size_t) i] = ord[(size_t) i].load();
     return o;
 }
 
-void SourceweaverProcessor::setRecursiveOrder (const std::array<int, Chain::kSlots>& order)
+void SourceweaverProcessor::setRecursiveOrder (const std::array<int, Chain::kSlots>& order, int unit)
 {
+    if (! juce::isPositiveAndBelow (unit, kUnits)) return;
     bool seen[Chain::kSlots] = {};
     for (int v : order)
     {
         if (v < 0 || v >= Chain::kSlots || seen[v]) return;   // must hold every module once
         seen[v] = true;
     }
-    for (int i = 0; i < Chain::kSlots; ++i) recursiveOrder[(size_t) i].store (order[(size_t) i]);
+    for (int i = 0; i < Chain::kSlots; ++i) recursiveOrder[(size_t) unit][(size_t) i].store (order[(size_t) i]);
     sendChangeMessage();
+}
+
+void SourceweaverProcessor::resetRecursiveUnit (int unit)
+{
+    for (auto* p : getParameters())
+        if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
+            if (r->getParameterID().startsWith ("r2_") == (unit == 1)
+                && ! r->getParameterID().startsWith ("mod") && ! r->getParameterID().startsWith ("mm"))
+                r->setValueNotifyingHost (r->getDefaultValue());
+    setRecursiveOrder (Chain::defaultOrder(), unit);
 }
 
 void SourceweaverProcessor::resetRecursive()
@@ -46,7 +80,7 @@ void SourceweaverProcessor::resetRecursive()
     for (auto* p : getParameters())
         if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
             r->setValueNotifyingHost (r->getDefaultValue());
-    setRecursiveOrder (Chain::defaultOrder());
+    for (int u = 0; u < kUnits; ++u) setRecursiveOrder (Chain::defaultOrder(), u);
     apvts.state.removeChild (apvts.state.getChildWithName ("MODDATA"), nullptr);
     apvts.state.removeProperty ("wavetablePath", nullptr);
     modStateLoaded();
@@ -56,10 +90,15 @@ void SourceweaverProcessor::resetRecursive()
 juce::ValueTree SourceweaverProcessor::recursiveToTree() const
 {
     juce::ValueTree t ("Recursive");
-    t.setProperty ("on", recursiveOn.load(), nullptr);
-    juce::StringArray o;
-    for (int v : getRecursiveOrder()) o.add (juce::String (v));
-    t.setProperty ("order", o.joinIntoString (","), nullptr);
+    t.setProperty ("on", recursiveOn[0].load(), nullptr);
+    t.setProperty ("on2", recursiveOn[1].load(), nullptr);
+    t.setProperty ("modOn", modOn.load(), nullptr);
+    for (int u = 0; u < kUnits; ++u)
+    {
+        juce::StringArray o;
+        for (int v : getRecursiveOrder (u)) o.add (juce::String (v));
+        t.setProperty (u == 0 ? "order" : "order2", o.joinIntoString (","), nullptr);
+    }
     t.appendChild (const_cast<juce::AudioProcessorValueTreeState&> (apvts).copyState(), nullptr);
     return t;
 }
@@ -69,13 +108,16 @@ void SourceweaverProcessor::loadRecursive (const juce::ValueTree& t)
     if (! t.isValid())
     {
         resetRecursive();
-        setRecursiveOn (false);
+        setModOn (false);
+        setRecursiveOn (false, 1);
+        setRecursiveOn (false, 0);
         return;
     }
     const auto state = t.getChildWithName (apvts.state.getType());
     if (state.isValid())
     {
         const bool hasPolarity = state.getChildWithProperty ("id", "mod1_bip").isValid();
+        const bool hasSecond = state.getChildWithProperty ("id", "r2_drv_on").isValid();
         apvts.replaceState (state);
         // Projects from before the Unipolar / Bipolar switch: LFO and Random were always bipolar, the rest unipolar.
         if (! hasPolarity)
@@ -84,24 +126,35 @@ void SourceweaverProcessor::loadRecursive (const juce::ValueTree& t)
                 const int type = juce::roundToInt (apvts.getRawParameterValue (params::modId (m, "type"))->load());
                 if (auto* b = apvts.getParameter (params::modId (m, "bip"))) b->setValueNotifyingHost (mmfx::Modulator::bipolar (type) ? 1.0f : 0.0f);
             }
+        if (! hasSecond) resetRecursiveUnit (1);   // projects from before Recursive 2: its knobs start fresh
     }
     modStateLoaded();
     loadWavetableFromState();
-    juce::StringArray o;
-    o.addTokens (t.getProperty ("order", "0,1,2,3,4").toString(), ",", "");
-    if (o.size() == Chain::kSlots)
+    for (int u = 0; u < kUnits; ++u)
     {
-        std::array<int, Chain::kSlots> order {};
-        for (int i = 0; i < Chain::kSlots; ++i) order[(size_t) i] = o[i].getIntValue();
-        setRecursiveOrder (order);
+        juce::StringArray o;
+        o.addTokens (t.getProperty (u == 0 ? "order" : "order2", "0,1,2,3,4").toString(), ",", "");
+        if (o.size() == Chain::kSlots)
+        {
+            std::array<int, Chain::kSlots> order {};
+            for (int i = 0; i < Chain::kSlots; ++i) order[(size_t) i] = o[i].getIntValue();
+            setRecursiveOrder (order, u);
+        }
     }
-    setRecursiveOn ((bool) t.getProperty ("on", false));
+    setRecursiveOn ((bool) t.getProperty ("on", false), 0);
+    setRecursiveOn ((bool) t.getProperty ("on2", false), 1);
+    // Recursive Mod: projects from before it had the modulators in Recursive (on when the panel was open
+    // or any modulator was on, so they sound the same).
+    bool mod = (bool) t.getProperty ("modOn", false);
+    if (! t.hasProperty ("modOn"))
+        mod = (bool) apvts.state.getProperty ("modOpen", false) || modulation.anyOn();
+    setModOn (mod);
 }
 
 //==============================================================================
 // Audio thread
 //==============================================================================
-void SourceweaverProcessor::applyRecursiveParams (juce::AudioProcessorValueTreeState& s, mmfx::Chain& chain,
+void SourceweaverProcessor::applyRecursiveParams (const UnitRaw& s, mmfx::Chain& chain,
                                                   const std::array<int, Chain::kSlots>& order,
                                                   const recursive::Modulation* mod) noexcept
 {
@@ -109,7 +162,8 @@ void SourceweaverProcessor::applyRecursiveParams (juce::AudioProcessorValueTreeS
     const bool modded = mod != nullptr && mod->active();
     auto getF = [&s, mod, modded] (const char* id)
     {
-        auto* raw = s.getRawParameterValue (id);
+        auto* raw = s (id);
+        if (raw == nullptr) return 0.0f;
         return modded ? mod->value (raw) : raw->load();
     };
     chain.inputGainDb = getF ("in_gain");
@@ -206,9 +260,14 @@ void SourceweaverProcessor::applyRecursiveParams (juce::AudioProcessorValueTreeS
 
 void SourceweaverProcessor::pullRecursiveParams() noexcept
 {
-    applyRecursiveParams (apvts, chain, getRecursiveOrder(), &modulation);
-    fxFreeBpm = getRawF (apvts, "sed_bpm");
-    fxForceFree = getI (apvts, "sed_sync") == 1;
+    const auto* mod = modOn.load (std::memory_order_relaxed) ? &modulation : nullptr;
+    for (int u = 0; u < kUnits; ++u)
+    {
+        const auto& raw = unitRaw[(size_t) u];
+        applyRecursiveParams (raw, chains[(size_t) u], getRecursiveOrder (u), mod);
+        fxFreeBpm[(size_t) u] = getRawF (raw, "sed_bpm");
+        fxForceFree[(size_t) u] = getI (raw, "sed_sync") == 1;
+    }
 }
 
 void SourceweaverProcessor::fxMidi (const juce::MidiMessage& m) noexcept
@@ -252,38 +311,39 @@ void SourceweaverProcessor::processRecursive (juce::AudioBuffer<float>& buffer, 
     fxNoteOn = false;
     hostHasTempo.store (hp.valid);
     if (hp.valid) hostBpm.store ((float) hp.bpm);
-    if (fxForceFree)
-    {
-        ctx.bpm = fxFreeBpm;
-        ctx.playing = false;
-    }
-    else
-    {
-        ctx.bpm = bpm;
-        ctx.playing = running;
-        ctx.ppq = (hp.valid && hp.playing) ? hp.ppq : fxPpq;
-    }
-    activeBpm.store ((float) ctx.bpm);
+    ctx.bpm = bpm;
+    ctx.playing = running;
+    ctx.ppq = (hp.valid && hp.playing) ? hp.ppq : fxPpq;
+    activeBpm.store ((float) (fxForceFree[0] ? fxFreeBpm[0] : ctx.bpm));
     const double fxPpqStart = fxPpq;   // our own beat count at the start of this block (for the modulators)
     if (running) fxPpq += (double) n * bpm / (60.0 * sr);
 
     float* L = buffer.getWritePointer (0);
     float* R = buffer.getNumChannels() > 1 ? buffer.getWritePointer (1) : nullptr;
     const int inLen = (int) inputCopy[0].size();
+    const bool split = fxSplit && R != nullptr;
+    const bool on[kUnits] = { recursiveOn[0].load (std::memory_order_relaxed), recursiveOn[1].load (std::memory_order_relaxed) };
 
-    // Modulation runs in steps of 64 samples (about 1.4 ms) whenever a modulator is on.
-    const bool anyMod = modulation.anyOn();
+    // Without the sends (a mono host, a huge block): everything goes through Recursive 1 (or 2), as before.
+    float* bufL[kUnits] = { L, nullptr };
+    float* bufR[kUnits] = { R, nullptr };
+    if (split)
+    {
+        bufL[0] = sendBuf[0].data(); bufR[0] = sendBuf[1].data();
+        bufL[1] = sendBuf[2].data(); bufR[1] = sendBuf[3].data();
+    }
+    else if (! on[0])
+    {
+        bufL[1] = L; bufR[1] = R; bufL[0] = nullptr; bufR[0] = nullptr;
+    }
+
+    // Modulation (Recursive Mod) runs in steps of 64 samples (about 1.4 ms) whenever a modulator is on.
+    const bool anyMod = modOn.load (std::memory_order_relaxed) && modulation.anyOn();
     if (! anyMod && modulation.active()) { modulation.clear(); pullRecursiveParams(); }
     const int step = anyMod ? juce::jmin (fxMaxBlock, 64) : fxMaxBlock;
     for (int off = 0, len = 0; off < n; off += len)
     {
         len = juce::jmin (step, n - off);
-        float* l = L + off;
-        float* r = R != nullptr ? R + off : fxScratch.data();
-        if (R == nullptr) std::copy (l, l + len, fxScratch.begin());
-        mmfx::ProcessContext c = ctx;
-        if (off > 0) c.noteOn = false;
-        c.ppq = ctx.ppq + (double) off / sr * ctx.bpm / 60.0;
         if (anyMod)
         {
             // Stopped: the modulators stand still, and start from their Phase again when it plays.
@@ -296,16 +356,71 @@ void SourceweaverProcessor::processRecursive (juce::AudioBuffer<float>& buffer, 
             modWasPaused = paused;
             modulation.run (len, mc, (ctx.noteOn && off == 0) || restart, paused);
             pullRecursiveParams();
-            modulation.listen (l, r, len);   // the envelope followers hear the chain's input
+            // The envelope followers hear everything Sourceweaver plays (before the effects).
+            auto* hl = fxListen[0].data();
+            auto* hr = fxListen[1].data();
+            for (int i = 0; i < len; ++i)
+            {
+                const float m = R == nullptr ? L[off + i] : 0.0f;
+                hl[i] = R != nullptr ? L[off + i] : m;
+                hr[i] = R != nullptr ? R[off + i] : m;
+                if (split)
+                {
+                    hl[i] += sendBuf[0][(size_t) (off + i)] + sendBuf[2][(size_t) (off + i)];
+                    hr[i] += sendBuf[1][(size_t) (off + i)] + sendBuf[3][(size_t) (off + i)];
+                }
+            }
+            modulation.listen (hl, hr, len);
         }
-        if (off + len <= inLen)
+        for (int u = 0; u < kUnits; ++u)
         {
-            c.sideL = inputCopy[0].data() + off;   // the audio input: Morphic's Sidechain carrier
-            c.sideR = inputCopy[1].data() + off;
+            if (! on[u] || bufL[u] == nullptr) continue;
+            float* l = bufL[u] + off;
+            float* r = bufR[u] != nullptr ? bufR[u] + off : fxScratch.data();
+            if (bufR[u] == nullptr) std::copy (l, l + len, fxScratch.begin());
+            mmfx::ProcessContext c = ctx;
+            if (off > 0) c.noteOn = false;
+            if (fxForceFree[(size_t) u])
+            {
+                c.bpm = fxFreeBpm[(size_t) u];
+                c.playing = false;
+            }
+            c.ppq = ctx.ppq + (double) off / sr * c.bpm / 60.0;
+            if (off + len <= inLen)
+            {
+                c.sideL = inputCopy[0].data() + off;   // the audio input: Morphic's Sidechain carrier
+                c.sideR = inputCopy[1].data() + off;
+            }
+            chains[(size_t) u].process (l, r, len, c);
+            if (bufR[u] == nullptr) for (int i = 0; i < len; ++i) l[i] = 0.5f * (l[i] + r[i]);
         }
-        chain.process (l, r, len, c);
-        if (R == nullptr) for (int i = 0; i < len; ++i) l[i] = 0.5f * (l[i] + r[i]);
     }
+
+    if (! split) return;
+    // The mix: the dry rows (and the rows of a Recursive that isn't there) arrive late by the effects'
+    // latency, so they stay in time with the processed ones. Then the safety limiter.
+    const int dlen = (int) dryDelay[0].size();
+    for (int i = 0; i < n; ++i)
+    {
+        float al = L[i], ar = R[i];
+        for (int u = 0; u < kUnits; ++u)
+            if (! on[u]) { al += bufL[u][i]; ar += bufR[u][i]; }
+        float outL = al, outR = ar;
+        if (fxLatency > 0 && dlen > fxLatency)
+        {
+            dryDelay[0][(size_t) dryDelayPos] = al;
+            dryDelay[1][(size_t) dryDelayPos] = ar;
+            const int rd = (dryDelayPos - fxLatency + dlen) % dlen;
+            outL = dryDelay[0][(size_t) rd];
+            outR = dryDelay[1][(size_t) rd];
+            dryDelayPos = (dryDelayPos + 1) % dlen;
+        }
+        for (int u = 0; u < kUnits; ++u)
+            if (on[u]) { outL += bufL[u][i]; outR += bufR[u][i]; }
+        L[i] = outL;
+        R[i] = outR;
+    }
+    engine.limit (L, R, n);
 }
 
 //==============================================================================
@@ -334,6 +449,7 @@ void SourceweaverProcessor::setModRow (int r, int src, int dst, float amount, co
             p->endChangeGesture();
         }
     };
+    if (src > 0 && ! modOn.load()) setModOn (true);   // modulating a knob brings Recursive Mod out of the void
     set (params::rowId (r, "src"), (float) src);
     set (params::rowId (r, "dst"), (float) dst);
     set (params::rowId (r, "amt"), amount);
@@ -393,9 +509,11 @@ void SourceweaverProcessor::modStateLoaded()
 //==============================================================================
 void SourceweaverProcessor::installWavetable (std::unique_ptr<mmfx::Wavetable> w, const juce::String& path, const juce::String& name)
 {
-    chain.warps.wavetable.store (w.get());
+    // (Both Recursives' Morphic share one wavetable.)
+    for (auto& c : chains) c.warps.wavetable.store (w.get());
     // Wait until the audio thread is not reading the old one, then free it.
-    for (int i = 0; i < 20000 && chain.warps.wavetableBusy.load(); ++i) std::this_thread::yield();
+    for (auto& c : chains)
+        for (int i = 0; i < 20000 && c.warps.wavetableBusy.load(); ++i) std::this_thread::yield();
     wtOwned = std::move (w);
     wtPath = path;
     wtName = name;

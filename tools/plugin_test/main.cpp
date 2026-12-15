@@ -1248,11 +1248,13 @@ int main (int argc, char** argv)
                    && ! se.getModPanelForTest()->getScreenBounds().intersects (se.getModulePageForTest()->getScreenBounds()),
                "Recursive modulation: the MODULATION panel shows beside the module page (both at once)");
         {
-            // The matrix sits in the rack, under the MODULATION button; on a big window MOD PAGE is not needed.
+            // The matrix sits in Recursive Mod's card, under the rack; on a big window MOD PAGE is not needed.
             auto* mx = se.getModMatrixForTest();
-            check (mx != nullptr && mx->getParentComponent() == se.getRackForTest() && mx->getHeight() > 120
+            auto* card = se.getModCardForTest();
+            check (mx != nullptr && card != nullptr && mx->getParentComponent() == card && mx->getHeight() > 120
+                       && card->getY() >= se.getRackForTest()->getBottom() && proc.isModOn()
                        && ! se.getModPageButtonForTest().isVisible(),
-                   "Recursive modulation: the matrix shows in the rack under MODULATION (" + juce::String (mx != nullptr ? mx->getHeight() : 0) + " px tall)");
+                   "Recursive Mod: its card (with the matrix) shows under the rack (" + juce::String (mx != nullptr ? mx->getHeight() : 0) + " px tall)");
             // A smaller window: no column for the modulators, so MOD PAGE shows them in the module page's place.
             ed->setSize (1500, 900);
             const bool rackShown = se.getRackForTest()->isVisible();
@@ -1565,6 +1567,151 @@ int main (int argc, char** argv)
         check (proc.isRecursiveOn() && se.getRackForTest() != nullptr, "64 columns: Recursive can be added again");
         se.showSecretMenuForTest (2);
         proc.setGridColumns (32);
+        proc.newProject();
+    }
+
+    // 14b. Recursive 2 and Recursive Mod (Dec 2026): a second rack beside the first, rows choose 1 / 2 / both / dry.
+    {
+        proc.newProject();
+        auto& eng = proc.getEngine();
+        proc.prepareToPlay (48000.0, 512);
+        std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
+        ed->setSize (2560, 1300);
+        auto& se = dynamic_cast<SourceweaverEditor&> (*ed);
+        check (! se.plus2ShownForTest() && ! se.modPlusShownForTest() && ! se.getSoundPanelForTest().fxShownForTest(),
+               "Recursive 2: no extra pluses (and no FX choice) before Recursive is out");
+        se.showSecretMenuForTest (2);
+        check (proc.isRecursiveOn() && se.plus2ShownForTest() && se.modPlusShownForTest() && se.getSoundPanelForTest().fxShownForTest(),
+               "Recursive 2: with Recursive out, a plus beside it (Recursive 2), a plus under it (Recursive Mod), FX in the Sound panel");
+        se.showSecretMenuForTest (3);
+        auto* r1 = se.getRackForTest();
+        auto* r2 = se.getRack2ForTest();
+        check (proc.isRecursiveOn (1) && r1 != nullptr && r2 != nullptr && r2->isVisible() && r2->getX() >= r1->getRight()
+                   && ! se.plus2ShownForTest() && se.modPlusShownForTest(),
+               "Recursive 2: the plus beside Recursive adds Recursive 2 next to it");
+        se.showSecretMenuForTest (4);
+        auto* card = se.getModCardForTest();
+        check (proc.isModOn() && card != nullptr && card->isVisible() && card->getY() >= r1->getBottom() && ! se.modPlusShownForTest()
+                   && se.getModPanelForTest() != nullptr,
+               "Recursive Mod: the plus under the racks adds Recursive Mod (its card under them, the modulators beside the page)");
+        // Recursive 2's module page, its knobs carry the r2_ IDs (for modulation and the rings).
+        r2->select (1);
+        auto* page = se.getModulePageForTest();
+        bool r2Ids = page != nullptr && page->getUnit() == 1;
+        if (page != nullptr)
+        {
+            std::function<void (juce::Component*)> walk = [&] (juce::Component* c)
+            {
+                if (dynamic_cast<juce::Slider*> (c) != nullptr && c->getComponentID().isNotEmpty())
+                    r2Ids = r2Ids && c->getComponentID().startsWith ("r2_");
+                for (auto* k : c->getChildren()) walk (k);
+            };
+            walk (page);
+        }
+        check (r2Ids, "Recursive 2: its module page drives its own knobs (r2_...)");
+        {
+            auto img = ed->createComponentSnapshot (ed->getLocalBounds());
+            juce::PNGImageFormat png;
+            auto pf = out.getChildFile ("window_recursive2.png");
+            pf.deleteFile();
+            juce::FileOutputStream os (pf);
+            png.writeImageToStream (img, os);
+        }
+
+        // The routing, checked offline (exports): Recursive 1 = Magma low-pass at 200 Hz, Recursive 2 = every module off.
+        proc.loadIntoSlot (0, in.getChildFile ("long.wav"));
+        for (int c = 0; c < 32; c += 2) eng.getPattern().set (0, c, { true, 0.9f });
+        auto setP = [&] (const char* id, float plain) { auto* p = proc.apvts.getParameter (id); p->setValueNotifyingHost (p->convertTo0to1 (plain)); };
+        setP ("flt_on", 1.0f); setP ("flt_cutoff", 200.0f); setP ("flt_mix", 1.0f);
+        using Fx = SourceweaverProcessor::ExportOptions::Fx;
+        auto diff = [] (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b)
+        {
+            double d = 0.0;
+            const int n = juce::jmin (a.getNumSamples(), b.getNumSamples());
+            for (int i = 0; i < n; ++i) d += std::abs (a.getSample (0, i) - b.getSample (0, i));
+            return d / juce::jmax (1, n);
+        };
+        auto render = [&] (Fx fx)
+        {
+            SourceweaverProcessor::ExportOptions o;
+            o.fx = fx;
+            juce::AudioBuffer<float> b;
+            proc.renderPattern (eng.getSelectedPattern(), o, b);
+            return b;
+        };
+        auto route = [&] (int r) { auto set = eng.getSlotSettings (0); set.fxRoute = r; eng.setSlotSettings (0, set); };
+        const auto dry = render (Fx::dry);
+        route (src::fxRoute1);   const auto via1 = render (Fx::wet);
+        route (src::fxRoute2);   const auto via2 = render (Fx::wet);
+        route (src::fxRouteDry); const auto viaDry = render (Fx::wet);
+        route (src::fxRouteBoth); const auto viaBoth = render (Fx::wet);
+        check (dry.getMagnitude (0, dry.getNumSamples()) > 0.01f && diff (via1, dry) > 1.0e-3,
+               "FX routes: a row on 1 goes through Recursive 1 (filtered: " + juce::String (diff (via1, dry), 5) + ")");
+        check (diff (via2, dry) < 1.0e-4 && diff (viaDry, dry) < 1.0e-4,
+               "FX routes: on 2 (all modules off) or Dry it comes out untouched and in time ("
+                   + juce::String (diff (via2, dry), 6) + " / " + juce::String (diff (viaDry, dry), 6) + ")");
+        check (diff (viaBoth, via1) > 1.0e-4 && diff (viaBoth, dry) > 1.0e-4,
+               "FX routes: 1+2 is half through each (between the two)");
+        route (src::fxRoute1);
+        proc.setRecursiveOn (false, 0);
+        const auto noR1 = render (Fx::wet);
+        check (diff (noR1, dry) < 1.0e-4, "FX routes: rows on 1 play dry while Recursive 1 is away");
+        proc.setRecursiveOn (true, 0);
+
+        // Live: Recursive 2 plays its rows, with no bad numbers; the latency is reported.
+        route (src::fxRoute2);
+        setP ("r2_drv_on", 1.0f);
+        eng.setPlaying (true);
+        juce::AudioBuffer<float> io (2, 512);
+        juce::MidiBuffer midi;
+        bool finite = true;
+        float peak = 0.0f;
+        for (int b = 0; b < 200; ++b)
+        {
+            io.clear();
+            proc.processBlock (io, midi);
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < 512; ++i) { finite = finite && std::isfinite (io.getSample (ch, i)); peak = juce::jmax (peak, std::abs (io.getSample (ch, i))); }
+        }
+        check (finite && peak > 0.01f && peak <= 1.0f && proc.getLatencySamples() == proc.getChain (1).latency(),
+               "Recursive 2: plays its rows live (peak " + juce::String (peak, 2) + ", latency " + juce::String (proc.getLatencySamples()) + ")");
+
+        // Recursive Mod moves Recursive 2's knobs too.
+        const auto& dests = params::modDestinations();
+        const int cutoff2 = (int) (std::find (dests.begin(), dests.end(), juce::String ("r2_flt_cutoff")) - dests.begin());
+        setP ("r2_flt_on", 1.0f);
+        setP ("mod1_type", 1.0f);   // LFO
+        setP ("mod1_sync", 0.0f);
+        setP ("mod1_rate", 8.0f);
+        proc.setModRow (0, 1, cutoff2 + 1, 0.8f);
+        float lo = 1.0e9f, hi = 0.0f;
+        for (int b = 0; b < 100; ++b)
+        {
+            io.clear();
+            proc.processBlock (io, midi);
+            lo = juce::jmin (lo, proc.getChain (1).filter.params.cutoffHz);
+            hi = juce::jmax (hi, proc.getChain (1).filter.params.cutoffHz);
+        }
+        eng.setPlaying (false);
+        check (cutoff2 < (int) dests.size() && hi > lo * 1.5f,
+               "Recursive Mod: an LFO sweeps Recursive 2's cutoff (" + juce::String (lo, 0) + " .. " + juce::String (hi, 0) + " Hz)");
+
+        // Saved with the project: both Recursives, Recursive Mod, each row's FX choice.
+        const auto f = out.getChildFile ("two recursives.srcproj");
+        proc.saveToFile (proc.projectToTree (f), f);
+        proc.newProject();
+        const bool fresh = ! proc.isRecursiveOn (1) && ! proc.isModOn() && eng.getSlotSettings (0).fxRoute == 0;
+        proc.loadFile (f);
+        check (fresh && proc.isRecursiveOn (0) && proc.isRecursiveOn (1) && proc.isModOn() && eng.getSlotSettings (0).fxRoute == src::fxRoute2
+                   && proc.apvts.getParameter ("r2_drv_on")->getValue() > 0.5f,
+               "Recursive 2: saved with the project (both Recursives, Recursive Mod, the rows' FX)");
+        se.showSecretMenuForTest (2);   // Recursive 1 away: Recursive 2 stays, alone
+        check (! proc.isRecursiveOn (0) && proc.isRecursiveOn (1) && se.getRackForTest() == nullptr && se.getRack2ForTest() != nullptr
+                   && se.getModCardForTest() != nullptr,
+               "Recursive 2: stays when Recursive 1 leaves (with Recursive Mod)");
+        se.showSecretMenuForTest (3);
+        check (! proc.anyRecursiveOn() && ! proc.isModOn() && se.getModCardForTest() == nullptr && se.voidShownForTest(),
+               "Recursive Mod leaves with the last Recursive; the void's plus is back");
         proc.newProject();
     }
 

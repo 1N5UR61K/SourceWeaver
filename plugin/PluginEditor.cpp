@@ -525,6 +525,28 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
 
     voidPad.onClick = [this] { showSecretMenu (&voidPad); };
     addChildComponent (voidPad);
+    plus2Pad.setTooltip ("Add a second Recursive here. Then choose, for each row in the Sound panel, which Recursive it plays into.");
+    plus2Pad.onClick = [this]
+    {
+        juce::PopupMenu m;
+        m.addSectionHeader (juce::String::fromUTF8 ("\xe2\x80\xa6the weave goes deeper"));
+        m.addItem (3, "Add a second Recursive  (rows choose 1, 2 or both)");
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&plus2Pad),
+                         [safe = juce::Component::SafePointer<SourceweaverEditor> (this)] (int r)
+                         { if (safe != nullptr && r != 0) safe->applySecret (r); });
+    };
+    addChildComponent (plus2Pad);
+    modPad.setTooltip ("Add Recursive Mod here: 8 modulators (LFOs, envelopes, random, steps...) for every Recursive knob.");
+    modPad.onClick = [this]
+    {
+        juce::PopupMenu m;
+        m.addSectionHeader (juce::String::fromUTF8 ("\xe2\x80\xa6the weave goes deeper"));
+        m.addItem (4, "Add Recursive Mod  (modulators for both Recursives)");
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&modPad),
+                         [safe = juce::Component::SafePointer<SourceweaverEditor> (this)] (int r)
+                         { if (safe != nullptr && r != 0) safe->applySecret (r); });
+    };
+    addChildComponent (modPad);
     brandPad.setTooltip (juce::String ("Sourceweaver v") + JucePlugin_VersionString + juce::String::fromUTF8 ("  \xc2\xb7  the Trickster"));
     brandPad.onClick = [this] { showSecretMenu (&brandPad); };
     addAndMakeVisible (brandPad);
@@ -546,7 +568,7 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
     modPageButton.setClickingTogglesState (false);
     modPageButton.setWantsKeyboardFocus (false);
     modPageButton.setMouseClickGrabsKeyboardFocus (false);
-    modPageButton.setTooltip ("Show the modulators (MOD 1-4) in place of the module page. Click a module, or MOD PAGE again, "
+    modPageButton.setTooltip ("Show the modulators (MOD 1-8) in place of the module page. Click a module, or MOD PAGE again, "
                               "to go back. On a big enough window they get their own column instead.");
     modPageButton.onClick = [this] { modPageOpen = ! modPageOpen; resized(); };
     syncRecursive();
@@ -769,7 +791,11 @@ void SourceweaverEditor::resized()
     }
     // The grid comes first: Recursive (its rack, module page and Modulation panel) only shows in the room the
     // grid leaves over, so on a small window it steps aside (still playing) and comes back when the window grows.
-    const int kRackWidth = modMatrix != nullptr ? 300 : 250;   // wider with the mod matrix in it
+    // Up to two racks side by side; Recursive Mod's card goes under them (at least 300 wide, for the matrix).
+    constexpr int kOneRack = 260;
+    const int numRacks = (rack != nullptr ? 1 : 0) + (rack2 != nullptr ? 1 : 0);
+    const int racksWidth = numRacks * kOneRack + juce::jmax (0, numRacks - 1) * kMargin;
+    const int kRackWidth = numRacks == 0 ? 0 : juce::jmax (racksWidth, modCard != nullptr ? 300 : 0);
     const int cols = proc.getGridColumns();
     bool showRack = false, showMod = false;
     {
@@ -781,7 +807,7 @@ void SourceweaverEditor::resized()
         const int gridMin = juce::jmin (kMinGridWidth, GridView::widthFor (gridH, juce::jmin (cols, src::kDefaultSteps)) + 1);
         const int need = 2 * kMargin + rowsMin + gridMin + kMargin + kRackWidth;
         const int avail = area.getWidth() - kSoundPanelWidth;
-        showRack = rack != nullptr && avail >= need;
+        showRack = numRacks > 0 && avail >= need;
         showMod = showRack && modPanel != nullptr && avail - kModPanelWidth >= need;
     }
     // Where the modulators show: their own column at the far right on a big window; otherwise, with
@@ -807,7 +833,9 @@ void SourceweaverEditor::resized()
     const bool pageShown = pageView.getViewedComponent() != nullptr;
     soundPanel.setVisible (! pageShown);
     pageView.setVisible (pageShown);
-    if (rack != nullptr) rack->setVisible (showRack);
+    for (auto* r : { rack.get(), rack2.get() })
+        if (r != nullptr) r->setVisible (showRack);
+    if (modCard != nullptr) modCard->setVisible (showRack);
     modPageButton.setVisible (modMatrix != nullptr && ! showMod);   // only needed when the modulators have no column
     modPageButton.setToggleState (modsInPage, juce::dontSendNotification);
     const int reserve = showRack ? kRackWidth + kMargin : 0;   // the rack's room, kept from the names and the grid
@@ -851,18 +879,45 @@ void SourceweaverEditor::resized()
             // 64 columns fill their room and scroll. Without Recursive they still leave the void (and its plus)
             // wherever 32 columns would, so Recursive can always be called, whatever the number of steps.
             gridW = room;
-            if (rack == nullptr && room - natural32 >= kMinVoid) gridW = juce::jmax (natural32, room - kRackWidth - kMargin);
+            if (numRacks == 0 && room - natural32 >= kMinVoid) gridW = juce::jmax (natural32, room - 250 - kMargin);
         }
         grid.setBounds (area.removeFromLeft (gridW));
         // What is left over (a wide or maximised window): the void, or Recursive's rack when it has been called.
         area.removeFromLeft (kMargin);
         // The void (and its plus, the way into Recursive) only appears when the window is big enough.
         // (Whatever the number of columns: with 64 the plus used to vanish, and Recursive could not come back.)
-        voidPad.setVisible (rack == nullptr && area.getWidth() >= kMinVoid);
+        voidPad.setVisible (numRacks == 0 && area.getWidth() >= kMinVoid);
         voidPad.setBounds (area);
-        if (showRack)   // with the mod matrix in it, the rack takes the full height
-            rack->setBounds (area.withWidth (juce::jmin (area.getWidth(), 340))
-                                 .withHeight (modMatrix != nullptr ? area.getHeight() : juce::jmin (area.getHeight(), 660)));
+        bool plus2 = false, modPlus = false;
+        if (showRack)
+        {
+            // The racks side by side (Recursive, then Recursive 2), Recursive Mod's card under them.
+            auto* first = rack != nullptr ? rack.get() : rack2.get();
+            const int rackH = juce::jmin (area.getHeight(), first->preferredHeight());
+            int x = area.getX();
+            for (auto* r : { rack.get(), rack2.get() })
+                if (r != nullptr)
+                {
+                    r->setBounds (x, area.getY(), juce::jmin (kOneRack, area.getRight() - x), rackH);
+                    x += kOneRack + kMargin;
+                }
+            const int under = area.getY() + rackH + kMargin;
+            if (modCard != nullptr)
+                modCard->setBounds (area.getX(), under, juce::jmin (kRackWidth, area.getWidth()), juce::jmax (120, area.getBottom() - under));
+            // The pluses (only where there is room): beside the rack, a second Recursive; under it, Recursive Mod.
+            if (numRacks == 1 && area.getRight() - x >= kMinVoid)
+            {
+                plus2 = true;
+                plus2Pad.setBounds (x, area.getY(), juce::jmin (kOneRack, area.getRight() - x), rackH);
+            }
+            if (modCard == nullptr && area.getBottom() - under >= 120)
+            {
+                modPlus = true;
+                modPad.setBounds (area.getX(), under, racksWidth, area.getBottom() - under);
+            }
+        }
+        plus2Pad.setVisible (plus2);
+        modPad.setVisible (modPlus);
     }
 
     // Line the sample names up with the grid's rows.
@@ -910,6 +965,8 @@ void SourceweaverEditor::showSecretMenu (juce::Component* target)
     // (The 64-column grid is no longer here: set Steps past 32, or Grid 32 / 64, Ctrl+Shift+G.)
     m.addItem (2, proc.isRecursiveOn() ? juce::String ("Send Recursive back into the void")
                                        : juce::String ("Add Recursive  (its five effect modules, after the sequencer)"));
+    if (proc.isRecursiveOn (1))
+        m.addItem (3, "Send Recursive 2 back into the void");
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target),
                      [safe = juce::Component::SafePointer<SourceweaverEditor> (this)] (int r)
                      {
@@ -925,12 +982,15 @@ void SourceweaverEditor::toggleGridWidth()
 
 void SourceweaverEditor::applySecret (int choice)
 {
-    if (choice == 2)
+    if (choice == 2 || choice == 3)
     {
-        proc.setRecursiveOn (! proc.isRecursiveOn());
+        const int unit = choice == 3 ? 1 : 0;
+        proc.setRecursiveOn (! proc.isRecursiveOn (unit), unit);
         syncRecursive();
-        if (rack != nullptr) rack->select (mmfx::Chain::defaultOrder()[0]);
+        if (auto* r = rackFor (unit)) r->select (mmfx::Chain::defaultOrder()[0]);
     }
+    if (choice == 4)
+        showModulation (! proc.isModOn());
     resized();
     repaint();
 }
@@ -967,75 +1027,99 @@ void SourceweaverEditor::updateFxModeButton()
 {
     static const char* names[] = { "DRY", "WET" };
     fxModeButton.setButtonText (names[juce::jlimit (0, 1, proc.getExportFxMode())]);
-    fxModeButton.setVisible (proc.isRecursiveOn());
+    fxModeButton.setVisible (proc.anyRecursiveOn());
     fxModeButton.setWantsKeyboardFocus (false);
     fxModeButton.setMouseClickGrabsKeyboardFocus (false);
 }
 
-void SourceweaverEditor::syncRecursive()
+std::unique_ptr<recursive::Rack> SourceweaverEditor::makeRack (int unit)
 {
-    const bool on = proc.isRecursiveOn();
-    updateFxModeButton();
-    if (on && rack == nullptr)
+    auto r = std::make_unique<recursive::Rack> (proc, unit);
+    r->onSelect = [this, unit] (int id)
     {
-        rack = std::make_unique<recursive::Rack> (proc);
-        rack->onSelect = [this] (int id) { showModulePage (id); };
-        rack->onModulation = [this] { showModulation (modPanel == nullptr); };
-        rack->onExtraArea = [this] (juce::Rectangle<int> r)
-        {
-            // Under the MODULATION button: MOD PAGE (when the modulators have no column of their own), then the matrix.
-            if (modPageButton.isVisible()) { modPageButton.setBounds (r.removeFromTop (24)); r.removeFromTop (4); }
-            if (modMatrix != nullptr) modMatrix->setBounds (r.withTrimmedLeft (-6).withTrimmedRight (-6).withTrimmedBottom (-6));
-        };
-        rack->onClose = [this]
-        {
-            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<SourceweaverEditor> (this)]
-            {
-                if (safe == nullptr) return;
-                safe->proc.setRecursiveOn (false);
-                safe->syncRecursive();
-                safe->resized();
-            });
-        };
-        addAndMakeVisible (*rack);
-    }
-    if (! on && rack != nullptr)
+        if (id >= 0)
+            if (auto* other = rackFor (1 - unit)) other->clearSelection();   // one module page at a time
+        showModulePage (id, unit);
+    };
+    r->onClose = [this, unit]
     {
-        showModulePage (-1);
-        closeModulation();
-        rack.reset();
-    }
-    if (on && rack != nullptr && modPanel == nullptr && (bool) proc.apvts.state.getProperty ("modOpen", false))
-        showModulation (true);
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<SourceweaverEditor> (this), unit]
+        {
+            if (safe == nullptr) return;
+            safe->proc.setRecursiveOn (false, unit);
+            safe->syncRecursive();
+            safe->resized();
+        });
+    };
+    r->setModulationShown (modCard != nullptr);
+    addAndMakeVisible (*r);
+    return r;
 }
 
-void SourceweaverEditor::showModulePage (int moduleId)
+void SourceweaverEditor::syncRecursive()
+{
+    updateFxModeButton();
+    for (int unit = 0; unit < SourceweaverProcessor::kUnits; ++unit)
+    {
+        auto& r = unit == 1 ? rack2 : rack;
+        const bool on = proc.isRecursiveOn (unit);
+        if (on && r == nullptr) r = makeRack (unit);
+        if (! on && r != nullptr)
+        {
+            if (modulePage != nullptr && modulePage->getUnit() == unit) showModulePage (-1);
+            r.reset();
+        }
+    }
+    // Recursive Mod follows the processor (it leaves with the last Recursive).
+    if (proc.isModOn() && modCard == nullptr) showModulation (true);
+    if (! proc.isModOn() && modCard != nullptr) closeModulation();
+    soundPanel.refresh();   // the FX choice shows only while a Recursive is out
+}
+
+void SourceweaverEditor::showModulePage (int moduleId, int unit)
 {
     modPageOpen = false;   // clicking a module shows its page (in place of the modulators)
     pageView.setViewedComponent (nullptr, false);
     modulePage.reset();
     if (moduleId >= 0)
-        modulePage = std::make_unique<recursive::ModulePage> (proc, moduleId);
-    else if (rack != nullptr && rack->getSelected() >= 0)
-        rack->select (-1);
+        modulePage = std::make_unique<recursive::ModulePage> (proc, moduleId, unit);
+    else
+        for (auto* r : { rack.get(), rack2.get() })
+            if (r != nullptr && r->getSelected() >= 0) r->select (-1);
     resized();
 }
 
 void SourceweaverEditor::showModulation (bool show)
 {
-    show = show && rack != nullptr;
-    proc.apvts.state.setProperty ("modOpen", show, nullptr);   // remembered with the project
-    if (show && modPanel == nullptr)
+    show = show && proc.anyRecursiveOn();
+    proc.setModOn (show);   // remembered with the project
+    if (show && modCard == nullptr)
     {
+        modCard = std::make_unique<recursive::ModCard>();
+        modCard->onExtraArea = [this] (juce::Rectangle<int> r)
+        {
+            // MOD PAGE (when the modulators have no column of their own), then the matrix.
+            if (modPageButton.isVisible()) { modPageButton.setBounds (r.removeFromTop (24)); r.removeFromTop (4); }
+            if (modMatrix != nullptr) modMatrix->setBounds (r.withTrimmedLeft (-6).withTrimmedRight (-6).withTrimmedBottom (-6));
+        };
+        modCard->onClose = [this]
+        {
+            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<SourceweaverEditor> (this)]
+            {
+                if (safe != nullptr) safe->showModulation (false);
+            });
+        };
         modPanel = std::make_unique<ModPanel> (proc, ModPanel::Part::modulators);
         modMatrix = std::make_unique<ModPanel> (proc, ModPanel::Part::matrix);
-        rack->addAndMakeVisible (*modMatrix);
-        rack->addChildComponent (modPageButton);
+        modCard->addAndMakeVisible (*modMatrix);
+        modCard->addChildComponent (modPageButton);
+        addAndMakeVisible (*modCard);
     }
     else if (! show)
         closeModulation();
+    for (auto* r : { rack.get(), rack2.get() })
+        if (r != nullptr) r->setModulationShown (modCard != nullptr);
     resized();   // decides where the modulators go and whether MOD PAGE shows
-    if (rack != nullptr) rack->setModulationShown (modPanel != nullptr);
     resized();
 }
 
@@ -1047,8 +1131,10 @@ void SourceweaverEditor::closeModulation()
     modPanel.reset();
     modMatrix.reset();
     if (modPageButton.getParentComponent() != nullptr) modPageButton.getParentComponent()->removeChildComponent (&modPageButton);
+    modCard.reset();
     modView.setVisible (false);
-    if (rack != nullptr) rack->setModulationShown (false);
+    for (auto* r : { rack.get(), rack2.get() })
+        if (r != nullptr) r->setModulationShown (false);
 }
 
 void SourceweaverEditor::showHint (const juce::String& text)
@@ -1121,6 +1207,7 @@ void SourceweaverEditor::updateModRings()
     walk (modPanel.get());
     walk (modMatrix.get());
     walk (rack.get());
+    walk (rack2.get());
 }
 bool SourceweaverEditor::keyPressed (const juce::KeyPress& key)
 {
@@ -1347,7 +1434,7 @@ void SourceweaverEditor::exportWavDialog()
     w->addComboBox ("end", { "Ends cleanly: ready to loop (tails continue at the start)", "Let sounds ring out at the end" }, "Ending");
     w->addComboBox ("what", { "All rows in one file", "Stems: one file per row that plays" }, "Export");
     w->getComboBoxComponent ("what")->setSelectedItemIndex (proc.getExportStems() ? 1 : 0);
-    if (proc.isRecursiveOn())
+    if (proc.anyRecursiveOn())
     {
         w->addComboBox ("fx", { "Dry: without Recursive", "Wet: with Recursive, as you hear it" }, "Recursive");
         w->getComboBoxComponent ("fx")->setSelectedItemIndex (proc.getExportFxMode());
@@ -1369,7 +1456,7 @@ void SourceweaverEditor::exportWavDialog()
         proc.setExportStems (w->getComboBoxComponent ("what")->getSelectedItemIndex() == 1);
         updateStemsButton();
         const bool stems = proc.getExportStems();
-        const int fxMode = proc.isRecursiveOn() ? proc.getExportFxMode() : 0;
+        const int fxMode = proc.anyRecursiveOn() ? proc.getExportFxMode() : 0;
         const int pattern = proc.getEngine().getSelectedPattern();
         chooser = std::make_unique<juce::FileChooser> ("Export WAV", SourceweaverProcessor::getUserFolder ("Output")
                                                                          .getChildFile (proc.suggestedExportName (pattern) + ".wav"), "*.wav");
@@ -1644,7 +1731,8 @@ void SourceweaverEditor::timerCallback()
                                  + juce::String (secs % 60).paddedLeft ('0', 2));
     }
     if (proc.getRecordNotes()) grid.repaint();   // notes arriving from MIDI
-    if (rack != nullptr) updateModRings();
+    if (rack != nullptr || rack2 != nullptr) updateModRings();
+    if (proc.isModOn() != (modCard != nullptr)) { syncRecursive(); resized(); }   // e.g. right-click > Modulate added it
     auto& e = proc.getEngine();
     if (e.getSelectedPattern() != shownPattern || e.isUsingHostTempo() != shownHostTempo || e.isUsingHostTempo())
         refreshPatternControls();
@@ -1662,7 +1750,8 @@ void SourceweaverEditor::changeListenerCallback (juce::ChangeBroadcaster*)
 {
     rowList.repaint();
     soundPanel.refresh();
-    if (proc.isRecursiveOn() != (rack != nullptr)) { syncRecursive(); resized(); }
+    if (proc.isRecursiveOn (0) != (rack != nullptr) || proc.isRecursiveOn (1) != (rack2 != nullptr)
+        || proc.isModOn() != (modCard != nullptr)) { syncRecursive(); resized(); }
     shownPattern = -1;   // force a full refresh (a file may have changed tempo, grid or length)
     refreshPatternControls();
     volume.setValue (proc.getEngine().getMasterVolume(), juce::dontSendNotification);

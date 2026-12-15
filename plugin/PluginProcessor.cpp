@@ -17,7 +17,16 @@ SourceweaverProcessor::SourceweaverProcessor()
       apvts (*this, nullptr, "RECURSIVE", params::createLayout())
 {
     const auto order = mmfx::Chain::defaultOrder();
-    for (int i = 0; i < mmfx::Chain::kSlots; ++i) recursiveOrder[(size_t) i].store (order[(size_t) i]);
+    for (auto& o : recursiveOrder)
+        for (int i = 0; i < mmfx::Chain::kSlots; ++i) o[(size_t) i].store (order[(size_t) i]);
+    // Each Recursive's knobs by their plain IDs ("r2_drv_drive" is Recursive 2's "drv_drive").
+    for (auto* prm : getParameters())
+        if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (prm))
+        {
+            const auto id = r->getParameterID();
+            const int unit = id.startsWith ("r2_") ? 1 : 0;
+            unitRaw[(size_t) unit].raw[(unit == 1 ? id.substring (3) : id).toStdString()] = apvts.getRawParameterValue (id);
+        }
     formats.registerBasicFormats();
     loadPreferences();
     startTimerHz (30);
@@ -41,7 +50,15 @@ void SourceweaverProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     fxMaxBlock = juce::jlimit (64, 2048, samplesPerBlock);
     fxScratch.assign ((size_t) fxMaxBlock, 0.0f);
     pullRecursiveParams();
-    chain.prepare (takeRate, fxMaxBlock);
+    for (auto& c : chains) c.prepare (takeRate, fxMaxBlock);
+    // The sends: room for any block the host may send (bigger blocks just go through without them).
+    const int sendSize = juce::jmax (8192, samplesPerBlock);
+    for (auto& b : sendBuf) b.assign ((size_t) sendSize, 0.0f);
+    fxLatency = chains[0].latency();
+    for (auto& d : dryDelay) d.assign ((size_t) (fxLatency + sendSize + 1), 0.0f);
+    dryDelayPos = 0;
+    fxListen[0].assign ((size_t) fxMaxBlock, 0.0f);
+    fxListen[1].assign ((size_t) fxMaxBlock, 0.0f);
     modulation.prepare (takeRate);
     fxNotesHeld = 0;
     fxHeld.fill (false);
@@ -90,6 +107,7 @@ void SourceweaverProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     // Controllers go to a queue for the message thread.
     const int n = buffer.getNumSamples();
     int done = 0;
+    fxSplit = anyRecursiveOn() && buffer.getNumChannels() >= 2 && n <= (int) sendBuf[0].size();
     midiOutBuffer.clear();
 
     // Keep the audio input before the sequencer writes its output over the same buffer.
@@ -142,7 +160,7 @@ void SourceweaverProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     renderSegment (buffer, done, n - done, hp);
     for (int ch = 2; ch < buffer.getNumChannels(); ++ch) buffer.clear (ch, 0, n);
     for (const auto meta : midiOutBuffer) fxMidi (meta.getMessage());   // the sequencer's own notes play Recursive too
-    if (recursiveOn.load (std::memory_order_relaxed)) processRecursive (buffer, n, hp);
+    if (fxSplit || anyRecursiveOn()) processRecursive (buffer, n, hp);   // (fxSplit: the sends hold this block's rows)
     midi.clear();   // the input was used above; what goes out is the sequencer's notes
     midi.addEvents (midiOutBuffer, 0, n, 0);
     recordInput (buffer, n);
@@ -212,6 +230,8 @@ void SourceweaverProcessor::renderSegment (juce::AudioBuffer<float>& buffer, int
     if (channels >= 2)
     {
         engine.setHostPosition (hostAt (start));
+        if (fxSplit)   // Recursive in the void: each row into its own Recursive (or around them)
+            engine.setSends (sendBuf[0].data() + start, sendBuf[1].data() + start, sendBuf[2].data() + start, sendBuf[3].data() + start);
         engine.process (buffer.getWritePointer (0) + start, buffer.getWritePointer (1) + start, len);
         collectMidiOut (start);
         for (int k = 0; k < engine.getNumClicks() && numPendingClicks < (int) pendingClicks.size(); ++k)
@@ -660,6 +680,7 @@ juce::ValueTree SourceweaverProcessor::slotToTree (int slot, const juce::File& s
     t.setProperty ("voiceMode", s.voiceMode == src::VoiceMode::overlap ? "overlap" : "cut", nullptr);
     t.setProperty ("maxNotes", s.overlapVoices, nullptr);
     t.setProperty ("subHits", s.subHitsContinue ? "continue" : "restart", nullptr);
+    t.setProperty ("fx", s.fxRoute, nullptr);   // which Recursive the row plays into (0 = 1, 1 = 2, 2 = both, 3 = dry)
     t.setProperty ("fadeIn", s.fadeInMs, nullptr);
     t.setProperty ("fadeOut", s.fadeOutMs, nullptr);
     t.setProperty ("start", s.start, nullptr);
@@ -681,6 +702,7 @@ void SourceweaverProcessor::loadSlotFromTree (const juce::ValueTree& t, const ju
     s.voiceMode = t.getProperty ("voiceMode").toString() == "overlap" ? src::VoiceMode::overlap : src::VoiceMode::cut;
     s.overlapVoices = t.getProperty ("maxNotes", 4);
     s.subHitsContinue = t.getProperty ("subHits").toString() == "continue";   // older projects: restart, as they sounded
+    s.fxRoute = juce::jlimit (0, (int) src::fxRouteCount - 1, (int) t.getProperty ("fx", 0));   // older projects: Recursive 1
     s.fadeInMs = t.getProperty ("fadeIn", 0.0f);
     s.fadeOutMs = t.getProperty ("fadeOut", 0.0f);
     s.start = t.getProperty ("start", 0.0f);

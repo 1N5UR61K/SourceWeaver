@@ -282,3 +282,19 @@ plugin test (`SourceweaverPluginTest <input folder> <output folder>`). `plugin/`
   **Ctrl + mouse wheel** zooms (Ctrl+0 = square cells); the plain wheel scrolls.
 - Mutate in Offset mode now also moves Timing (notches) and Length (cells).
 - Weave buttons: Mutate, Pattern, Curve, Function. Longer output slider. No drum-role letters on empty rows.
+
+## Update 7 (2026-12-15): two Recursives and Recursive Mod
+
+- The **plus** beside the grid stays, whatever the number of steps (with 64 steps it used to vanish, so Recursive
+  couldn't be added again). 64 steps are no longer in its menu: set Steps past 32, or Ctrl+Shift+G.
+- Sourceweaver **opens bigger** (1590 x 1250, or as big as the screen allows): full-size grid, and no plus until
+  you widen the window.
+- **Recursive 2:** with Recursive out of the void, a plus appears beside it. It adds a second Recursive with its own
+  five modules and its own knobs.
+- **FX per row** (Sound panel, while a Recursive is out): **1**, **2**, **1+2** (half into each) or **Dry** (around
+  both). Every row starts on 1, so older projects sound the same. A row set to a Recursive that isn't out plays dry.
+  The dry rows are delayed to stay in time with the effects.
+- **Recursive Mod** replaces the MODULATION button: a plus under the racks adds it. Its 8 modulators and its matrix
+  move the knobs of both Recursives (Recursive 2's targets are under "Recursive 2: ..." in the target menu).
+  Right-clicking a knob to modulate it brings Recursive Mod out by itself. It leaves with the last Recursive.
+- Exports (WET, stems, drag-out) use the same routing. Both Morphics share one wavetable for now.

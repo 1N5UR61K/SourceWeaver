@@ -130,7 +130,7 @@ public:
     SourceweaverProcessor& processor() { return proc; }
     void showHint (const juce::String& text);
     /** Redraws the modulation bands on the knobs now (while a modulation amount is being dragged). */
-    void refreshModRings() { if (rack != nullptr) updateModRings(); }
+    void refreshModRings() { if (rack != nullptr || rack2 != nullptr) updateModRings(); }
     RowList& getRowList() { return rowList; }   // for the headless test
     LoopBar& getLoopBar() { return loopBar; }
     KeyCommandSet& getCommandsForTest() { return commands; }
@@ -255,11 +255,15 @@ private:
     juce::Image backdrop;                      // the textured wall behind everything
     juce::Rectangle<int> sigilArea;
     VoidPad voidPad, brandPad { false };
-    // Recursive, when it has been called out of the void.
-    std::unique_ptr<recursive::Rack> rack;
+    VoidPad plus2Pad, modPad;                    // beside the rack: a second Recursive; under it: Recursive Mod
+    // Recursive (and Recursive 2), when they have been called out of the void.
+    std::unique_ptr<recursive::Rack> rack, rack2;
     std::unique_ptr<recursive::ModulePage> modulePage;
-    std::unique_ptr<ModPanel> modPanel;          // Recursive's Modulation panel (rack: MODULATION), beside the module page
-    std::unique_ptr<ModPanel> modMatrix;         // the mod matrix, inside the rack under MODULATION
+    std::unique_ptr<recursive::ModCard> modCard; // Recursive Mod, under the racks: MOD PAGE and the matrix
+    std::unique_ptr<ModPanel> modPanel;          // Recursive Mod's modulators, beside the module page
+    std::unique_ptr<ModPanel> modMatrix;         // the mod matrix, in Recursive Mod's card
+    std::unique_ptr<recursive::Rack> makeRack (int unit);
+    recursive::Rack* rackFor (int unit) { return unit == 1 ? rack2.get() : rack.get(); }
     juce::TextButton modPageButton { "MOD PAGE" };   // shows the modulators in the module page's place
     bool modPageOpen = false, modColumnShown = false;
     juce::Viewport pageView, modView;
@@ -267,9 +271,15 @@ private:
     void closeModulation();
     void updateModRings();                       // knobs show where the modulators push them
     void syncRecursive();               // shows / hides the rack to match the processor
-    void showModulePage (int moduleId); // -1 = back to the Sound panel
+    void showModulePage (int moduleId, int unit = 0); // -1 = back to the Sound panel
 public:
     recursive::Rack* getRackForTest() { return rack.get(); }
+    recursive::Rack* getRack2ForTest() { return rack2.get(); }
+    recursive::ModCard* getModCardForTest() { return modCard.get(); }
+    bool plus2ShownForTest() const { return plus2Pad.isVisible(); }
+    bool modPlusShownForTest() const { return modPad.isVisible(); }
+    void showModulePageForTest (int moduleId, int unit) { showModulePage (moduleId, unit); }
+    SoundPanel& getSoundPanelForTest() { return soundPanel; }
     bool voidShownForTest() const { return voidPad.isVisible(); }
     bool modShownForTest() const { return modView.isVisible(); }
     bool pageShownForTest() const { return pageView.isVisible(); }

@@ -15,6 +15,7 @@ float valOf(SourceweaverProcessor& p, int slot, const char* w) {
 }
 // Destination menu groups, by parameter id.
 juce::String groupOf(const juce::String& id) {
+  if (id.startsWith("r2_")) return "Recursive 2: " + groupOf(id.substring(3));
   if (id == "in_gain" || id == "out_gain") return "Main";
   if (id.endsWith("_mix")) return "Module mix";
   if (id.startsWith("drv")) return "Erosion";

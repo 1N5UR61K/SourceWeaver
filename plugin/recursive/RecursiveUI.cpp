@@ -219,7 +219,7 @@ void Look::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, floa
 //==============================================================================
 Card::Card (Rack& r, SourceweaverProcessor& p, int id) : moduleId (id), rack (r)
 {
-    const juce::String pre = params::slotPrefix (id);
+    const juce::String pre = params::unitPrefix (r.getUnit()) + params::slotPrefix (id);
     power.setColour (juce::ToggleButton::tickColourId, accent (id));
     power.setTooltip ("On / off");
     addAndMakeVisible (power);
@@ -293,7 +293,7 @@ void Card::resized()
 void Card::mouseDown (const juce::MouseEvent&) { rack.select (moduleId); }
 
 //==============================================================================
-Rack::Rack (SourceweaverProcessor& p) : proc (p)
+Rack::Rack (SourceweaverProcessor& p, int u) : proc (p), unit (u)
 {
     setLookAndFeel (&look);
     for (int id = 0; id < Chain::kSlots; ++id)
@@ -301,7 +301,7 @@ Rack::Rack (SourceweaverProcessor& p) : proc (p)
         cards.push_back (std::make_unique<Card> (*this, p, id));
         addAndMakeVisible (*cards.back());
     }
-    auto setupGain = [this] (juce::Slider& s, juce::Label& l, const char* text, const char* id)
+    auto setupGain = [this] (juce::Slider& s, juce::Label& l, const char* text, const juce::String& id)
     {
         s.setComponentID (id);
         s.setSliderStyle (juce::Slider::LinearBar);
@@ -316,22 +316,16 @@ Rack::Rack (SourceweaverProcessor& p) : proc (p)
         l.setColour (juce::Label::textColourId, theme::dim);
         addAndMakeVisible (l);
     };
-    setupGain (inGain, inLabel, "IN", "in_gain");
-    setupGain (outGain, outLabel, "OUT", "out_gain");
-    aIn = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (p.apvts, "in_gain", inGain);
-    aOut = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (p.apvts, "out_gain", outGain);
-    closeButton.setTooltip ("Send Recursive back into the void (it stops processing; its settings are kept).");
+    setupGain (inGain, inLabel, "IN", params::unitId (unit, "in_gain"));
+    setupGain (outGain, outLabel, "OUT", params::unitId (unit, "out_gain"));
+    aIn = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (p.apvts, params::unitId (unit, "in_gain"), inGain);
+    aOut = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (p.apvts, params::unitId (unit, "out_gain"), outGain);
+    closeButton.setTooltip (juce::String (unit == 1 ? "Send Recursive 2" : "Send Recursive")
+                            + " back into the void (it stops processing; its settings are kept). Its rows then play dry.");
     closeButton.setWantsKeyboardFocus (false);
     closeButton.setMouseClickGrabsKeyboardFocus (false);
     closeButton.onClick = [this] { if (onClose) onClose(); };
     addAndMakeVisible (closeButton);
-    modButton.setTooltip ("Recursive's modulators: LFOs, envelope followers, random, AD, drawn shapes, step sequences and "
-                          "macros, and the mod matrix. Tip: right-click any knob to modulate it.");
-    modButton.setClickingTogglesState (false);
-    modButton.setWantsKeyboardFocus (false);
-    modButton.setMouseClickGrabsKeyboardFocus (false);
-    modButton.onClick = [this] { if (onModulation) onModulation(); };
-    addAndMakeVisible (modButton);
     startTimerHz (20);
 }
 
@@ -350,10 +344,11 @@ void Rack::paint (juce::Graphics& g)
     theme::logoMark (g, { 26.0f, 26.0f }, 30.0f, theme::brass, 1.4f);
     g.setColour (theme::text);
     g.setFont (juce::FontOptions (17.0f, juce::Font::bold).withKerningFactor (0.18f));
-    g.drawText ("RECURSIVE", 50, 10, getWidth() - 80, 20, juce::Justification::left);
+    g.drawText (unit == 1 ? "RECURSIVE 2" : "RECURSIVE", 50, 10, getWidth() - 80, 20, juce::Justification::left);
     g.setColour (theme::dim);
     g.setFont (juce::FontOptions (11.0f));
-    g.drawText ("after the sequencer, top to bottom", 50, 28, getWidth() - 60, 14, juce::Justification::left);
+    g.drawText (unit == 1 ? "for the rows set to FX 2, top to bottom" : "after the sequencer, top to bottom",
+                50, 28, getWidth() - 60, 14, juce::Justification::left);
     // The signal path: a thread running down through the modules.
     if (! cardsArea.isEmpty())
     {
@@ -362,46 +357,32 @@ void Rack::paint (juce::Graphics& g)
     }
 }
 
+int Rack::preferredHeight() const
+{
+    // Title, the five cards, IN / OUT.
+    return modOpen ? 20 + 44 + Chain::kSlots * 60 + (Chain::kSlots - 1) * 6 + 12 + 24
+                   : 20 + 44 + Chain::kSlots * 96 + (Chain::kSlots - 1) * 8 + 20 + 24;
+}
+
 void Rack::resized()
 {
     auto area = getLocalBounds().reduced (10);
     closeButton.setBounds (getWidth() - 30, 8, 22, 22);
     area.removeFromTop (44);
-    if (modOpen)
-    {
-        // Compact cards, then IN / OUT, then the MODULATION button; the rest is for MOD PAGE and the matrix.
-        const int gap = 6, ch = 60;
-        cardsArea = area.removeFromTop (Chain::kSlots * ch + (Chain::kSlots - 1) * gap);
-        area.removeFromTop (10);
-        auto g2 = area.removeFromTop (24);
-        inLabel.setBounds (g2.removeFromLeft (28));
-        inGain.setBounds (g2.removeFromLeft (g2.getWidth() / 2 - 20));
-        g2.removeFromLeft (8);
-        outLabel.setBounds (g2.removeFromLeft (32));
-        outGain.setBounds (g2);
-        area.removeFromTop (8);
-        modButton.setBounds (area.removeFromTop (26));
-        area.removeFromTop (6);
-        layoutCards();
-        if (onExtraArea) onExtraArea (area);
-        return;
-    }
     auto gains = area.removeFromBottom (24);
     inLabel.setBounds (gains.removeFromLeft (28));
     inGain.setBounds (gains.removeFromLeft (gains.getWidth() / 2 - 20));
     gains.removeFromLeft (8);
     outLabel.setBounds (gains.removeFromLeft (32));
     outGain.setBounds (gains);
-    area.removeFromBottom (8);
-    modButton.setBounds (area.removeFromBottom (26));
-    area.removeFromBottom (12);
+    area.removeFromBottom (modOpen ? 12 : 20);
     cardsArea = area;
     layoutCards();
 }
 
 void Rack::layoutCards()
 {
-    const auto order = proc.getRecursiveOrder();
+    const auto order = proc.getRecursiveOrder (unit);
     shownOrder = order;
     const int gap = modOpen ? 6 : 8;
     const int h = juce::jmin (96, (cardsArea.getHeight() - gap * (Chain::kSlots - 1)) / Chain::kSlots);
@@ -421,22 +402,28 @@ void Rack::select (int moduleId)
     if (onSelect) onSelect (moduleId);
 }
 
+void Rack::clearSelection()
+{
+    selected = -1;
+    for (auto& c : cards) { c->selected = false; c->repaint(); }
+}
+
 void Rack::moveModule (int moduleId, int newPosition)
 {
     newPosition = juce::jlimit (0, Chain::kSlots - 1, newPosition);
-    auto order = proc.getRecursiveOrder();
+    auto order = proc.getRecursiveOrder (unit);
     std::vector<int> v (order.begin(), order.end());
     v.erase (std::find (v.begin(), v.end(), moduleId));
     v.insert (v.begin() + newPosition, moduleId);
     std::copy (v.begin(), v.end(), order.begin());
-    proc.setRecursiveOrder (order);
+    proc.setRecursiveOrder (order, unit);
     layoutCards();
 }
 
 void Rack::timerCallback()
 {
-    if (proc.getRecursiveOrder() != shownOrder) layoutCards();
-    auto& chain = proc.getChain();
+    if (proc.getRecursiveOrder (unit) != shownOrder) layoutCards();
+    auto& chain = proc.getChain (unit);
     for (auto& c : cards)
     {
         const float lv = juce::jlimit (0.0f, 1.0f, std::sqrt (chain.tapOut[c->moduleId].takePeak()));
@@ -446,8 +433,9 @@ void Rack::timerCallback()
 }
 
 //==============================================================================
-ModulePage::ModulePage (SourceweaverProcessor& p, int id) : proc (p), moduleId (id), blurb (recursive::blurb (id))
+ModulePage::ModulePage (SourceweaverProcessor& p, int id, int u) : proc (p), moduleId (id), unit (u), blurb (recursive::blurb (id))
 {
+    auto pid = [u] (const char* plain) { return params::unitId (u, plain); };
     setLookAndFeel (&look);
     const auto col = accent (id);
     for (const auto& item : params::pageItems (id))
@@ -462,12 +450,12 @@ ModulePage::ModulePage (SourceweaverProcessor& p, int id) : proc (p), moduleId (
             c->label->setFont (juce::FontOptions (12.0f));
             addAndMakeVisible (*c->label);
             c->slider = std::make_unique<ModSlider> (juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow);
-            c->slider->setComponentID (item.id);   // right-click = modulate; the modulation ring finds it
+            c->slider->setComponentID (pid (item.id));   // right-click = modulate; the modulation ring finds it
             c->slider->setTextBoxStyle (juce::Slider::TextBoxBelow, false, 76, 15);
             c->slider->setColour (juce::Slider::rotarySliderFillColourId, col);
             addAndMakeVisible (*c->slider);
-            c->aS = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (p.apvts, item.id, *c->slider);
-            if (auto* prm = p.apvts.getParameter (item.id))
+            c->aS = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (p.apvts, pid (item.id), *c->slider);
+            if (auto* prm = p.apvts.getParameter (pid (item.id)))
                 c->slider->setDoubleClickReturnValue (true, prm->convertFrom0to1 (prm->getDefaultValue()));
         }
         else if (item.ctl == params::Ctl::Choice)
@@ -477,19 +465,19 @@ ModulePage::ModulePage (SourceweaverProcessor& p, int id) : proc (p), moduleId (
             c->label->setColour (juce::Label::textColourId, theme::dim);
             addAndMakeVisible (*c->label);
             c->combo = std::make_unique<juce::ComboBox>();
-            if (auto* prm = dynamic_cast<juce::AudioParameterChoice*> (p.apvts.getParameter (item.id)))
+            if (auto* prm = dynamic_cast<juce::AudioParameterChoice*> (p.apvts.getParameter (pid (item.id))))
                 c->combo->addItemList (prm->choices, 1);
             addAndMakeVisible (*c->combo);
-            c->aC = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, item.id, *c->combo);
+            c->aC = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, pid (item.id), *c->combo);
         }
         else
         {
             c->toggle = std::make_unique<juce::ToggleButton> (item.label);
             c->toggle->setColour (juce::ToggleButton::tickColourId, col);
             addAndMakeVisible (*c->toggle);
-            c->aB = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, item.id, *c->toggle);
+            c->aB = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, pid (item.id), *c->toggle);
         }
-        const juce::String tip = params::tooltip (item.id);
+        const juce::String tip = params::tooltip (item.id);   // (the same help for both Recursives)
         for (juce::Component* comp : { (juce::Component*) c->slider.get(), (juce::Component*) c->combo.get(),
                                        (juce::Component*) c->toggle.get(), (juce::Component*) c->label.get() })
             if (comp != nullptr)
@@ -502,18 +490,24 @@ ModulePage::ModulePage (SourceweaverProcessor& p, int id) : proc (p), moduleId (
     }
 
     // The screens (the Sound panel's waveform screen becomes the module's scope / spectrum).
-    auto& chain = p.getChain();
+    auto& chain = p.getChain (u);
     auto sr = [&p] { return p.getSampleRate() > 0 ? p.getSampleRate() : 48000.0; };
-    auto& apv = p.apvts;
+    // This unit's knobs by their plain IDs (raw values: they live as long as the processor).
+    auto* rDrvAlgo = p.apvts.getRawParameterValue (pid ("drv_algo"));
+    auto* rDrvChar = p.apvts.getRawParameterValue (pid ("drv_char"));
+    auto* rDrvDrive = p.apvts.getRawParameterValue (pid ("drv_drive"));
+    auto* rFltModel = p.apvts.getRawParameterValue (pid ("flt_model"));
+    auto* rFltMode = p.apvts.getRawParameterValue (pid ("flt_mode"));
+    auto* rFltRes = p.apvts.getRawParameterValue (pid ("flt_res"));
     auto add = [this] (vis::Visual* v) { visuals.emplace_back (v); addAndMakeVisible (*v); };
     switch (id)
     {
         case mmfx::MODULE_DRIVE:
-            add (new vis::TransferView (chain.tapIn[id], col, [&apv] (float x)
+            add (new vis::TransferView (chain.tapIn[id], col, [rDrvAlgo, rDrvChar, rDrvDrive] (float x)
             {
-                const int algo = juce::roundToInt (apv.getRawParameterValue ("drv_algo")->load());
-                const float k = apv.getRawParameterValue ("drv_char")->load();
-                const float g = juce::Decibels::decibelsToGain (apv.getRawParameterValue ("drv_drive")->load());
+                const int algo = juce::roundToInt (rDrvAlgo->load());
+                const float k = rDrvChar->load();
+                const float g = juce::Decibels::decibelsToGain (rDrvDrive->load());
                 const float y = mmfx::DriveModule::transfer (algo, x * g, k);
                 float ref = std::fabs (mmfx::DriveModule::transfer (algo, g, k));
                 if (algo >= 2) ref = 1.0f;
@@ -526,11 +520,10 @@ ModulePage::ModulePage (SourceweaverProcessor& p, int id) : proc (p), moduleId (
             auto* s = new vis::SpectrumView (chain.tapOut[id], sr, col, "spectrum + filter response");
             auto& flt = chain.filter;
             s->marker = [&flt] { return flt.displayCutoff.load(); };
-            s->overlay = [&apv, &flt] (float hz)
+            s->overlay = [rFltModel, rFltMode, rFltRes, &flt] (float hz)
             {
-                return mmfx::FilterModule::responseDb (juce::roundToInt (apv.getRawParameterValue ("flt_model")->load()),
-                                                       juce::roundToInt (apv.getRawParameterValue ("flt_mode")->load()),
-                                                       flt.displayCutoff.load(), apv.getRawParameterValue ("flt_res")->load(), hz);
+                return mmfx::FilterModule::responseDb (juce::roundToInt (rFltModel->load()), juce::roundToInt (rFltMode->load()),
+                                                       flt.displayCutoff.load(), rFltRes->load(), hz);
             };
             add (s);
             break;
@@ -611,7 +604,7 @@ ModulePage::~ModulePage()
 void ModulePage::timerCallback()
 {
     auto& apv = proc.apvts;
-    auto val = [&apv] (const char* id) { return juce::roundToInt (apv.getRawParameterValue (id)->load()); };
+    auto val = [&apv, this] (const char* id) { return juce::roundToInt (apv.getRawParameterValue (params::unitId (unit, id))->load()); };
     auto dim = [this] (std::function<bool (const juce::String&)> active)
     {
         for (auto& c : controls)
@@ -698,8 +691,9 @@ void ModulePage::timerCallback()
                 c->slider->setAlpha (on ? 1.0f : 0.3f);
                 c->label->setAlpha (on ? 1.0f : 0.3f);
             }
-        tempoInfo.setText (free ? "Free tempo: " + juce::String (proc.activeBpm.load(), 1) + " BPM"
-                                : "Following Sourceweaver: " + juce::String (proc.activeBpm.load(), 1) + " BPM",
+        const float freeBpm = apv.getRawParameterValue (params::unitId (unit, "sed_bpm"))->load();
+        tempoInfo.setText (free ? "Free tempo: " + juce::String (freeBpm, 1) + " BPM"
+                                : "Following Sourceweaver: " + juce::String (proc.getEngine().getEffectiveTempo(), 1) + " BPM",
                            juce::dontSendNotification);
     }
 }
@@ -717,7 +711,8 @@ void ModulePage::paint (juce::Graphics& g)
     theme::moduleGlyph (g, moduleId, { 24.0f, 22.0f }, 10.0f, col, 1.1f);
     g.setColour (theme::text);
     g.setFont (juce::FontOptions (19.0f, juce::Font::bold));
-    g.drawText (juce::String (Chain::moduleName (moduleId)).toUpperCase(), 42, 10, getWidth() - 50, 24, juce::Justification::left);
+    g.drawText (juce::String (Chain::moduleName (moduleId)).toUpperCase() + (unit == 1 ? "   (RECURSIVE 2)" : ""),
+                42, 10, getWidth() - 50, 24, juce::Justification::left);
     if (detector != nullptr)
     {
         // The HIT light: flashes on every hit detected in the audio.
@@ -803,4 +798,38 @@ int ModulePage::layout (int width, bool apply)
 int ModulePage::heightFor (int width) const { return const_cast<ModulePage*> (this)->layout (width, false); }
 
 void ModulePage::resized() { layout (getWidth(), true); }
+//==============================================================================
+ModCard::ModCard()
+{
+    closeButton.setTooltip ("Send Recursive Mod back into the void (the modulators stop; their settings are kept).");
+    closeButton.setWantsKeyboardFocus (false);
+    closeButton.setMouseClickGrabsKeyboardFocus (false);
+    closeButton.onClick = [this] { if (onClose) onClose(); };
+    addAndMakeVisible (closeButton);
+}
+
+void ModCard::paint (juce::Graphics& g)
+{
+    const auto r = getLocalBounds().toFloat();
+    g.setColour (theme::bg.withAlpha (0.55f));
+    g.fillRoundedRectangle (r, 8.0f);
+    g.setColour (theme::brass.withAlpha (0.25f));
+    g.drawRoundedRectangle (r.reduced (0.5f), 8.0f, 1.0f);
+    theme::logoMark (g, { 26.0f, 24.0f }, 26.0f, theme::phosphor, 1.3f);
+    g.setColour (theme::text);
+    g.setFont (juce::FontOptions (17.0f, juce::Font::bold).withKerningFactor (0.18f));
+    g.drawText ("RECURSIVE MOD", 50, 8, getWidth() - 80, 20, juce::Justification::left);
+    g.setColour (theme::dim);
+    g.setFont (juce::FontOptions (11.0f));
+    g.drawText ("8 modulators for every Recursive knob", 50, 26, getWidth() - 60, 14, juce::Justification::left);
+}
+
+void ModCard::resized()
+{
+    closeButton.setBounds (getWidth() - 30, 8, 22, 22);
+    auto area = getLocalBounds().reduced (10);
+    area.removeFromTop (38);
+    if (onExtraArea) onExtraArea (area);
+}
+
 } // namespace recursive

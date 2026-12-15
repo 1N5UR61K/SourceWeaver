@@ -66,7 +66,12 @@ struct SlotSettings
     int       slices = 0;                      // > 0: the sample is cut into this many equal slices, one per step
     bool      subHitsContinue = false;         // sub-steps: false = each hit restarts the sound; true = each hit plays
                                                // the sound from where it would be at that moment (gate-like)
+    int       fxRoute = 0;                     // which Recursive this row plays into (see FxRoute)
 };
+
+/** Where a row's sound goes when Recursive is in the void: Recursive 1, Recursive 2, both (half into each),
+    or around them (dry). Only used when process() is given send buses (setSends). */
+enum FxRoute { fxRoute1 = 0, fxRoute2 = 1, fxRouteBoth = 2, fxRouteDry = 3, fxRouteCount = 4 };
 
 //==============================================================================
 /** What a row does when one of its steps plays. Auto = its sample if it has one, otherwise a MIDI note
@@ -172,6 +177,12 @@ public:
     //--- audio thread ---------------------------------------------------------
     /** Overwrites left/right with numSamples of output. */
     void process (float* left, float* right, int numSamples) noexcept;
+    /** For the next process() call only: rows are split by their FX route. Left/right get the dry rows (and
+        the auditions); send 1 / 2 get the rows for Recursive 1 / 2 (each also overwritten). All three get the
+        master volume, but no limiter: call limit() on the final mix. */
+    void setSends (float* l1, float* r1, float* l2, float* r2) noexcept { sendL[0] = l1; sendR[0] = r1; sendL[1] = l2; sendR[1] = r2; }
+    /** The safety limiter on its own (after the sends have been mixed back). */
+    void limit (float* left, float* right, int numSamples) noexcept;
 
     //--- transport (any thread) -----------------------------------------------
     /** The Play button. (With "sync to host", the DAW's play also starts the sequencer.) */
@@ -366,6 +377,7 @@ private:
         std::atomic<float> fadeInMs { 0.0f }, fadeOutMs { 0.0f }, start { 0.0f }, end { 1.0f }, gainDb { 0.0f };
         std::atomic<int>   slices { 0 };
         std::atomic<bool>  subHitsContinue { false };
+        std::atomic<int>   fxRoute { 0 };
     };
 
     static int clampIndex (int i) { return i < 0 ? 0 : (i >= kNumPatterns ? kNumPatterns - 1 : i); }
@@ -385,7 +397,10 @@ private:
     void freeVoice (Voice& v) noexcept;
     Voice* allocateVoice() noexcept;
     int  allocateStretcher() noexcept;
-    void renderVoices (float* left, float* right, int numSamples) noexcept;
+    void renderVoices (float* left, float* right, int numSamples, int at) noexcept;
+    float* sendL[2] {}, *sendR[2] {};             // setSends(): only for the current process() call
+    bool sending = false;
+    std::vector<float> bothL, bothR;              // a row going into both Recursives (rendered once, split)
     void renderTapeVoice (Voice& v, float* left, float* right, int numSamples) noexcept;
     void renderStretchVoice (Voice& v, float* left, float* right, int numSamples) noexcept;
     void fillStretchInput (Voice& v, StretchSlot& s, int frames) noexcept;

@@ -242,7 +242,7 @@ inline const char* tooltip(const juce::String& id) {
     { "sed_comb", "Chance and depth of a metallic comb colour on individual slices." },
     { "sed_bpm", "Tempo used when Tempo is Free, or when there's no DAW (standalone)." },
   };
-  juce::String key = id;
+  juce::String key = id.startsWith("r2_") ? id.substring(3) : id;
   // "mod3_rate" -> "mod_rate", "mm5_amt" -> "mm_amt"
   if ((id.startsWith("mod") || id.startsWith("mm")) && id.containsChar('_'))
     key = id.upToFirstOccurrenceOf("_", false, false).retainCharacters("mod") + "_" + id.fromFirstOccurrenceOf("_", false, false);
@@ -270,10 +270,18 @@ inline const std::vector<juce::String>& modDestinations() {
     for (int i = 5; i <= 8; ++i)  // Dec 2026: modulators 5-8 (append-only list)
       for (const char* s : { "_rate", "_shape", "_phase", "_speed", "_slamt", "_macro" })
         v.push_back("mod" + juce::String(i) + s);
+    // Dec 2026: Recursive 2 (Sourceweaver): every Recursive knob again, "r2_" in front (append-only).
+    const auto n = v.size();
+    for (size_t k = 0; k < n; ++k)
+      if (! v[k].startsWith("smp_") && ! v[k].startsWith("mod")) v.push_back("r2_" + v[k]);
     return v;
   }();
   return d;
 }
+// Recursive 1's knobs have the plain IDs; Recursive 2's have "r2_" in front (unit 0 / 1).
+constexpr int kUnits = 2;
+inline juce::String unitId(int unit, const juce::String& id) { return unit == 1 ? "r2_" + id : id; }
+inline juce::String unitPrefix(int unit) { return unit == 1 ? "r2_" : ""; }
 inline juce::String modId(int slot, const char* what) { return "mod" + juce::String(slot + 1) + "_" + what; }
 inline juce::String rowId(int row, const char* what) { return "mm" + juce::String(row + 1) + "_" + what; }
 
