@@ -83,6 +83,7 @@ void SourceweaverProcessor::resetRecursive()
     for (int u = 0; u < kUnits; ++u) setRecursiveOrder (Chain::defaultOrder(), u);
     apvts.state.removeChild (apvts.state.getChildWithName ("MODDATA"), nullptr);
     apvts.state.removeProperty ("wavetablePath", nullptr);
+    apvts.state.removeProperty ("wavetablePath2", nullptr);
     modStateLoaded();
     loadWavetableFromState();
 }
@@ -507,21 +508,23 @@ void SourceweaverProcessor::modStateLoaded()
 //==============================================================================
 // Morphic's wavetable (message thread)
 //==============================================================================
-void SourceweaverProcessor::installWavetable (std::unique_ptr<mmfx::Wavetable> w, const juce::String& path, const juce::String& name)
+void SourceweaverProcessor::installWavetable (std::unique_ptr<mmfx::Wavetable> w, const juce::String& path, const juce::String& name, int unit)
 {
-    // (Both Recursives' Morphic share one wavetable.)
-    for (auto& c : chains) c.warps.wavetable.store (w.get());
+    // Each Recursive's Morphic has its own wavetable ("wavetablePath" / "wavetablePath2" in the state).
+    unit = juce::jlimit (0, kUnits - 1, unit);
+    auto& c = chains[(size_t) unit];
+    c.warps.wavetable.store (w.get());
     // Wait until the audio thread is not reading the old one, then free it.
-    for (auto& c : chains)
-        for (int i = 0; i < 20000 && c.warps.wavetableBusy.load(); ++i) std::this_thread::yield();
-    wtOwned = std::move (w);
-    wtPath = path;
-    wtName = name;
-    if (path.isEmpty()) apvts.state.removeProperty ("wavetablePath", nullptr);
-    else apvts.state.setProperty ("wavetablePath", path, nullptr);
+    for (int i = 0; i < 20000 && c.warps.wavetableBusy.load(); ++i) std::this_thread::yield();
+    wtOwned[(size_t) unit] = std::move (w);
+    wtPath[(size_t) unit] = path;
+    wtName[(size_t) unit] = name;
+    const juce::Identifier key (wavetableKey (unit));
+    if (path.isEmpty()) apvts.state.removeProperty (key, nullptr);
+    else apvts.state.setProperty (key, path, nullptr);
 }
 
-bool SourceweaverProcessor::loadWavetable (const juce::File& f, juce::String& error)
+bool SourceweaverProcessor::loadWavetable (const juce::File& f, juce::String& error, int unit)
 {
     juce::AudioFormatManager fm;
     fm.registerBasicFormats();
@@ -534,11 +537,11 @@ bool SourceweaverProcessor::loadWavetable (const juce::File& f, juce::String& er
     std::vector<float> mono ((size_t) frames, 0.0f);
     for (int c = 0; c < buf.getNumChannels(); ++c)
         for (int i = 0; i < frames; ++i) mono[(size_t) i] += buf.getSample (c, i) / (float) buf.getNumChannels();
-    installWavetable (mmfx::Wavetable::fromFile (mono.data(), frames), f.getFullPathName(), f.getFileNameWithoutExtension());
+    installWavetable (mmfx::Wavetable::fromFile (mono.data(), frames), f.getFullPathName(), f.getFileNameWithoutExtension(), unit);
     return true;
 }
 
-bool SourceweaverProcessor::wavetableFromRow (int row, juce::String& error)
+bool SourceweaverProcessor::wavetableFromRow (int row, juce::String& error, int unit)
 {
     const auto* s = engine.getSample (row);
     if (s == nullptr || s->numFrames < 64) { error = "That row has no sound to make a wavetable from."; return false; }
@@ -562,16 +565,23 @@ bool SourceweaverProcessor::wavetableFromRow (int row, juce::String& error)
         std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (stream.get(), 44100.0, 1, 24, {}, 0));
         if (w != nullptr) { stream.release(); w->writeFromAudioSampleBuffer (out, 0, out.getNumSamples()); }
     }
-    installWavetable (std::move (wt), file.existsAsFile() ? file.getFullPathName() : juce::String(), name);
+    installWavetable (std::move (wt), file.existsAsFile() ? file.getFullPathName() : juce::String(), name, unit);
     return true;
 }
 
 void SourceweaverProcessor::loadWavetableFromState()
 {
-    const juce::String path = apvts.state.getProperty ("wavetablePath").toString();
-    if (path == wtPath) return;
-    if (path.isEmpty()) { installWavetable (nullptr, {}, {}); return; }
-    juce::String err;
-    juce::File f (path);
-    if (! f.existsAsFile() || ! loadWavetable (f, err)) { wtPath = path; wtName = "missing: " + f.getFileName(); }
+    for (int unit = 0; unit < kUnits; ++unit)
+    {
+        const juce::String path = apvts.state.getProperty (wavetableKey (unit)).toString();
+        if (path == wtPath[(size_t) unit]) continue;
+        if (path.isEmpty()) { installWavetable (nullptr, {}, {}, unit); continue; }
+        juce::String err;
+        juce::File f (path);
+        if (! f.existsAsFile() || ! loadWavetable (f, err, unit))
+        {
+            wtPath[(size_t) unit] = path;
+            wtName[(size_t) unit] = "missing: " + f.getFileName();
+        }
+    }
 }

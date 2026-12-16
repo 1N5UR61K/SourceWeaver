@@ -570,7 +570,7 @@ ModulePage::ModulePage (SourceweaverProcessor& p, int id, int u) : proc (p), mod
                 const auto f = fc.getResult();
                 if (safe == nullptr || ! f.existsAsFile()) return;
                 juce::String err;
-                if (! safe->proc.loadWavetable (f, err)) safe->wtName.setText (err, juce::dontSendNotification);
+                if (! safe->proc.loadWavetable (f, err, safe->unit)) safe->wtName.setText (err, juce::dontSendNotification);
             });
         };
         wtFromRow.onClick = [this]
@@ -585,7 +585,7 @@ ModulePage::ModulePage (SourceweaverProcessor& p, int id, int u) : proc (p), mod
             {
                 if (safe == nullptr || r <= 0) return;
                 juce::String err;
-                if (! safe->proc.wavetableFromRow (r - 1, err)) safe->wtName.setText (err, juce::dontSendNotification);
+                if (! safe->proc.wavetableFromRow (r - 1, err, safe->unit)) safe->wtName.setText (err, juce::dontSendNotification);
             });
         };
     }
@@ -650,7 +650,7 @@ void ModulePage::timerCallback()
         }
         if (carrier == 5)
         {
-            const auto n = proc.wavetableName();
+            const auto n = proc.wavetableName (unit);
             const auto t = n.isEmpty() ? juce::String ("no wavetable yet (plays a saw)") : "wavetable: " + n;
             const bool showingError = ! wtName.getText().startsWith ("wavetable") && ! wtName.getText().startsWith ("no wavetable")
                                       && wtName.getText().isNotEmpty() && n == lastWtName;

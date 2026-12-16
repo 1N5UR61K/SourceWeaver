@@ -325,10 +325,12 @@ public:
     std::array<std::atomic<float>, kRows>& rowShown { modulation.rowShown };
 
     //--- Morphic's wavetable ---------------------------------------------------------------
-    bool loadWavetable (const juce::File&, juce::String& error);
+    //    (each Recursive's Morphic has its own: unit 0 / 1)
+    bool loadWavetable (const juce::File&, juce::String& error, int unit = 0);
     /** Makes a wavetable from a row's sample (cut into 64 waves; also saved as a .wav). */
-    bool wavetableFromRow (int row, juce::String& error);
-    juce::String wavetableName() const              { return wtName; }
+    bool wavetableFromRow (int row, juce::String& error, int unit = 0);
+    juce::String wavetableName (int unit = 0) const { return wtName[(size_t) juce::jlimit (0, kUnits - 1, unit)]; }
+    static const char* wavetableKey (int unit)     { return unit == 1 ? "wavetablePath2" : "wavetablePath"; }
 
     //--- recording the output (standalone) -------------------------------------------
     juce::String startRecording (const juce::File&);
@@ -392,9 +394,9 @@ private:
     bool modWasPaused = false;
     void writeModDataToState (int i);
     void modStateLoaded();
-    std::unique_ptr<mmfx::Wavetable> wtOwned;
-    juce::String wtPath, wtName;
-    void installWavetable (std::unique_ptr<mmfx::Wavetable>, const juce::String& path, const juce::String& name);
+    std::array<std::unique_ptr<mmfx::Wavetable>, kUnits> wtOwned;
+    std::array<juce::String, kUnits> wtPath, wtName;
+    void installWavetable (std::unique_ptr<mmfx::Wavetable>, const juce::String& path, const juce::String& name, int unit = 0);
     void loadWavetableFromState();
     std::array<std::atomic<bool>, kUnits> recursiveOn {};
     std::array<std::array<std::atomic<int>, mmfx::Chain::kSlots>, kUnits> recursiveOrder;

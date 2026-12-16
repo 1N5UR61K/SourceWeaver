@@ -449,7 +449,7 @@ juce::String SourceweaverProcessor::renderPattern (int pattern, const ExportOpti
             c = std::make_unique<mmfx::Chain>();
             applyRecursiveParams (unitRaw[(size_t) u], *c, getRecursiveOrder (u));
             c->prepare (opt.sampleRate, block);
-            c->warps.wavetable.store (wtOwned.get());   // Morphic's wavetable (it stays put while we render)
+            c->warps.wavetable.store (wtOwned[(size_t) u].get());   // this Morphic's wavetable (it stays put while we render)
             fxLatency = c->latency();
             std::vector<float> z ((size_t) block, 0.0f), z2 ((size_t) block, 0.0f);
             c->process (z.data(), z2.data(), block, {});   // settles the module order before the first note

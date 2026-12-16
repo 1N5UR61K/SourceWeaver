@@ -1696,6 +1696,14 @@ int main (int argc, char** argv)
         check (cutoff2 < (int) dests.size() && hi > lo * 1.5f,
                "Recursive Mod: an LFO sweeps Recursive 2's cutoff (" + juce::String (lo, 0) + " .. " + juce::String (hi, 0) + " Hz)");
 
+        // Each Morphic has its own wavetable.
+        {
+            juce::String err;
+            const bool made = proc.wavetableFromRow (0, err, 1);
+            check (made && proc.wavetableName (1).contains ("WT") && proc.wavetableName (0).isEmpty()
+                       && proc.getChain (1).warps.wavetable.load() != nullptr && proc.getChain (0).warps.wavetable.load() == nullptr,
+                   "Recursive 2: its Morphic gets its own wavetable (" + proc.wavetableName (1) + "), Recursive 1's stays as it was");
+        }
         // Saved with the project: both Recursives, Recursive Mod, each row's FX choice.
         const auto f = out.getChildFile ("two recursives.srcproj");
         proc.saveToFile (proc.projectToTree (f), f);
@@ -1703,8 +1711,9 @@ int main (int argc, char** argv)
         const bool fresh = ! proc.isRecursiveOn (1) && ! proc.isModOn() && eng.getSlotSettings (0).fxRoute == 0;
         proc.loadFile (f);
         check (fresh && proc.isRecursiveOn (0) && proc.isRecursiveOn (1) && proc.isModOn() && eng.getSlotSettings (0).fxRoute == src::fxRoute2
-                   && proc.apvts.getParameter ("r2_drv_on")->getValue() > 0.5f,
-               "Recursive 2: saved with the project (both Recursives, Recursive Mod, the rows' FX)");
+                   && proc.apvts.getParameter ("r2_drv_on")->getValue() > 0.5f
+                   && proc.wavetableName (1).contains ("WT") && proc.wavetableName (0).isEmpty(),
+               "Recursive 2: saved with the project (both Recursives, Recursive Mod, the rows' FX, its own wavetable)");
         se.showSecretMenuForTest (2);   // Recursive 1 away: Recursive 2 stays, alone
         check (! proc.isRecursiveOn (0) && proc.isRecursiveOn (1) && se.getRackForTest() == nullptr && se.getRack2ForTest() != nullptr
                    && se.getModCardForTest() != nullptr,

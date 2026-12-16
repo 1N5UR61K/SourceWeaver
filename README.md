@@ -297,4 +297,4 @@ plugin test (`SourceweaverPluginTest <input folder> <output folder>`). `plugin/`
 - **Recursive Mod** replaces the MODULATION button: a plus under the racks adds it. Its 8 modulators and its matrix
   move the knobs of both Recursives (Recursive 2's targets are under "Recursive 2: ..." in the target menu).
   Right-clicking a knob to modulate it brings Recursive Mod out by itself. It leaves with the last Recursive.
-- Exports (WET, stems, drag-out) use the same routing. Both Morphics share one wavetable for now.
+- Exports (WET, stems, drag-out) use the same routing. Each Recursive's Morphic has its own wavetable.
