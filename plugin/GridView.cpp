@@ -42,7 +42,9 @@ void GridView::resized()
     auto layout = [&] (float height)
     {
         cellH = std::floor (height / (float) kNumRows);
-        cellW = juce::jmax (4.0f, std::floor (juce::jmax (cellH * zoom, std::floor (width / (float) cols))));
+        // (Zoomed in, cells may be a fraction of a pixel wider, so the view can end exactly on a step.)
+        const float fill = std::floor (width / (float) cols);
+        cellW = juce::jmax (4.0f, zoom > 1.0001f ? juce::jmax (cellH * zoom, fill) : std::floor (juce::jmax (cellH * zoom, fill)));
     };
     float height = (float) getHeight();
     layout (height);
@@ -91,7 +93,16 @@ void GridView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheel
     if (e.mods.isCtrlDown() || e.mods.isCommandDown())
     {
         const float d = w.deltaY != 0.0f ? w.deltaY : w.deltaX;
-        if (d != 0.0f) setZoom (zoom * (d > 0.0f ? 1.15f : 1.0f / 1.15f), e.position.x);
+        if (d != 0.0f && cellH > 0.0f && getWidth() > 0)
+        {
+            // Each notch shows one step more or fewer (Shift: a quarter step), so the view ends on a whole step.
+            const float unit = e.mods.isShiftDown() ? 0.25f : 1.0f;
+            const float shown = (float) getWidth() / cellW;
+            float target = d > 0.0f ? std::ceil (shown / unit - 1.0e-3f) * unit - unit
+                                    : std::floor (shown / unit + 1.0e-3f) * unit + unit;
+            target = juce::jmax (unit, target);
+            setZoom (((float) getWidth() / target) / cellH, e.position.x);
+        }
         return;
     }
     if (hbar.isVisible())

@@ -1031,7 +1031,22 @@ int main (int argc, char** argv)
                                  0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &grid, &grid, now, mid, now, 0, false);
             juce::MouseWheelDetails wheel { 0.0f, 0.5f, false, false, false };
             for (int k = 0; k < 6; ++k) grid.mouseWheelMove (we, wheel);
-            const bool zoomed = grid.getCellWidth() > w0 * 1.5f && grid.isScrollable();
+            const bool zoomed = grid.getCellWidth() > w0 * 1.1f && grid.isScrollable();
+            {
+                // Each notch shows one whole step fewer (Shift: a quarter step), so the view ends on a step.
+                auto shownSteps = [&grid] { return (float) grid.getWidth() / grid.getCellWidth(); };
+                const float a = shownSteps();
+                grid.mouseWheelMove (we, wheel);
+                const float b = shownSteps();
+                juce::MouseEvent ws (juce::Desktop::getInstance().getMainMouseSource(), mid,
+                                     juce::ModifierKeys (juce::ModifierKeys::ctrlModifier | juce::ModifierKeys::shiftModifier),
+                                     0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &grid, &grid, now, mid, now, 0, false);
+                grid.mouseWheelMove (ws, wheel);
+                const float c = shownSteps();
+                check (std::abs (a - std::round (a)) < 0.02f && std::abs (b - (a - 1.0f)) < 0.02f && std::abs (c - (b - 0.25f)) < 0.02f,
+                       "grid zoom: a notch = one whole step, Shift = a quarter step (" + juce::String (a, 2) + " -> "
+                           + juce::String (b, 2) + " -> " + juce::String (c, 2) + " steps shown)");
+            }
             grid.setScrollX (200.0f);
             auto& lb = se.getLoopBar();
             const float endX = grid.getColumn0X() + grid.getCellWidth() * (float) eng.getPatternLength()
