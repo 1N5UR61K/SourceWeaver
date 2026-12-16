@@ -241,7 +241,10 @@ public:
 
     //--- the grid's width (a secret: 32 columns, or 64 when there is room) ----------------
     int  getGridColumns() const        { return gridColumns; }
-    void setGridColumns (int columns);   // 32, or 64 (more than 32 = 64)
+    /** Mono (the Tools option): one step per column, for drawing and for Pattern / Curve. Not saved. */
+    bool isMonoTool() const            { return monoTool; }
+    void setMonoTool (bool on)         { monoTool = on; }
+    void setGridColumns (int columns, bool trim = true);   // 32, or 64 (more than 32 = 64); trim: patterns longer end at the edge
 
     //--- the drawing grid (note length new steps snap to; guides follow it) ----------------
     int  getDrawGridIndex() const      { return drawGridIndex; }
@@ -329,6 +332,8 @@ public:
     bool loadWavetable (const juce::File&, juce::String& error, int unit = 0);
     /** Makes a wavetable from a row's sample (cut into 64 waves; also saved as a .wav). */
     bool wavetableFromRow (int row, juce::String& error, int unit = 0);
+    /** The unit's loaded wavetable (message thread only: for Morphic's display), or nullptr. */
+    const mmfx::Wavetable* getWavetable (int unit = 0) const { return wtOwned[(size_t) juce::jlimit (0, kUnits - 1, unit)].get(); }
     juce::String wavetableName (int unit = 0) const { return wtName[(size_t) juce::jlimit (0, kUnits - 1, unit)]; }
     static const char* wavetableKey (int unit)     { return unit == 1 ? "wavetablePath2" : "wavetablePath"; }
 
@@ -356,6 +361,7 @@ private:
     juce::String keyCommandsXml;
     int  rowListWidth = 0;   // 0 = automatic
     int  gridColumns = src::kDefaultSteps;
+    bool monoTool = false;
 
     // Audio input and takes (row recording). The buffers are sized on the message thread when a
     // row is armed; the audio thread only writes into them while takeState says so.

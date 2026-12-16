@@ -298,3 +298,19 @@ plugin test (`SourceweaverPluginTest <input folder> <output folder>`). `plugin/`
   move the knobs of both Recursives (Recursive 2's targets are under "Recursive 2: ..." in the target menu).
   Right-clicking a knob to modulate it brings Recursive Mod out by itself. It leaves with the last Recursive.
 - Exports (WET, stems, drag-out) use the same routing. Each Recursive's Morphic has its own wavetable.
+
+## Update 8 (2026-12-16): interface tuning
+
+- **Steps back to 32 shrinks the grid** to 32 columns again (the steps past 32 are kept, just hidden), so the room
+  for the plus and two Recursives comes back. The grid follows each pattern's length: 64 columns only while it is
+  longer than 32.
+- **FX tag on every row** with a sample (while a Recursive is out): a small 1 / 2 / 1+2 / Dry box at the end of
+  the row name. Click to step through, right-click for the list; on a selected row it sets all selected rows.
+- **Mono** (Tools) now also applies to **Pattern** and **Curve**: one step per column (the loudest new one wins).
+  Their window title says "(Mono)" while it is on.
+- **Morphic** looks and plays like Recursive's: all 15 waves (Supersaw, FM, Sync, Fold, Formant, Harmonics, Chord,
+  Noise, Phase Dist added) with the **Wave Shape** knob; the scope stays, and the second screen draws the wave (or
+  the wavetable in depth, with the playing wave lit). Click it for the spectrum.
+- **Recursive Mod layout:** the modulators sit in its card under the racks, the mod matrix gets its own column at
+  the far right. On a smaller window the matrix column goes first; the MATRIX button then shows it in the module
+  page's place.

@@ -157,6 +157,11 @@ float curveValue (const CurveSettings&, int stepInArea, int areaCols);
 void drawCurve (CellGrid& grid, const CellGrid& base, const Area& area, const CurveSettings&,
                 const CellValue& cellTemplate);
 
+/** Mono: one step per column. In every column from col to col + cols - 1 where `grid` has a step that is new
+    (not in `base`), only one step is kept: the loudest new one (ties: the middle one of them); every other
+    step of that column, old or new, is cleared. Columns with nothing new are left alone. */
+void keepOnePerColumn (CellGrid& grid, const CellGrid& base, int col, int cols);
+
 //==============================================================================
 /** Cells along a straight line between two cells (Bresenham, no gaps). */
 std::vector<std::pair<int, int>> lineCells (int r0, int c0, int r1, int c1);

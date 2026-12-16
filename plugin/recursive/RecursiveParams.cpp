@@ -115,7 +115,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout params::createLayout() {
   }
 
   // Morphic (cross-modulation, Warps DSP)
-  choice("wrp_carrier", "Morphic Carrier", { "Sine", "Triangle", "Saw", "Sidechain", "Square", "Wavetable" }, 0);
+  choice("wrp_carrier", "Morphic Carrier", { "Sine", "Triangle", "Saw", "Sidechain", "Square", "Wavetable",
+                                                   "Supersaw", "FM", "Sync", "Fold", "Formant", "Harmonics", "Chord", "Noise", "Phase Dist" }, 0);
+  pct("wrp_shape", "Morphic Wave Shape", 0.5f);
   pct("wrp_pw", "Morphic Pulse Width", 0.5f, 0.05f, 0.95f);
   pct("wrp_wtpos", "Morphic Wavetable Position", 0.0f);
   pct("wrp_algo", "Morphic Algorithm", 0.3f);

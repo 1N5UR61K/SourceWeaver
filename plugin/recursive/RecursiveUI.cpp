@@ -529,9 +529,25 @@ ModulePage::ModulePage (SourceweaverProcessor& p, int id, int u) : proc (p), mod
             break;
         }
         case mmfx::MODULE_WARPS:
+        {
+            // As in Recursive: the scope, then the oscillator's wave (the wavetable in depth); click it for the spectrum.
             add (new vis::ScopeView (chain.tapIn[id], chain.tapOut[id], col));
-            add (new vis::SpectrumView (chain.tapOut[id], sr, col));
+            auto* ov = new vis::OscView (chain.tapOut[id], sr, col);
+            auto& wm = chain.warps;
+            auto* rOn = p.apvts.getRawParameterValue (pid ("wrp_on"));
+            auto* rCarrier = p.apvts.getRawParameterValue (pid ("wrp_carrier"));
+            // Live values (after modulation) while Morphic runs; the knobs while it is off.
+            auto live = [rOn] (std::atomic<float>& v, std::atomic<float>* knob)
+            { return [rOn, &v, knob] { return rOn->load() > 0.5f ? v.load() : knob->load(); }; };
+            ov->carrier = [rCarrier] { return juce::roundToInt (rCarrier->load()); };
+            ov->pw = live (wm.livePw, p.apvts.getRawParameterValue (pid ("wrp_pw")));
+            ov->wtPos = live (wm.liveWtPos, p.apvts.getRawParameterValue (pid ("wrp_wtpos")));
+            ov->shape = live (wm.liveShape, p.apvts.getRawParameterValue (pid ("wrp_shape")));
+            ov->table = [&p, u] { return p.getWavetable (u); };
+            ov->tableName = [&p, u] { return p.wavetableName (u); };
+            add (ov);
             break;
+        }
         case mmfx::MODULE_RINGS:
             add (new vis::SpectrumView (chain.tapOut[id], sr, col, "spectrum  -  resonant partials"));
             add (new vis::ScopeView (chain.tapIn[id], chain.tapOut[id], col));
@@ -634,11 +650,10 @@ void ModulePage::timerCallback()
         {
             shownCarrier = carrier * 10 + mode;
             const bool wt = carrier == 5;
-            // Algorithm, Pulse Width and WT Position share one knob: Synth mode has no algorithm,
-            // so there it becomes the Square's pulse width or the wavetable position.
-            const juce::String shown = mode != 1 ? "wrp_algo" : carrier == 4 ? "wrp_pw" : wt ? "wrp_wtpos" : "wrp_algo";
+            // Wave Shape, Pulse Width and WT Position share one place (as in Recursive): the one this wave uses shows.
+            const juce::String shown = carrier == 4 ? "wrp_pw" : wt ? "wrp_wtpos" : "wrp_shape";
             for (auto& c : controls)
-                if (c->id == "wrp_algo" || c->id == "wrp_pw" || c->id == "wrp_wtpos")
+                if (c->id == "wrp_shape" || c->id == "wrp_pw" || c->id == "wrp_wtpos")
                 {
                     c->slider->setVisible (c->id == shown);
                     c->label->setVisible (c->id == shown);
@@ -651,7 +666,7 @@ void ModulePage::timerCallback()
         if (carrier == 5)
         {
             const auto n = proc.wavetableName (unit);
-            const auto t = n.isEmpty() ? juce::String ("no wavetable yet (plays a saw)") : "wavetable: " + n;
+            const auto t = n.isEmpty() ? juce::String ("no wavetable yet (plays a sine)") : "wavetable: " + n;
             const bool showingError = ! wtName.getText().startsWith ("wavetable") && ! wtName.getText().startsWith ("no wavetable")
                                       && wtName.getText().isNotEmpty() && n == lastWtName;
             if (! showingError && wtName.getText() != t) wtName.setText (t, juce::dontSendNotification);
@@ -785,7 +800,7 @@ int ModulePage::layout (int width, bool apply)
     for (auto& c : controls)
     {
         if (c->kind != params::Ctl::Knob) continue;
-        if (c->id == "wrp_pw" || c->id == "wrp_wtpos" || c->id == "wrp_algo")
+        if (c->id == "wrp_pw" || c->id == "wrp_wtpos" || c->id == "wrp_shape")
             if (! c->slider->isVisible()) continue;   // these three share one place
         auto cell = juce::Rectangle<int> (pad + (i % perRow) * cw, y + (i / perRow) * ch, cw, ch).reduced (3, 2);
         if (apply) { c->label->setBounds (cell.removeFromTop (16)); c->slider->setBounds (cell); }

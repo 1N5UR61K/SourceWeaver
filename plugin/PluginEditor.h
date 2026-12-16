@@ -202,7 +202,7 @@ private:
     juce::Label lengthLabel;
     NumberBox lengthBox { 1, src::kNumSteps, 0.15, 0.05 };
     juce::TextButton syncButton { "Sync" }, fileButton { "File" };
-    int shownPattern = -1;
+    int shownPattern = -1, shownLength = -1;
     bool shownHostTempo = false;
     void refreshPatternControls();
     void showFileMenu();
@@ -259,12 +259,13 @@ private:
     // Recursive (and Recursive 2), when they have been called out of the void.
     std::unique_ptr<recursive::Rack> rack, rack2;
     std::unique_ptr<recursive::ModulePage> modulePage;
-    std::unique_ptr<recursive::ModCard> modCard; // Recursive Mod, under the racks: MOD PAGE and the matrix
-    std::unique_ptr<ModPanel> modPanel;          // Recursive Mod's modulators, beside the module page
-    std::unique_ptr<ModPanel> modMatrix;         // the mod matrix, in Recursive Mod's card
+    std::unique_ptr<recursive::ModCard> modCard; // Recursive Mod, under the racks: MATRIX and the modulators
+    std::unique_ptr<ModPanel> modPanel;          // Recursive Mod's modulators, in its card (modCardView)
+    std::unique_ptr<ModPanel> modMatrix;         // the mod matrix: far-right column, or the module page's place
+    juce::Viewport modCardView;                  // scrolls the modulators inside the card
     std::unique_ptr<recursive::Rack> makeRack (int unit);
     recursive::Rack* rackFor (int unit) { return unit == 1 ? rack2.get() : rack.get(); }
-    juce::TextButton modPageButton { "MOD PAGE" };   // shows the modulators in the module page's place
+    juce::TextButton modPageButton { "MATRIX" };   // shows the mod matrix in the module page's place
     bool modPageOpen = false, modColumnShown = false;
     juce::Viewport pageView, modView;
     void showModulation (bool show);
@@ -292,6 +293,7 @@ public:
     void showSecretMenuForTest (int choice) { applySecret (choice); }
 private:
     void applySecret (int choice);
+    void fitGridToLength();   // 64 columns only while the pattern is longer than 32 steps
     void toggleGridWidth();   // 32 <-> 64 columns (Ctrl+Shift+G)
     int shownGridColumns = -1;
 

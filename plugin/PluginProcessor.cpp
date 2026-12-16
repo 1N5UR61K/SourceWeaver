@@ -1084,12 +1084,12 @@ double SourceweaverProcessor::drawGridColumns() const
     return src::getNoteLength (drawGridIndex).beats / 0.25;
 }
 
-void SourceweaverProcessor::setGridColumns (int columns)
+void SourceweaverProcessor::setGridColumns (int columns, bool trim)
 {
     gridColumns = columns > src::kDefaultSteps ? src::kNumSteps : src::kDefaultSteps;   // 32 or 64 columns
     src::setGridColumns (gridColumns);
     // Back to 32: patterns that were longer end at the edge again (their steps are kept).
-    for (int p = 0; p < src::kNumPatterns; ++p)
+    for (int p = 0; p < src::kNumPatterns && trim; ++p)
     {
         if (engine.getPatternLength (p) > gridColumns) engine.setPatternLength (p, gridColumns);
         engine.setLoopStart (p, engine.getLoopStart (p));

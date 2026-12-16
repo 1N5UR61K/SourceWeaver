@@ -5,6 +5,7 @@
 #include <vector>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <complex>
+#include "common/osc_shapes.h"
 #include <juce_audio_basics/juce_audio_basics.h>   // juce::Decibels   // (Sourceweaver: its own small FFT instead of juce_dsp, which does not compile here on macOS)
 #include "common/scope_tap.h"
 #include "modules/glitch.h"
@@ -103,4 +104,21 @@ class CutView : public Visual {
   const mmfx::GlitchModule::Display& disp;
 };
 
+// Morphic's oscillator: one cycle of the current wave, or for Wavetable the whole table
+// stacked in depth with the playing position lit up (live, after modulation). Click to
+// switch to the output spectrum (always the spectrum for the Sidechain carrier).
+class OscView : public SpectrumView, public juce::SettableTooltipClient {
+ public:
+  OscView(const mmfx::ScopeTap& tap, std::function<double()> sampleRate, juce::Colour c);
+  std::function<int()> carrier;
+  std::function<float()> pw, wtPos, shape;
+  std::function<const mmfx::Wavetable*()> table;
+  std::function<juce::String()> tableName;
+  void mouseDown(const juce::MouseEvent&) override { spectrum = !spectrum; repaint(); }
+ protected:
+  void draw(juce::Graphics&, juce::Rectangle<float>) override;
+ private:
+  bool spectrum = false;
+  std::vector<float> buf;
+};
 }  // namespace vis

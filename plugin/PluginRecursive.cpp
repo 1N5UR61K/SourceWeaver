@@ -215,6 +215,7 @@ void SourceweaverProcessor::applyRecursiveParams (const UnitRaw& s, mmfx::Chain&
     w.trigSensitivity = getF ("wrp_tsens");
     w.trigHoldMs = getF ("wrp_thold");
     w.pulseWidth = getF ("wrp_pw");
+    w.shape = getF ("wrp_shape");
     w.wtPos = getF ("wrp_wtpos");
 
     auto& r = chain.rings.params;

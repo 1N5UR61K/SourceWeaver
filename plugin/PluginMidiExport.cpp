@@ -282,7 +282,7 @@ void SourceweaverProcessor::applyLearnTarget (LearnTarget t, float v)
             break;
         case LearnTarget::tempo:   engine.setTempo (std::round ((40.0f + v * 200.0f) * 2.0f) / 2.0f); break;   // 40-240
         case LearnTarget::grid:    engine.setQuantizeIndex (src::speedNoteIndexAt ((int) std::lround (v * (float) (src::getNumNoteLengths() - 1)))); break;
-        case LearnTarget::steps:   engine.setPatternLength (1 + (int) std::lround (v * (float) (gridColumns - 1))); break;
+        case LearnTarget::steps:   engine.setPatternLength (1 + (int) std::lround (v * (float) (src::kNumSteps - 1))); break;
         case LearnTarget::volume:  engine.setMasterVolume (v); break;
         case LearnTarget::pattern: selectPattern (juce::jmin (src::kNumPatterns - 1, (int) (v * (float) src::kNumPatterns))); break;
         case LearnTarget::bank:    setMidiBank (v >= 0.5f ? 1 : 0); break;

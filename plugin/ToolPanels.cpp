@@ -206,7 +206,7 @@ CurvePanel::CurvePanel (SourceweaverProcessor& p, const src::Area& a, src::Curve
     random.setSeedRandomly();
 
     const bool whole = area.rows == src::kNumRows && area.cols == src::gridColumns();
-    styleTitle (title, whole ? "Curve over the whole grid" : "Curve inside the selection");
+    styleTitle (title, juce::String (whole ? "Curve over the whole grid" : "Curve inside the selection") + (proc.isMonoTool() ? "  (Mono)" : ""));
     addAndMakeVisible (title);
 
     static const char* names[] = { "Sine", "Exp", "Ramp", "Triangle", "S&H", "Noise" };
@@ -285,6 +285,7 @@ void CurvePanel::apply()
         shapeButtons[i]->setToggleState ((int) settings.shape == i, juce::dontSendNotification);
     src::CellGrid g;
     src::drawCurve (g, base, area, settings, cellTemplate);
+    if (proc.isMonoTool()) src::keepOnePerColumn (g, base, area.col, area.cols);   // Mono: one step per column
     src::writeGrid (proc.getEngine().getPattern(), g);
     repaint();
 }
@@ -362,7 +363,7 @@ GeneratorPanel::GeneratorPanel (SourceweaverProcessor& p, src::GenKind k, src::G
     random.setSeedRandomly();
     if (settings.seed == 1) settings.seed = (uint32_t) random.nextInt();
 
-    styleTitle (title, titleFor (kind));
+    styleTitle (title, titleFor (kind) + (proc.isMonoTool() ? "  (Mono)" : ""));
     addAndMakeVisible (title);
     hint.setColour (juce::Label::textColourId, look::textDim);
     hint.setFont (juce::FontOptions (12.0f));
@@ -622,6 +623,7 @@ void GeneratorPanel::apply()
     const auto target = currentTarget();
     const auto message = src::generate (kind, settings, g, base, target, cellTemplate,
                                         proc.getEngine().getQuantizeIndex(), roles.data());
+    if (proc.isMonoTool()) src::keepOnePerColumn (g, base, target.col, target.cols);   // Mono: one step per column
     src::writeGrid (proc.getEngine().getPattern(), g);
 
     juce::String text (message);

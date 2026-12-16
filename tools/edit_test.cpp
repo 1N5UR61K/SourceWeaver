@@ -296,6 +296,31 @@ int main()
         s.flipY = false; s.flipX = true;
         drawCurve (g, base, area, s, tmpl);
         check (active (g, 15, 15) && active (g, 1, 0), "curve: Flip X reverses it");
+        {
+            // Mono: the curve's step is the only one left in each of its columns (rows outside the area too).
+            CellGrid mb = base;
+            mb[(size_t) cellIndex (20, 5)] = on();
+            CellGrid mg;
+            drawCurve (mg, mb, area, s, tmpl);
+            const bool before = active (mg, 20, 5);
+            keepOnePerColumn (mg, mb, area.col, area.cols);
+            int most = 0;
+            for (int c = 0; c < 16; ++c)
+            {
+                int n = 0;
+                for (int r = 0; r < kNumRows; ++r) n += active (mg, r, c) ? 1 : 0;
+                most = std::max (most, n);
+            }
+            check (before && ! active (mg, 20, 5) && most == 1 && active (mg, 31, 31), "mono: Curve / Pattern keep one step per column");
+            // A drum-like column with two new steps: the louder one stays.
+            CellGrid d {};
+            CellValue soft = on(); soft.volume = 0.4f;
+            CellValue loud = on(); loud.volume = 0.9f;
+            d[(size_t) cellIndex (2, 0)] = soft;
+            d[(size_t) cellIndex (9, 0)] = loud;
+            keepOnePerColumn (d, CellGrid {}, 0, 4);
+            check (active (d, 9, 0) && ! active (d, 2, 0), "mono: the loudest new step of a column wins");
+        }
 
         CurveSettings sine; sine.period = 8.0f;
         const float a0 = curveValue (sine, 0, 32), a2 = curveValue (sine, 2, 32), a8 = curveValue (sine, 8, 32);

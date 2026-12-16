@@ -1011,6 +1011,18 @@ int main (int argc, char** argv)
             check (eng.getPatternLength() == 32, "grid: back to 32 ends longer patterns at 32");
             se.getLengthBoxForTest().setValue (40);
             check (proc.getGridColumns() == 64 && eng.getPatternLength() == 40, "grid: Steps past 32 widens it to 64");
+            {
+                // Back to 32 steps: the grid shrinks to 32 columns again (and gives its room back); steps past it are kept.
+                eng.getPattern().set (0, 38, { true, 0.7f });
+                se.getLengthBoxForTest().setValue (32);
+                se.resized();
+                const bool shrunk = proc.getGridColumns() == 32 && grid.getColumns() == 32 && eng.getPatternLength() == 32;
+                const bool kept = eng.getPattern().get (0, 38).active;
+                se.getLengthBoxForTest().setValue (40);
+                se.resized();
+                check (shrunk && kept && proc.getGridColumns() == 64, "grid: Steps back to 32 shrinks the grid to 32 columns (steps past it kept)");
+                eng.getPattern().set (0, 38, {});
+            }
             // Zoom (Ctrl + wheel) and sideways scrolling; the loop bar follows the scroll.
             const float w0 = grid.getCellWidth();
             const auto mid = grid.getLocalBounds().getCentre().toFloat();
@@ -1248,22 +1260,31 @@ int main (int argc, char** argv)
                    && ! se.getModPanelForTest()->getScreenBounds().intersects (se.getModulePageForTest()->getScreenBounds()),
                "Recursive modulation: the MODULATION panel shows beside the module page (both at once)");
         {
-            // The matrix sits in Recursive Mod's card, under the rack; on a big window MOD PAGE is not needed.
+            // The modulators sit in Recursive Mod's card, under the rack; the matrix has its own column at the far
+            // right on a big window (so MATRIX is not needed).
             auto* mx = se.getModMatrixForTest();
+            auto* mp = se.getModPanelForTest();
             auto* card = se.getModCardForTest();
-            check (mx != nullptr && card != nullptr && mx->getParentComponent() == card && mx->getHeight() > 120
+            auto shown = [e = (juce::Component*) ed.get()] (juce::Component* c)
+            {
+                for (; c != nullptr && c != e; c = c->getParentComponent())
+                    if (! c->isVisible()) return false;
+                return c == e;
+            };
+            const auto pageB = se.getModulePageForTest()->getScreenBounds();
+            check (mx != nullptr && mp != nullptr && card != nullptr && card->isParentOf (mp) && mp->getWidth() > 380
                        && card->getY() >= se.getRackForTest()->getBottom() && proc.isModOn()
-                       && ! se.getModPageButtonForTest().isVisible(),
-                   "Recursive Mod: its card (with the matrix) shows under the rack (" + juce::String (mx != nullptr ? mx->getHeight() : 0) + " px tall)");
-            // A smaller window: no column for the modulators, so MOD PAGE shows them in the module page's place.
+                       && se.modShownForTest() && shown (mx) && mx->getScreenBounds().getX() > pageB.getRight() - 2
+                       && mx->getHeight() > 300 && ! se.getModPageButtonForTest().isVisible(),
+                   "Recursive Mod: the modulators show in its card under the rack, the matrix in the far-right column ("
+                       + juce::String (mp != nullptr ? mp->getWidth() : 0) + " / " + juce::String (mx != nullptr ? mx->getHeight() : 0) + " px)");
+            // A smaller window: the matrix's column goes first; MATRIX shows it in the module page's place.
             ed->setSize (1500, 900);
-            const bool rackShown = se.getRackForTest()->isVisible();
-            const bool pageBtn = se.getModPageButtonForTest().isVisible();
+            const bool rackShown = se.getRackForTest()->isVisible() && shown (mp);
+            const bool pageBtn = se.getModPageButtonForTest().isVisible() && ! se.modShownForTest();
             se.getModPageButtonForTest().triggerClick();
             juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
-            const bool modsInPage = se.modShownForTest() == false && se.getModPanelForTest()->isVisible()
-                                    && se.getModPanelForTest()->getParentComponent() != nullptr
-                                    && se.pageShownForTest() && se.getModPanelForTest()->getWidth() > 200;
+            const bool matrixInPage = se.modShownForTest() == false && shown (mx) && se.pageShownForTest() && mx->getWidth() > 200;
             {
                 auto img = ed->createComponentSnapshot (ed->getLocalBounds());
                 juce::PNGImageFormat png;
@@ -1274,8 +1295,8 @@ int main (int argc, char** argv)
             }
             se.getRackForTest()->select (2);   // clicking a module goes back to its page
             const bool backToModule = se.getModulePageForTest() != nullptr && ! se.getModPageButtonForTest().getToggleState();
-            check (rackShown && pageBtn && modsInPage && backToModule,
-                   "Recursive modulation: on a smaller window MOD PAGE shows the modulators in the module page's place, a module click goes back");
+            check (rackShown && pageBtn && matrixInPage && backToModule,
+                   "Recursive Mod: on a smaller window the matrix column goes first (modulators stay); MATRIX shows the matrix in the module page's place");
             ed->setSize (1900, 1050);
             se.getRackForTest()->select (1);
         }

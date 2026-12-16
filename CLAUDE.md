@@ -31,3 +31,10 @@
 - UI: `Rack(proc, unit)`, `ModulePage(proc, id, unit)`, `recursive::ModCard` (Recursive Mod: MOD PAGE + matrix);
   pluses `plus2Pad` (beside the rack) and `modPad` (under it). Secret menu choices: 2/3 toggle Recursive 1/2, 4 = Mod.
 
+
+## Interface tuning (16 Dec 2026)
+- Grid columns follow the pattern length (`SourceweaverEditor::fitGridToLength`, `setGridColumns (n, trim=false)`).
+- Row FX tag: `RowList::fxTagBounds/setFxRoute`. Mono for Pattern/Curve: `proc.isMonoTool()` + `src::keepOnePerColumn`.
+- `third_party/recursive/core` modules synced from Recursive v1.0.7 (osc_shapes, modal_bank; Modal Bank not exposed yet).
+  `wrp_shape` added (+ `r2_wrp_shape`, both appended at the end of `modDestinations()`); `vis::OscView` for Morphic.
+- Recursive Mod: modulators in `modCardView` (in the card), matrix in `modView` (far-right column) or `pageView` (MATRIX button).
