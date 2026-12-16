@@ -42,9 +42,7 @@ void GridView::resized()
     auto layout = [&] (float height)
     {
         cellH = std::floor (height / (float) kNumRows);
-        // (Zoomed in, cells may be a fraction of a pixel wider, so the view can end exactly on a step.)
-        const float fill = std::floor (width / (float) cols);
-        cellW = juce::jmax (4.0f, zoom > 1.0001f ? juce::jmax (cellH * zoom, fill) : std::floor (juce::jmax (cellH * zoom, fill)));
+        cellW = juce::jmax (4.0f, std::floor (juce::jmax (cellH * zoom, std::floor (width / (float) cols))));
     };
     float height = (float) getHeight();
     layout (height);
@@ -93,16 +91,7 @@ void GridView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheel
     if (e.mods.isCtrlDown() || e.mods.isCommandDown())
     {
         const float d = w.deltaY != 0.0f ? w.deltaY : w.deltaX;
-        if (d != 0.0f && cellH > 0.0f && getWidth() > 0)
-        {
-            // Each notch shows one step more or fewer (Shift: a quarter step), so the view ends on a whole step.
-            const float unit = e.mods.isShiftDown() ? 0.25f : 1.0f;
-            const float shown = (float) getWidth() / cellW;
-            float target = d > 0.0f ? std::ceil (shown / unit - 1.0e-3f) * unit - unit
-                                    : std::floor (shown / unit + 1.0e-3f) * unit + unit;
-            target = juce::jmax (unit, target);
-            setZoom (((float) getWidth() / target) / cellH, e.position.x);
-        }
+        if (d != 0.0f) setZoom (zoom * (d > 0.0f ? 1.15f : 1.0f / 1.15f), e.position.x);
         return;
     }
     if (hbar.isVisible())
@@ -170,7 +159,7 @@ bool GridView::overStartLine (juce::Point<float> p) const
 
 bool GridView::overEndLine (juce::Point<float> p) const
 {
-    const float x = juce::jmin (origin.x + (float) proc.getEngine().getPatternLength() * cellW - 1.0f, (float) getWidth() - 2.0f);
+    const float x = juce::jmin (origin.x + (float) proc.getEngine().getPatternSteps() * cellW - 1.0f, (float) getWidth() - 2.0f);
     const float grab = juce::jmax (4.0f, cellW * 0.25f);
     return std::abs (p.x - x) <= grab && p.y >= origin.y - 2.0f && p.y <= origin.y + cellH * (float) kNumRows + 2.0f;
 }
@@ -369,11 +358,13 @@ void GridView::paint (juce::Graphics& g)
     // Steps after the pattern's end are kept but don't play: shade them. The end line is always there
     // (drag it to change the number of steps), with a small handle at the top and the bottom.
     {
-        const float x0 = juce::jmin (origin.x + (float) length * cellW - 1.0f, (float) getWidth() - 2.0f);
-        if (length < cols)
+        // (The length can end on a quarter step: the cut part of the last step is shaded too.)
+        const float steps = (float) engine.getPatternSteps();
+        const float x0 = juce::jmin (origin.x + steps * cellW - 1.0f, (float) getWidth() - 2.0f);
+        if (steps < (float) cols)
         {
             g.setColour (look::background.withAlpha (0.62f));
-            g.fillRect (x0, origin.y, cellW * (float) (cols - length) + 1.0f, usedH);
+            g.fillRect (x0, origin.y, cellW * ((float) cols - steps) + 1.0f, usedH);
         }
         const bool hot = gesture == Gesture::dragEnd || hoverEnd;
         g.setColour (look::accent.withAlpha (hot ? 1.0f : 0.7f));
@@ -1148,11 +1139,13 @@ void GridView::mouseDrag (const juce::MouseEvent& e)
 
         case Gesture::dragEnd:
         {
-            // The end line follows the mouse, on column edges (at least 1 step).
-            const int len = juce::jlimit (1, getColumns(), (int) std::lround ((e.position.x - origin.x) / cellW));
-            if (len != proc.getEngine().getPatternLength())
+            // The end line follows the mouse, on column edges (Shift: on quarter steps; at least 1 step).
+            const float unit = e.mods.isShiftDown() ? 0.25f : 1.0f;
+            const float at = std::round ((e.position.x - origin.x) / cellW / unit) * unit;
+            const int q = juce::jlimit (4, 4 * getColumns(), (int) std::lround (at * 4.0f));
+            if (q != proc.getEngine().getPatternQuarters())
             {
-                proc.getEngine().setPatternLength (len);
+                proc.getEngine().setPatternQuarters (q);
                 if (onLengthChanged) onLengthChanged();
             }
             break;

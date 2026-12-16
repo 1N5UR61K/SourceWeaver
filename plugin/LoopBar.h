@@ -30,7 +30,7 @@ public:
     enum Handle { none, start, end, move };
     Handle handleAt (juce::Point<float> p, bool ctrl) const
     {
-        const float xs = xOf (loopStart()), xe = xOf (loopEnd());
+        const float xs = xOf (loopStart()), xe = x0 + (float) loopEndSteps() * cellW;
         if (ctrl) return move;
         const float grab = juce::jmax (5.0f, juce::jmin (8.0f, cellW * 0.4f));
         if (std::abs (p.x - xe) <= grab) return end;
@@ -44,7 +44,7 @@ public:
         auto bar = getLocalBounds().toFloat().withX (x0).withWidth (cellW * (float) cols);
         g.setColour (look::cellOff);
         g.fillRoundedRectangle (bar, 3.0f);
-        const float xs = xOf (loopStart()), xe = xOf (loopEnd());
+        const float xs = xOf (loopStart()), xe = x0 + (float) loopEndSteps() * cellW;   // (may end on a quarter step)
         auto lp = juce::Rectangle<float> (xs, bar.getY(), juce::jmax (2.0f, xe - xs), bar.getHeight());
         g.setColour (look::accent.withAlpha (drag == move ? 0.75f : 0.5f));
         g.fillRoundedRectangle (lp, 3.0f);
@@ -56,7 +56,7 @@ public:
         {
             g.setColour (look::background);
             g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
-            g.drawText ("LOOP  " + juce::String (loopStart() + 1) + " - " + juce::String (loopEnd()), lp, juce::Justification::centred);
+            g.drawText ("LOOP  " + juce::String (loopStart() + 1) + " - " + stepsText (loopEndSteps()), lp, juce::Justification::centred);
         }
     }
 
@@ -103,6 +103,11 @@ public:
 
     int loopStart() const { return proc.getEngine().getLoopStart(); }
     int loopEnd() const   { return proc.getEngine().getPatternLength(); }
+    double loopEndSteps() const { return proc.getEngine().getPatternSteps(); }
+    static juce::String stepsText (double v)
+    {
+        return std::abs (v - std::round (v)) < 0.01 ? juce::String ((int) std::lround (v)) : juce::String (v, 2);
+    }
 
 private:
     float xOf (int col) const { return x0 + (float) col * cellW; }
@@ -113,14 +118,15 @@ private:
         auto& engine = proc.getEngine();
         if (s == loopStart() && e == loopEnd()) return;
         // The end first when growing to the right, the start first otherwise, so the start never passes the end.
+        // (An unchanged end keeps a length that ends on a quarter step.)
         if (e > loopEnd()) { engine.setPatternLength (e); engine.setLoopStart (s); }
-        else               { engine.setLoopStart (s); engine.setPatternLength (e); }
+        else               { engine.setLoopStart (s); if (e != loopEnd()) engine.setPatternLength (e); }
         repaint();
         if (onChanged) onChanged();
     }
     void timerCallback() override
     {
-        const int s = loopStart(), e = loopEnd();
+        const int s = loopStart(), e = proc.getEngine().getPatternQuarters();
         if (s != shownS || e != shownE) { shownS = s; shownE = e; repaint(); }
     }
 

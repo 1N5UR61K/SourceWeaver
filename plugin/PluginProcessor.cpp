@@ -814,6 +814,7 @@ juce::ValueTree SourceweaverProcessor::patternToTree (int p, const juce::File&)
     t.setProperty ("tempo", engine.getTempo (p), nullptr);
     t.setProperty ("grid", src::getNoteLength (engine.getQuantizeIndex (p)).name, nullptr);
     t.setProperty ("length", engine.getPatternLength (p), nullptr);
+    if (engine.getPatternQuarters (p) % 4 != 0) t.setProperty ("quarters", engine.getPatternQuarters (p), nullptr);   // e.g. 31.75 steps
     if (engine.getLoopStart (p) > 0) t.setProperty ("loopStart", engine.getLoopStart (p), nullptr);
     const auto& pat = engine.getPattern (p);
     for (int r = 0; r < src::kNumRows; ++r)
@@ -846,6 +847,8 @@ juce::String SourceweaverProcessor::loadPatternTree (int p, const juce::ValueTre
     const int q = src::findNoteLength (t.getProperty ("grid", "1/16").toString().toRawUTF8());
     engine.setQuantizeIndex (p, q >= 0 ? q : src::getDefaultQuantizeIndex());
     engine.setPatternLength (p, juce::jmin (gridColumns, (int) t.getProperty ("length", src::kDefaultSteps)));
+    if (t.hasProperty ("quarters"))
+        engine.setPatternQuarters (p, juce::jmin (4 * gridColumns, (int) t.getProperty ("quarters")));
     engine.setLoopStart (p, (int) t.getProperty ("loopStart", 0));
 
     src::CellGrid grid {};

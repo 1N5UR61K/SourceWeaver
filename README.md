@@ -314,7 +314,8 @@ plugin test (`SourceweaverPluginTest <input folder> <output folder>`). `plugin/`
 - **Recursive Mod layout:** the modulators sit in its card under the racks, the mod matrix gets its own column at
   the far right. On a smaller window the matrix column goes first; the MATRIX button then shows it in the module
   page's place.
-- **Zooming the grid** (Ctrl + mouse wheel) now goes one whole step per notch, so the view always ends on a step;
-  hold Shift as well for quarter steps.
+- **Steps box in quarter steps:** dragging or scrolling the Steps box changes the pattern length by whole steps;
+  hold **Shift** for quarter steps (e.g. 31.75: the last step is cut short, and the loop comes round a quarter step
+  sooner). Typing 31.75 works too. Dragging the grid's end line with Shift also lands on quarter steps.
 - **Recursive's latest fixes:** the modulators' synced Rate is the same knob as in Free, stepping through the note
   values; with MIDI Pitch on, MIDI notes play Morphic's synth and strike Plangent even with no audio coming in.

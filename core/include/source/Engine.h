@@ -226,7 +226,16 @@ public:
     void  setQuantizeIndex (int pattern, int index);
     int   getQuantizeIndex (int pattern) const { return patQuantize[(size_t) clampIndex (pattern)].load(); }
     void  setPatternLength (int pattern, int steps);
+    /** The number of columns the pattern uses (its length rounded up to a whole step). */
     int   getPatternLength (int pattern) const { return patLength[(size_t) clampIndex (pattern)].load(); }
+    /** The exact length in quarter steps (4 = one step): the last step can be cut to 1/4, 1/2 or 3/4. */
+    void  setPatternQuarters (int pattern, int quarters);
+    int   getPatternQuarters (int pattern) const { return patQuarters[(size_t) clampIndex (pattern)].load(); }
+    void  setPatternQuarters (int quarters)  { setPatternQuarters (selectedPattern.load(), quarters); }
+    int   getPatternQuarters() const         { return getPatternQuarters (selectedPattern.load()); }
+    /** The length in steps (e.g. 31.75). */
+    double getPatternSteps (int pattern) const { return getPatternQuarters (pattern) / 4.0; }
+    double getPatternSteps() const         { return getPatternSteps (selectedPattern.load()); }
 
     //--- following the DAW ----------------------------------------------------
     /** On: use the DAW's tempo, and its play/stop and position whenever it plays. */
@@ -300,6 +309,7 @@ public:
     /** The pattern being played, its length and its step size (audio thread). */
     int    getPlayingIndex() const noexcept       { return playIdx; }
     int    getPlayingLength() const noexcept      { return patLength[(size_t) playIdx].load (std::memory_order_relaxed); }
+    double getPlayingSteps() const noexcept       { return patQuarters[(size_t) playIdx].load (std::memory_order_relaxed) / 4.0; }
     double getPlayingSamplesPerStep() const noexcept { return playingSamplesPerStep(); }
 
     //--- info -----------------------------------------------------------------
@@ -384,6 +394,8 @@ private:
     void handleTransport (int numSamples) noexcept;
     /** Puts the playhead where `beats` (quarter notes from the pattern's start) falls at the current speed. */
     void resyncToBeat (double beats, double sps) noexcept;
+    /** How much of a step this column of the playing pattern lasts: 1, or 1/4..3/4 for a cut last step. */
+    double stepFraction (int col) const noexcept;
     double playingSamplesPerStep() const noexcept;
     void fireColumn (int column, double samplesPerStep) noexcept;
     void triggerCell (int row, const CellValue& c, double stretchFactor, long long gate, bool gateOneShots = false,
@@ -433,7 +445,8 @@ private:
     std::array<Pattern, kNumPatterns> patterns;
     std::array<std::atomic<float>, kNumPatterns> patTempo;
     std::array<std::atomic<int>,   kNumPatterns> patQuantize;
-    std::array<std::atomic<int>,   kNumPatterns> patLength;
+    std::array<std::atomic<int>,   kNumPatterns> patLength;     // columns used (= ceil (quarters / 4))
+    std::array<std::atomic<int>,   kNumPatterns> patQuarters;   // exact length, in quarter steps
     std::array<std::atomic<int>,   kNumPatterns> patLoopStart;
     std::atomic<int>  selectedPattern { 0 };
     std::atomic<int>  playingPatternPublic { 0 };

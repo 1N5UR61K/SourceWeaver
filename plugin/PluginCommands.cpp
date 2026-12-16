@@ -37,7 +37,7 @@ void SourceweaverEditor::nudgeLoop (int dStart, int dEnd)
     }
     if (end > e.getPatternLength()) { e.setPatternLength (end); e.setLoopStart (s); }
     else                            { e.setLoopStart (s); e.setPatternLength (end); }
-    lengthBox.setValue (e.getPatternLength(), juce::dontSendNotification);
+    lengthBox.setValue (e.getPatternSteps(), juce::dontSendNotification);
     grid.repaint();
     loopBar.repaint();
 }

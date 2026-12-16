@@ -172,6 +172,7 @@ Engine::Engine()
         patTempo[(size_t) p].store (kDefaultTempo);
         patQuantize[(size_t) p].store (getDefaultQuantizeIndex());
         patLength[(size_t) p].store (kDefaultSteps);
+        patQuarters[(size_t) p].store (kDefaultSteps * 4);
         patLoopStart[(size_t) p].store (0);
     }
     for (int r = 0; r < kNumRows; ++r)
@@ -252,7 +253,22 @@ int Engine::getLoopStart (int p) const
 
 void Engine::setPatternLength (int p, int steps)
 {
-    patLength[(size_t) clampIndex (p)].store (clampT (steps, 1, kNumSteps));
+    setPatternQuarters (p, 4 * clampT (steps, 1, kNumSteps));
+}
+
+void Engine::setPatternQuarters (int p, int quarters)
+{
+    const auto i = (size_t) clampIndex (p);
+    const int q = clampT (quarters, 1, 4 * kNumSteps);
+    patQuarters[i].store (q);
+    patLength[i].store ((q + 3) / 4);
+}
+
+double Engine::stepFraction (int col) const noexcept
+{
+    const int q = patQuarters[(size_t) playIdx].load (std::memory_order_relaxed);
+    const int rest = q % 4;
+    return (rest != 0 && col == (q + 3) / 4 - 1) ? (double) rest / 4.0 : 1.0;
 }
 
 void Engine::selectPattern (int index)
@@ -1044,26 +1060,35 @@ void Engine::handleTransport (int numSamples) noexcept
 void Engine::resyncToBeat (double beats, double sps) noexcept
 {
     const double stepBeats = getNoteLength (patQuantize[(size_t) playIdx].load (std::memory_order_relaxed)).beats;
-    const int len = std::max (1, patLength[(size_t) playIdx].load (std::memory_order_relaxed));
-    const int start = getLoopStart (playIdx), loopLen = std::max (1, len - start);   // beat 0 = the loop's first step
-    const double pos = beats / stepBeats;
-    const auto idx = (long long) std::floor (pos);
-    const double fracSamples = (pos - (double) idx) * sps;
-    const auto wrap = [start, loopLen] (long long v) { long long m = v % loopLen; return start + (int) (m < 0 ? m + loopLen : m); };
+    const double steps = std::max (0.25, patQuarters[(size_t) playIdx].load (std::memory_order_relaxed) / 4.0);
+    const int start = getLoopStart (playIdx);
+    const double loopLen = std::max (0.25, steps - (double) start);   // beat 0 = the loop's first step (may end on a quarter step)
+    const int lastCol = std::max (start, (int) std::ceil (steps - 1.0e-9) - 1);
+    double pos = std::fmod (beats / stepBeats, loopLen);
+    if (pos < 0.0) pos += loopLen;
+    const int idx = std::min ((int) std::floor (pos), lastCol - start);
+    const int col = start + idx;
+    const double into = (pos - (double) idx) * sps;            // samples since this step began
+    const double stepLen = stepFraction (col) * sps;
 
     for (auto& r : ratchets) r.active = false;
-    if (fracSamples < 0.5 || fracSamples > sps - 0.5)
+    if (into < 0.5)
     {
         // Right on a step: it fires on this block's first sample.
-        const long long fireIdx = fracSamples < 0.5 ? idx : idx + 1;
-        column = wrap (fireIdx - 1);
+        column = col > start ? col - 1 : lastCol;
+        samplesToNextStep = 0.0;
+    }
+    else if (into > stepLen - 0.5)
+    {
+        // Right at the end of this step: the next one fires now.
+        column = col;
         samplesToNextStep = 0.0;
     }
     else
     {
         // In the middle of a step: wait for the next one (the current one's start was missed).
-        column = wrap (idx);
-        samplesToNextStep = sps - fracSamples;
+        column = col;
+        samplesToNextStep = stepLen - into;
         playheadColumn.store (column, std::memory_order_relaxed);
     }
 }
@@ -1149,6 +1174,9 @@ void Engine::process (float* L, float* R, int n) noexcept
                 int next = column + 1;
                 if (next >= patLength[(size_t) playIdx].load (std::memory_order_relaxed)) next = getLoopStart (playIdx);
                 const bool passStart = next == getLoopStart (playIdx);
+                // A cut last step (the length ends on a quarter step): its sub-hits past the cut don't play.
+                if (passStart && stepFraction (column) < 1.0)
+                    for (auto& r : ratchets) r.active = false;
                 if (passStart)
                 {
                     const int want = selectedPattern.load (std::memory_order_relaxed);
@@ -1174,7 +1202,7 @@ void Engine::process (float* L, float* R, int n) noexcept
                     if (std::abs (b - std::round (b)) < 1.0e-6) { beatStartOffset = i; beatStartColumn = next; }
                 }
                 fireColumn (column, sps);
-                samplesToNextStep += sps;
+                samplesToNextStep += sps * stepFraction (column);
             }
             for (int row = 0; row < kNumRows; ++row)
             {

@@ -422,7 +422,7 @@ juce::String SourceweaverProcessor::renderPattern (int pattern, const ExportOpti
     const float bpm = engine.isUsingHostTempo() ? engine.getEffectiveTempo() : engine.getTempo (pattern);
     off->setTempo (0, bpm);
     off->setQuantizeIndex (0, engine.getQuantizeIndex (pattern));
-    off->setPatternLength (0, engine.getPatternLength (pattern));
+    off->setPatternQuarters (0, engine.getPatternQuarters (pattern));
     off->setLoopStart (0, engine.getLoopStart (pattern));
     off->setMasterVolume (engine.getMasterVolume());
     off->setSyncToHost (false);
@@ -468,7 +468,7 @@ juce::String SourceweaverProcessor::renderPattern (int pattern, const ExportOpti
     off->setPlaying (true);
 
     // One pass of the loop (from its start to the end).
-    const auto frames = (long long) std::llround ((engine.getPatternLength (pattern) - engine.getLoopStart (pattern)) * off->getSamplesPerStep());
+    const auto frames = (long long) std::llround ((engine.getPatternSteps (pattern) - engine.getLoopStart (pattern)) * off->getSamplesPerStep());
     if (frames <= 0) return "The pattern has no length.";
     const auto maxTail = (long long) (kMaxTailSeconds * opt.sampleRate);
 
@@ -639,7 +639,7 @@ juce::String SourceweaverProcessor::exportMidi (int pattern, const juce::File& f
     const double stepBeats = src::getNoteLength (engine.getQuantizeIndex (pattern)).beats;
     const int length = engine.getPatternLength (pattern);
     const int loopStart = engine.getLoopStart (pattern);   // the file starts at the loop start
-    const double endTick = (length - loopStart) * stepBeats * ppq;
+    const double endTick = (engine.getPatternSteps (pattern) - loopStart) * stepBeats * ppq;   // (may end on a quarter step)
 
     juce::MidiMessageSequence conductor;
     auto name = juce::MidiMessage::textMetaEvent (3, suggestedExportName (pattern));

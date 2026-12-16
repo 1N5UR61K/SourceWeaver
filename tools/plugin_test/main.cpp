@@ -1021,6 +1021,36 @@ int main (int argc, char** argv)
                 se.getLengthBoxForTest().setValue (40);
                 se.resized();
                 check (shrunk && kept && proc.getGridColumns() == 64, "grid: Steps back to 32 shrinks the grid to 32 columns (steps past it kept)");
+                {
+                    // Steps box: whole steps; Shift = quarter steps (the last step is cut). Saved with the project.
+                    auto& box = se.getLengthBoxForTest();
+                    box.setValue (32);
+                    const auto now2 = juce::Time::getCurrentTime();
+                    auto wheelOn = [&] (juce::ModifierKeys mods, float dy)
+                    {
+                        juce::MouseEvent ev (juce::Desktop::getInstance().getMainMouseSource(), {}, mods, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                             &box, &box, now2, {}, now2, 0, false);
+                        box.mouseWheelMove (ev, { 0.0f, dy, false, false, false });
+                    };
+                    wheelOn (juce::ModifierKeys (juce::ModifierKeys::shiftModifier), -0.5f);
+                    const double q1 = eng.getPatternSteps();
+                    wheelOn (juce::ModifierKeys(), -0.5f);
+                    const double w1 = eng.getPatternSteps();
+                    wheelOn (juce::ModifierKeys(), 0.5f);
+                    const double w2 = eng.getPatternSteps();
+                    box.setValue (31.75);
+                    const auto pf = out.getChildFile ("quarters.srcproj");
+                    proc.saveToFile (proc.projectToTree (pf), pf);
+                    box.setValue (32);
+                    proc.loadFile (pf);
+                    const double loaded = eng.getPatternSteps();
+                    check (std::abs (q1 - 31.75) < 1e-9 && std::abs (w1 - 31.0) < 1e-9 && std::abs (w2 - 32.0) < 1e-9
+                               && std::abs (loaded - 31.75) < 1e-9 && proc.getGridColumns() == 32,
+                           "Steps box: Shift = quarter steps (32 -> " + juce::String (q1) + "), plain = whole steps (" + juce::String (w1)
+                               + " -> " + juce::String (w2) + "), 31.75 saved and loaded (" + juce::String (loaded) + ")");
+                    eng.setPatternLength (40);
+                    se.resized();
+                }
                 eng.getPattern().set (0, 38, {});
             }
             // Zoom (Ctrl + wheel) and sideways scrolling; the loop bar follows the scroll.
@@ -1031,22 +1061,7 @@ int main (int argc, char** argv)
                                  0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &grid, &grid, now, mid, now, 0, false);
             juce::MouseWheelDetails wheel { 0.0f, 0.5f, false, false, false };
             for (int k = 0; k < 6; ++k) grid.mouseWheelMove (we, wheel);
-            const bool zoomed = grid.getCellWidth() > w0 * 1.1f && grid.isScrollable();
-            {
-                // Each notch shows one whole step fewer (Shift: a quarter step), so the view ends on a step.
-                auto shownSteps = [&grid] { return (float) grid.getWidth() / grid.getCellWidth(); };
-                const float a = shownSteps();
-                grid.mouseWheelMove (we, wheel);
-                const float b = shownSteps();
-                juce::MouseEvent ws (juce::Desktop::getInstance().getMainMouseSource(), mid,
-                                     juce::ModifierKeys (juce::ModifierKeys::ctrlModifier | juce::ModifierKeys::shiftModifier),
-                                     0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &grid, &grid, now, mid, now, 0, false);
-                grid.mouseWheelMove (ws, wheel);
-                const float c = shownSteps();
-                check (std::abs (a - std::round (a)) < 0.02f && std::abs (b - (a - 1.0f)) < 0.02f && std::abs (c - (b - 0.25f)) < 0.02f,
-                       "grid zoom: a notch = one whole step, Shift = a quarter step (" + juce::String (a, 2) + " -> "
-                           + juce::String (b, 2) + " -> " + juce::String (c, 2) + " steps shown)");
-            }
+            const bool zoomed = grid.getCellWidth() > w0 * 1.5f && grid.isScrollable();
             grid.setScrollX (200.0f);
             auto& lb = se.getLoopBar();
             const float endX = grid.getColumn0X() + grid.getCellWidth() * (float) eng.getPatternLength()

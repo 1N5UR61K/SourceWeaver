@@ -23,6 +23,8 @@ public:
     double getValue() const { return value; }
     void   setDefaultValue (double v) { defaultValue = v; }
     void   setRange (double lo, double hi) { minV = lo; maxV = hi; setValue (value, juce::dontSendNotification); }
+    /** Values land on whole units (dragging, scrolling, typing); with Shift held, on `fineUnit` (0 = off). */
+    void   setSnap (double unit, double fineUnit) { snapUnit = unit; snapFine = fineUnit; }
 
     std::function<void()> onValueChange;
 
@@ -38,7 +40,8 @@ private:
     juce::String format (double v) const;
 
     double minV, maxV, coarse, fine;
-    double value = 0.0, defaultValue = 0.0, dragStart = 0.0;
+    double value = 0.0, defaultValue = 0.0, dragStart = 0.0, rawDrag = 0.0, snapUnit = 0.0, snapFine = 0.0;
+    double snapped (double v, bool fine) const;
     float  anchorY = 0.0f;
     bool   dragged = false;
 };

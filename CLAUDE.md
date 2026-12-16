@@ -38,5 +38,7 @@
 - `third_party/recursive/core` modules synced from Recursive v1.0.7 (osc_shapes, modal_bank; Modal Bank not exposed yet).
   `wrp_shape` added (+ `r2_wrp_shape`, both appended at the end of `modDestinations()`); `vis::OscView` for Morphic.
 - Recursive Mod: modulators in `modCardView` (in the card), matrix in `modView` (far-right column) or `pageView` (MATRIX button).
-- Grid zoom (Ctrl+wheel): one notch = one visible step (Shift = 1/4), `GridView::mouseWheelMove`; zoomed cells may be fractional px.
 - Ported Recursive f36bb73 (synced Rate knob `note` in ModPanel; MIDI notes play Morphic synth / strike Plangent without input).
+- Pattern length in quarter steps: `Engine::setPatternQuarters/getPatternQuarters/getPatternSteps` (`patQuarters`;
+  `patLength` = columns = ceil). `stepFraction(col)` shortens the cut last step; `resyncToBeat` wraps on the fractional
+  loop. Saved as "quarters" (only when not whole). Steps box: `NumberBox::setSnap (1, 0.25)` (Shift = quarters).

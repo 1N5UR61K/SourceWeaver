@@ -61,9 +61,16 @@ void NumberBox::setValue (double v, juce::NotificationType n)
     if (changed && n != juce::dontSendNotification && onValueChange) onValueChange();
 }
 
+double NumberBox::snapped (double v, bool fineSnap) const
+{
+    const double u = fineSnap && snapFine > 0.0 ? snapFine : snapUnit;
+    return u > 0.0 ? std::round (v / u) * u : v;
+}
+
 void NumberBox::mouseDown (const juce::MouseEvent& e)
 {
     dragStart = value;
+    rawDrag = value;
     anchorY = e.position.y;
     dragged = false;
     if (e.mods.isAltDown()) setValue (defaultValue);   // Alt-click = back to default
@@ -72,8 +79,17 @@ void NumberBox::mouseDown (const juce::MouseEvent& e)
 void NumberBox::mouseDrag (const juce::MouseEvent& e)
 {
     if (e.mods.isAltDown()) return;
-    const double perPixel = e.mods.isCtrlDown() ? fine : coarse;
     dragged = true;
+    if (snapUnit > 0.0)
+    {
+        // Snapping: whole units, or Shift's finer ones (the drag adds up underneath, so slow moves still get there).
+        const bool fineSnap = e.mods.isShiftDown() || e.mods.isCtrlDown();
+        rawDrag = juce::jlimit (minV, maxV, rawDrag + (anchorY - e.position.y) * (fineSnap ? fine : coarse));
+        anchorY = e.position.y;
+        setValue (snapped (rawDrag, fineSnap));
+        return;
+    }
+    const double perPixel = e.mods.isCtrlDown() ? fine : coarse;
     setValue (dragStart + (anchorY - e.position.y) * perPixel);
     // Re-anchor so switching Ctrl on/off mid-drag doesn't jump.
     dragStart = value;
@@ -91,6 +107,14 @@ void NumberBox::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWhee
 {
     const float d = std::abs (w.deltaY) > std::abs (w.deltaX) ? w.deltaY : -w.deltaX;
     if (d == 0.0f) return;
+    if (snapUnit > 0.0)
+    {
+        const bool fineSnap = e.mods.isShiftDown() || e.mods.isCtrlDown();
+        const double u = fineSnap && snapFine > 0.0 ? snapFine : snapUnit;
+        // To the next whole unit up or down (from 31.75, a whole step up is 32).
+        setValue (d > 0 ? std::floor (value / u + 1.0e-6) * u + u : std::ceil (value / u - 1.0e-6) * u - u);
+        return;
+    }
     const double step = e.mods.isCtrlDown() ? 0.1 : 1.0;
     setValue (value + (d > 0 ? step : -step));
 }
@@ -98,7 +122,7 @@ void NumberBox::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWhee
 void NumberBox::textWasEdited()
 {
     const auto t = getText().retainCharacters ("0123456789.,").replaceCharacter (',', '.');
-    if (t.isNotEmpty()) setValue (t.getDoubleValue());
+    if (t.isNotEmpty()) setValue (snapped (t.getDoubleValue(), true));
     else setValue (value, juce::dontSendNotification);
 }
 
@@ -234,16 +258,17 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
 
     styleLabel (lengthLabel, "Steps");
     addAndMakeVisible (lengthLabel);
-    lengthBox.setValue (engine.getPatternLength(), juce::dontSendNotification);
+    lengthBox.setSnap (1.0, 0.25);   // whole steps; Shift: quarter steps (the last step is cut)
+    lengthBox.setValue (engine.getPatternSteps(), juce::dontSendNotification);
     lengthBox.setDefaultValue (src::kDefaultSteps);
     lengthBox.setTooltip ("Length of this pattern, in steps (e.g. 12 or 24 for 3/4): where its loop ends.\n"
                           "Steps after the end (or before the loop start, on the bar above the grid) are kept, shaded, but don't play.\n"
                           "Up to 64: going past 32 widens the grid to 64 columns.\n"
-                          "Drag up/down or scroll, double-click to type, Alt-click for 32.");
+                          "Drag up/down or scroll: whole steps. Hold Shift for quarter steps (e.g. 31.75: the last step is cut short).\n"
+                          "Double-click to type, Alt-click for 32.");
     lengthBox.onValueChange = [this]
     {
-        const int steps = (int) std::lround (lengthBox.getValue());
-        proc.getEngine().setPatternLength (steps);
+        proc.getEngine().setPatternQuarters ((int) std::lround (lengthBox.getValue() * 4.0));
         fitGridToLength();
         grid.repaint();
     };
@@ -500,7 +525,7 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
 
     grid.onHover = [this] (int row, int col) { setHoverText (row, col); };
     grid.onEdited = [this] { updateUndoButtons(); };
-    grid.onLengthChanged = [this] { lengthBox.setValue (proc.getEngine().getPatternLength(), juce::dontSendNotification); loopBar.repaint(); };
+    grid.onLengthChanged = [this] { lengthBox.setValue (proc.getEngine().getPatternSteps(), juce::dontSendNotification); loopBar.repaint(); };
     grid.onZoomChanged = [this] { resized(); };
     grid.onLayoutChanged = [this]
     {
@@ -525,7 +550,7 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
     };
     addAndMakeVisible (grid);
     addAndMakeVisible (loopBar);
-    loopBar.onChanged = [this] { lengthBox.setValue (proc.getEngine().getPatternLength(), juce::dontSendNotification); grid.repaint(); };
+    loopBar.onChanged = [this] { lengthBox.setValue (proc.getEngine().getPatternSteps(), juce::dontSendNotification); grid.repaint(); };
 
     voidPad.onClick = [this] { showSecretMenu (&voidPad); };
     addChildComponent (voidPad);
@@ -991,8 +1016,8 @@ void SourceweaverEditor::fitGridToLength()
     // the end are kept, they just aren't shown), giving the window's room back to the void and Recursive.
     // Other patterns keep their own lengths (they widen the grid again when picked).
     auto& e = proc.getEngine();
-    shownLength = e.getPatternLength();
-    const int want = shownLength > src::kDefaultSteps ? src::kNumSteps : src::kDefaultSteps;
+    shownLength = e.getPatternQuarters();
+    const int want = e.getPatternLength() > src::kDefaultSteps ? src::kNumSteps : src::kDefaultSteps;
     if (want != proc.getGridColumns())
     {
         proc.setGridColumns (want, false);
@@ -1806,7 +1831,7 @@ void SourceweaverEditor::refreshPatternControls()
     const bool host = e.isUsingHostTempo();
     // The grid follows the pattern's length: 64 columns only while it is longer than 32 steps.
     // (Not in the middle of a mouse drag, e.g. the loop bar's end: the grid would change under the mouse.)
-    if ((e.getPatternLength() != shownLength || e.getSelectedPattern() != shownPattern)
+    if ((e.getPatternQuarters() != shownLength || e.getSelectedPattern() != shownPattern)
         && ! juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown())
         fitGridToLength();
     if (proc.getGridColumns() != shownGridColumns)
@@ -1814,7 +1839,7 @@ void SourceweaverEditor::refreshPatternControls()
         shownGridColumns = proc.getGridColumns();
         src::setGridColumns (shownGridColumns);
         lengthBox.setRange (1, src::kNumSteps);
-        lengthBox.setValue (e.getPatternLength(), juce::dontSendNotification);
+        lengthBox.setValue (e.getPatternSteps(), juce::dontSendNotification);
         resized();
         repaint();
     }
@@ -1825,7 +1850,7 @@ void SourceweaverEditor::refreshPatternControls()
         quantize.setValue (src::speedPositionOf (e.getQuantizeIndex()), juce::dontSendNotification);
         drawGrid.setSelectedId (proc.getDrawGridIndex() + 1, juce::dontSendNotification);
         lengthBox.setRange (1, src::kNumSteps);
-        lengthBox.setValue (e.getPatternLength(), juce::dontSendNotification);
+        lengthBox.setValue (e.getPatternSteps(), juce::dontSendNotification);
         grid.clearSelection();
         updateUndoButtons();
     }
