@@ -244,7 +244,7 @@ public:
     /** Mono (the Tools option): one step per column, for drawing and for Pattern / Curve. Not saved. */
     bool isMonoTool() const            { return monoTool; }
     void setMonoTool (bool on)         { monoTool = on; }
-    void setGridColumns (int columns, bool trim = true);   // 32, or 64 (more than 32 = 64); trim: patterns longer end at the edge
+    void setGridColumns (int columns, bool trim = true);   // 32 to 64 (one column per step past 32); trim: longer patterns end at the edge
 
     //--- the drawing grid (note length new steps snap to; guides follow it) ----------------
     int  getDrawGridIndex() const      { return drawGridIndex; }

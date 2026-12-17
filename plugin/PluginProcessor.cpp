@@ -814,7 +814,6 @@ juce::ValueTree SourceweaverProcessor::patternToTree (int p, const juce::File&)
     t.setProperty ("tempo", engine.getTempo (p), nullptr);
     t.setProperty ("grid", src::getNoteLength (engine.getQuantizeIndex (p)).name, nullptr);
     t.setProperty ("length", engine.getPatternLength (p), nullptr);
-    if (engine.getPatternQuarters (p) % 4 != 0) t.setProperty ("quarters", engine.getPatternQuarters (p), nullptr);   // e.g. 31.75 steps
     if (engine.getLoopStart (p) > 0) t.setProperty ("loopStart", engine.getLoopStart (p), nullptr);
     const auto& pat = engine.getPattern (p);
     for (int r = 0; r < src::kNumRows; ++r)
@@ -846,9 +845,7 @@ juce::String SourceweaverProcessor::loadPatternTree (int p, const juce::ValueTre
     engine.setTempo (p, (float) t.getProperty ("tempo", src::kDefaultTempo));
     const int q = src::findNoteLength (t.getProperty ("grid", "1/16").toString().toRawUTF8());
     engine.setQuantizeIndex (p, q >= 0 ? q : src::getDefaultQuantizeIndex());
-    engine.setPatternLength (p, juce::jmin (gridColumns, (int) t.getProperty ("length", src::kDefaultSteps)));
-    if (t.hasProperty ("quarters"))
-        engine.setPatternQuarters (p, juce::jmin (4 * gridColumns, (int) t.getProperty ("quarters")));
+    engine.setPatternLength (p, (int) t.getProperty ("length", src::kDefaultSteps));   // (whole steps: a "quarters" length from 16 Dec rounds up)
     engine.setLoopStart (p, (int) t.getProperty ("loopStart", 0));
 
     src::CellGrid grid {};
@@ -945,7 +942,7 @@ juce::String SourceweaverProcessor::loadProjectTree (const juce::ValueTree& t, c
     engine.setSyncToHost ((bool) t.getProperty ("syncToHost", true));
     sliceToGrid = (SliceToGrid) juce::jlimit (0, 3, (int) t.getProperty ("sliceToGrid", 0));
     loadMappings (t.getChildWithName ("MidiMap"));   // a project without mappings keeps the current ones
-    gridColumns = (int) t.getProperty ("gridColumns", src::kDefaultSteps) > src::kDefaultSteps ? src::kNumSteps : src::kDefaultSteps;
+    gridColumns = juce::jlimit (src::kDefaultSteps, src::kNumSteps, (int) t.getProperty ("gridColumns", src::kDefaultSteps));
     src::setGridColumns (gridColumns);
     const int oldDrawGrid = src::findNoteLength (t.getProperty ("drawGrid", "").toString().toRawUTF8());
     {
@@ -1089,7 +1086,7 @@ double SourceweaverProcessor::drawGridColumns() const
 
 void SourceweaverProcessor::setGridColumns (int columns, bool trim)
 {
-    gridColumns = columns > src::kDefaultSteps ? src::kNumSteps : src::kDefaultSteps;   // 32 or 64 columns
+    gridColumns = juce::jlimit (src::kDefaultSteps, src::kNumSteps, columns);   // 32 to 64 columns (one per step past 32)
     src::setGridColumns (gridColumns);
     // Back to 32: patterns that were longer end at the edge again (their steps are kept).
     for (int p = 0; p < src::kNumPatterns && trim; ++p)

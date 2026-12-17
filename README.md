@@ -301,9 +301,9 @@ plugin test (`SourceweaverPluginTest <input folder> <output folder>`). `plugin/`
 
 ## Update 8 (2026-12-16): interface tuning
 
-- **Steps back to 32 shrinks the grid** to 32 columns again (the steps past 32 are kept, just hidden), so the room
-  for the plus and two Recursives comes back. The grid follows each pattern's length: 64 columns only while it is
-  longer than 32.
+- **The grid follows Steps one column at a time:** past 32 steps it grows by one column per step (33 steps = 33
+  columns, up to 64) and shrinks back the same way, giving its room back to the plus and the Recursives. Steps past
+  the end are kept, just hidden. Below 32 steps the grid stays 32 wide (the rest is shaded).
 - **FX tag on every row** with a sample (while a Recursive is out): a small 1 / 2 / 1+2 / Dry box at the end of
   the row name. Click to step through, right-click for the list; on a selected row it sets all selected rows.
 - **Mono** (Tools) now also applies to **Pattern** and **Curve**: one step per column (the loudest new one wins).
@@ -314,8 +314,5 @@ plugin test (`SourceweaverPluginTest <input folder> <output folder>`). `plugin/`
 - **Recursive Mod layout:** the modulators sit in its card under the racks, the mod matrix gets its own column at
   the far right. On a smaller window the matrix column goes first; the MATRIX button then shows it in the module
   page's place.
-- **Steps box in quarter steps:** dragging or scrolling the Steps box changes the pattern length by whole steps;
-  hold **Shift** for quarter steps (e.g. 31.75: the last step is cut short, and the loop comes round a quarter step
-  sooner). Typing 31.75 works too. Dragging the grid's end line with Shift also lands on quarter steps.
 - **Recursive's latest fixes:** the modulators' synced Rate is the same knob as in Free, stepping through the note
   values; with MIDI Pitch on, MIDI notes play Morphic's synth and strike Plangent even with no audio coming in.

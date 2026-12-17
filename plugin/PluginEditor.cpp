@@ -258,14 +258,13 @@ SourceweaverEditor::SourceweaverEditor (SourceweaverProcessor& p)
 
     styleLabel (lengthLabel, "Steps");
     addAndMakeVisible (lengthLabel);
-    lengthBox.setSnap (1.0, 0.25);   // whole steps; Shift: quarter steps (the last step is cut)
+    lengthBox.setSnap (1.0, 1.0);   // whole steps only
     lengthBox.setValue (engine.getPatternSteps(), juce::dontSendNotification);
     lengthBox.setDefaultValue (src::kDefaultSteps);
     lengthBox.setTooltip ("Length of this pattern, in steps (e.g. 12 or 24 for 3/4): where its loop ends.\n"
                           "Steps after the end (or before the loop start, on the bar above the grid) are kept, shaded, but don't play.\n"
-                          "Up to 64: going past 32 widens the grid to 64 columns.\n"
-                          "Drag up/down or scroll: whole steps. Hold Shift for quarter steps (e.g. 31.75: the last step is cut short).\n"
-                          "Double-click to type, Alt-click for 32.");
+                          "Up to 64: past 32 the grid grows one column per step (and shrinks again when you go back).\n"
+                          "Drag up/down or scroll, double-click to type, Alt-click for 32.");
     lengthBox.onValueChange = [this]
     {
         proc.getEngine().setPatternQuarters ((int) std::lround (lengthBox.getValue() * 4.0));
@@ -904,18 +903,17 @@ void SourceweaverEditor::resized()
     area.removeFromBottom (2);
     auto rows = area.removeFromLeft (rowsWidth);
     {
-        // The grid: square cells (times the zoom). With 64 columns it fills its room; when the columns don't fit
-        // it scrolls sideways instead of squeezing them.
+        // The grid: square cells (times the zoom); when the columns don't fit it scrolls sideways instead of squeezing them.
         const int room = area.getWidth() - reserve;
         const int cell = (int) (std::floor ((float) area.getHeight() / (float) src::kNumRows) * grid.getZoom());
         const int natural = cell * cols + 1, natural32 = cell * src::kDefaultSteps + 1;
+        // Past 32 steps the grid grows one column per step (square cells), as far as its room allows, then scrolls.
         int gridW = juce::jmin (room, natural);
-        if (cols == src::kNumSteps)
+        if (cols > src::kDefaultSteps && numRacks == 0 && room - gridW < kMinVoid && room - natural32 >= kMinVoid)
         {
-            // 64 columns fill their room and scroll. Without Recursive they still leave the void (and its plus)
-            // wherever 32 columns would, so Recursive can always be called, whatever the number of steps.
-            gridW = room;
-            if (numRacks == 0 && room - natural32 >= kMinVoid) gridW = juce::jmax (natural32, room - 250 - kMargin);
+            // Without Recursive a long grid still leaves the void (and its plus) wherever 32 columns would,
+            // so Recursive can always be called, whatever the number of steps (the grid scrolls instead).
+            gridW = juce::jmax (natural32, room - 250 - kMargin);
         }
         grid.setBounds (area.removeFromLeft (gridW));
         // What is left over (a wide or maximised window): the void, or Recursive's rack when it has been called.
@@ -1012,12 +1010,12 @@ void SourceweaverEditor::showSecretMenu (juce::Component* target)
 
 void SourceweaverEditor::fitGridToLength()
 {
-    // Steps past 32 widen the grid to 64 columns; back to 32 or fewer, it shrinks again (the steps past
-    // the end are kept, they just aren't shown), giving the window's room back to the void and Recursive.
+    // The grid shows as many columns as the pattern has steps (at least 32): one more per step past 32, one fewer
+    // going back (the steps past the end are kept, just not shown), giving the room back to the void and Recursive.
     // Other patterns keep their own lengths (they widen the grid again when picked).
     auto& e = proc.getEngine();
     shownLength = e.getPatternQuarters();
-    const int want = e.getPatternLength() > src::kDefaultSteps ? src::kNumSteps : src::kDefaultSteps;
+    const int want = juce::jlimit (src::kDefaultSteps, src::kNumSteps, e.getPatternLength());
     if (want != proc.getGridColumns())
     {
         proc.setGridColumns (want, false);

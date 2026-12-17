@@ -1009,49 +1009,27 @@ int main (int argc, char** argv)
             proc.setGridColumns (32);
             se.resized();
             check (eng.getPatternLength() == 32, "grid: back to 32 ends longer patterns at 32");
-            se.getLengthBoxForTest().setValue (40);
-            check (proc.getGridColumns() == 64 && eng.getPatternLength() == 40, "grid: Steps past 32 widens it to 64");
             {
-                // Back to 32 steps: the grid shrinks to 32 columns again (and gives its room back); steps past it are kept.
+                // The grid follows Steps one column at a time past 32 (and shrinks back); steps past the end are kept.
+                auto& box = se.getLengthBoxForTest();
+                auto colsAt = [&] (int steps) { box.setValue (steps); se.resized(); return proc.getGridColumns() == juce::jmax (32, steps) && grid.getColumns() == juce::jmax (32, steps); };
+                const bool grow = colsAt (33) && colsAt (40) && colsAt (63) && colsAt (64);
                 eng.getPattern().set (0, 38, { true, 0.7f });
-                se.getLengthBoxForTest().setValue (32);
-                se.resized();
-                const bool shrunk = proc.getGridColumns() == 32 && grid.getColumns() == 32 && eng.getPatternLength() == 32;
+                const int wAt40 = (colsAt (40), grid.getWidth());
+                const bool shrink = colsAt (39) && grid.getWidth() <= wAt40 && colsAt (32) && colsAt (12);
                 const bool kept = eng.getPattern().get (0, 38).active;
-                se.getLengthBoxForTest().setValue (40);
-                se.resized();
-                check (shrunk && kept && proc.getGridColumns() == 64, "grid: Steps back to 32 shrinks the grid to 32 columns (steps past it kept)");
-                {
-                    // Steps box: whole steps; Shift = quarter steps (the last step is cut). Saved with the project.
-                    auto& box = se.getLengthBoxForTest();
-                    box.setValue (32);
-                    const auto now2 = juce::Time::getCurrentTime();
-                    auto wheelOn = [&] (juce::ModifierKeys mods, float dy)
-                    {
-                        juce::MouseEvent ev (juce::Desktop::getInstance().getMainMouseSource(), {}, mods, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
-                                             &box, &box, now2, {}, now2, 0, false);
-                        box.mouseWheelMove (ev, { 0.0f, dy, false, false, false });
-                    };
-                    wheelOn (juce::ModifierKeys (juce::ModifierKeys::shiftModifier), -0.5f);
-                    const double q1 = eng.getPatternSteps();
-                    wheelOn (juce::ModifierKeys(), -0.5f);
-                    const double w1 = eng.getPatternSteps();
-                    wheelOn (juce::ModifierKeys(), 0.5f);
-                    const double w2 = eng.getPatternSteps();
-                    box.setValue (31.75);
-                    const auto pf = out.getChildFile ("quarters.srcproj");
-                    proc.saveToFile (proc.projectToTree (pf), pf);
-                    box.setValue (32);
-                    proc.loadFile (pf);
-                    const double loaded = eng.getPatternSteps();
-                    check (std::abs (q1 - 31.75) < 1e-9 && std::abs (w1 - 31.0) < 1e-9 && std::abs (w2 - 32.0) < 1e-9
-                               && std::abs (loaded - 31.75) < 1e-9 && proc.getGridColumns() == 32,
-                           "Steps box: Shift = quarter steps (32 -> " + juce::String (q1) + "), plain = whole steps (" + juce::String (w1)
-                               + " -> " + juce::String (w2) + "), 31.75 saved and loaded (" + juce::String (loaded) + ")");
-                    eng.setPatternLength (40);
-                    se.resized();
-                }
+                // Whole steps only (Shift too).
+                box.setValue (32);
+                const auto now2 = juce::Time::getCurrentTime();
+                juce::MouseEvent ev (juce::Desktop::getInstance().getMainMouseSource(), {}, juce::ModifierKeys (juce::ModifierKeys::shiftModifier),
+                                     0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &box, &box, now2, {}, now2, 0, false);
+                box.mouseWheelMove (ev, { 0.0f, 0.5f, false, false, false });
+                const bool whole = eng.getPatternLength() == 33 && eng.getPatternQuarters() == 33 * 4 && proc.getGridColumns() == 33;
+                check (grow && shrink && kept && whole,
+                       "grid: Steps past 32 grows the grid one column per step (33, 40, 63, 64) and shrinks it back step by step; "
+                       "steps past the end kept; whole steps only");
                 eng.getPattern().set (0, 38, {});
+                colsAt (64);
             }
             // Zoom (Ctrl + wheel) and sideways scrolling; the loop bar follows the scroll.
             const float w0 = grid.getCellWidth();

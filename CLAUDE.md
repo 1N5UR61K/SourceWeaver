@@ -33,12 +33,12 @@
 
 
 ## Interface tuning (16 Dec 2026)
-- Grid columns follow the pattern length (`SourceweaverEditor::fitGridToLength`, `setGridColumns (n, trim=false)`).
+- Grid columns = the pattern length clamped to 32..64 (any number, one per step; `SourceweaverEditor::fitGridToLength`,
+  `setGridColumns (n, trim=false)`; saved "gridColumns" can be 33..64). Owner (17 Dec): whole steps only, no quarter steps.
 - Row FX tag: `RowList::fxTagBounds/setFxRoute`. Mono for Pattern/Curve: `proc.isMonoTool()` + `src::keepOnePerColumn`.
 - `third_party/recursive/core` modules synced from Recursive v1.0.7 (osc_shapes, modal_bank; Modal Bank not exposed yet).
   `wrp_shape` added (+ `r2_wrp_shape`, both appended at the end of `modDestinations()`); `vis::OscView` for Morphic.
 - Recursive Mod: modulators in `modCardView` (in the card), matrix in `modView` (far-right column) or `pageView` (MATRIX button).
 - Ported Recursive f36bb73 (synced Rate knob `note` in ModPanel; MIDI notes play Morphic synth / strike Plangent without input).
-- Pattern length in quarter steps: `Engine::setPatternQuarters/getPatternQuarters/getPatternSteps` (`patQuarters`;
-  `patLength` = columns = ceil). `stepFraction(col)` shortens the cut last step; `resyncToBeat` wraps on the fractional
-  loop. Saved as "quarters" (only when not whole). Steps box: `NumberBox::setSnap (1, 0.25)` (Shift = quarters).
+- The engine still supports quarter-step lengths (`setPatternQuarters`, `stepFraction`), but the UI only sets whole steps
+  (owner dropped quarter steps, 17 Dec); not saved.

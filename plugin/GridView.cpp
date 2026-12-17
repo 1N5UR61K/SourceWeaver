@@ -1139,13 +1139,11 @@ void GridView::mouseDrag (const juce::MouseEvent& e)
 
         case Gesture::dragEnd:
         {
-            // The end line follows the mouse, on column edges (Shift: on quarter steps; at least 1 step).
-            const float unit = e.mods.isShiftDown() ? 0.25f : 1.0f;
-            const float at = std::round ((e.position.x - origin.x) / cellW / unit) * unit;
-            const int q = juce::jlimit (4, 4 * getColumns(), (int) std::lround (at * 4.0f));
-            if (q != proc.getEngine().getPatternQuarters())
+            // The end line follows the mouse, on column edges (at least 1 step).
+            const int len = juce::jlimit (1, getColumns(), (int) std::lround ((e.position.x - origin.x) / cellW));
+            if (len != proc.getEngine().getPatternLength())
             {
-                proc.getEngine().setPatternQuarters (q);
+                proc.getEngine().setPatternLength (len);
                 if (onLengthChanged) onLengthChanged();
             }
             break;
