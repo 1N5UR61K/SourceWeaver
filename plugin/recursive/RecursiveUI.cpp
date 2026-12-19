@@ -635,10 +635,26 @@ ModulePage::ModulePage (SourceweaverProcessor& p, int id, int u)
             c->label->setColour (juce::Label::textColourId, theme::dim);
             addAndMakeVisible (*c->label);
             c->combo = std::make_unique<juce::ComboBox>();
-            if (auto* prm = dynamic_cast<juce::AudioParameterChoice*> (p.apvts.getParameter (pid (item.id))))
-                c->combo->addItemList (prm->choices, 1);
+            auto* prm = dynamic_cast<juce::AudioParameterChoice*> (p.apvts.getParameter (pid (item.id)));
             addAndMakeVisible (*c->combo);
-            c->aC = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, pid (item.id), *c->combo);
+            if (juce::String (item.id) == "wrp_carrier" && prm != nullptr)
+            {
+                // Recursive v1.4: the waves in a musical order (the FM family together) while the saved values keep
+                // their append-only order: items are linked by id (= value + 1), never by position.
+                for (int v : params::carrierMenuOrder())
+                    if (v < prm->choices.size()) c->combo->addItem (prm->choices[v], v + 1);
+                auto* box = c->combo.get();
+                c->aP = std::make_unique<juce::ParameterAttachment> (*prm, [box] (float v)
+                    { box->setSelectedId (juce::roundToInt (v) + 1, juce::dontSendNotification); }, nullptr);
+                auto* att = c->aP.get();
+                box->onChange = [box, att] { if (box->getSelectedId() > 0) att->setValueAsCompleteGesture ((float) (box->getSelectedId() - 1)); };
+                att->sendInitialUpdate();
+            }
+            else
+            {
+                if (prm != nullptr) c->combo->addItemList (prm->choices, 1);
+                c->aC = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, pid (item.id), *c->combo);
+            }
         }
         else
         {
@@ -711,6 +727,11 @@ ModulePage::ModulePage (SourceweaverProcessor& p, int id, int u)
             { return [rOn, &v, knob] { return rOn->load() > 0.5f ? v.load() : knob->load(); }; };
             ov->carrier = [rCarrier] { return juce::roundToInt (rCarrier->load()); };
             // Recursive v1.3: in Synth mode the Algorithm knob picks the FM type of the FM waves.
+            ov->alt = [rMode = p.apvts.getRawParameterValue (pid ("wrp_mode")), rAlgo = p.apvts.getRawParameterValue (pid ("wrp_algo"))]
+            {
+                if (juce::roundToInt (rMode->load()) != 1) return -1.0f;   // Recursive v1.4: the knob's job on this wave
+                return rAlgo->load();
+            };
             ov->fmLaw = [rMode = p.apvts.getRawParameterValue (pid ("wrp_mode")), rAlgo = p.apvts.getRawParameterValue (pid ("wrp_algo"))]
             {
                 if (juce::roundToInt (rMode->load()) != 1) return (int) mmfx::FM_LEGACY;
@@ -845,11 +866,27 @@ void ModulePage::timerCallback()
         dim ([&] (const juce::String& id) { return params::metamorphActive (id, mode, notes, carrier); });
         {   // Recursive v1.3: in Synth with an FM wave the Algorithm knob picks the FM type: its label says which.
             juce::String algoLabel = "Algorithm";
+            const float a = apv.getRawParameterValue (params::unitId (unit, params::slotParamId (moduleId, type, "wrp_algo")))->load();
             if (mode == 1 && mmfx::oscIsFm (carrier))
             {
                 static const char* laws[] = { "Expo FM", "Linear FM", "Thru-Zero FM" };
-                const float a = apv.getRawParameterValue (params::unitId (unit, params::slotParamId (moduleId, type, "wrp_algo")))->load();
                 algoLabel = laws[juce::jlimit (0, 2, (int) mmfx::fmLawFromKnob (a))];
+            }
+            else if (mode == 1 && mmfx::oscHasAltKnob (carrier))   // Recursive v1.4: the knob's job on this wave
+            {
+                static const char* pd[] = { "PD Saw", "PD Pulse", "PD Reso" };
+                static const char* voicing[] = { "Close", "1st Inversion", "2nd Inversion", "Open" };
+                switch (carrier)
+                {
+                    case mmfx::OSC_SQUARE:    algoLabel = "Sub"; break;
+                    case mmfx::OSC_SUPERSAW:  algoLabel = "Mix"; break;
+                    case mmfx::OSC_FOLD:      algoLabel = "Symmetry"; break;
+                    case mmfx::OSC_FORMANT:   algoLabel = "Width"; break;
+                    case mmfx::OSC_HARMONICS: algoLabel = "Odd / Even"; break;
+                    case mmfx::OSC_CHORD:     algoLabel = voicing[juce::jlimit (0, 3, (int) (a * 4.0f))]; break;
+                    case mmfx::OSC_PHASEDIST: algoLabel = pd[juce::jlimit (0, 2, (int) mmfx::pdTypeFromKnob (a))]; break;
+                    default: break;
+                }
             }
             for (auto& c : controls)
                 if (c->id == "wrp_algo" && c->label != nullptr && c->label->getText() != algoLabel) c->label->setText (algoLabel, juce::dontSendNotification);

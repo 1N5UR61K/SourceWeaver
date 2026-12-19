@@ -111,7 +111,8 @@ class OscView : public SpectrumView, public juce::SettableTooltipClient {
  public:
   OscView(const mmfx::ScopeTap& tap, std::function<double()> sampleRate, juce::Colour c);
   std::function<int()> carrier;
-  std::function<int()> fmLaw;  // Recursive v1.3: FM type in Synth mode
+  std::function<int()> fmLaw;
+  std::function<float()> alt;  // Recursive v1.4: the Algorithm knob's job on other waves (< 0 = unused)  // Recursive v1.3: FM type in Synth mode
   std::function<float()> pw, wtPos, shape;
   std::function<const mmfx::Wavetable*()> table;
   std::function<juce::String()> tableName;

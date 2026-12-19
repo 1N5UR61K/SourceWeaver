@@ -63,3 +63,6 @@
 - Recursive v1.3 (106c610) ported: `osc_shapes.h` (FM Stack/Bell/Duo = 15..17, `oscIsFm`, `fmLawFromKnob`), `warps_module.cpp`,
   `wrp_carrier` appended, `params::morphicTip`, metamorphActive keeps Algorithm for FM waves, OscView `fmLaw`, Algorithm
   relabel in ModulePage timer, Step Mod Random (`rndBtn`/`rndAlgo`). Skipped: sampler clock / TempoBox / Play button.
+- Recursive v1.4 (df278f6) ported: `osc_shapes.h` alt knob (`OscVoice::alt`, `oscHasAltKnob`, `pdTypeFromKnob`), warps `alt_`
+  smoother + Timbre fold crossfade, `params::carrierMenuOrder()` (wave combo linked by item id via `Control::aP`), per-wave
+  Algorithm labels/tips, OscView `alt`. Skipped: Play button colours, TempoBox steps (Recursive-only).

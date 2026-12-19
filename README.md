@@ -331,3 +331,8 @@ plugin test (`SourceweaverPluginTest <input folder> <output folder>`). `plugin/`
   middle Linear, right third Thru-Zero (the knob's name says which). Tips under the mouse now explain each wave.
 - **(Recursive v1.3) Step Mod Random:** a **Random** button with a menu (Free / Walk / Gates / Melodic) next to the
   Step Mod knobs fills the steps for you. Snap rounds them to 12 levels.
+- **(Recursive v1.4) Morphic's Algorithm knob in Synth mode** now has a job on more waves; its name shows which:
+  Square **Sub** (an octave-down square), Supersaw **Mix**, Fold **Symmetry**, Formant **Width**, Harmonics
+  **Odd / Even**, Chord **voicing** (Close, 1st / 2nd Inversion, Open), Phase Dist **PD Saw / Pulse / Reso**.
+  Timbre at 0% is now the pure wave (the fold fades in). The wave menu lists FM Stack, FM Bell and FM Duo right
+  under FM (old projects keep their wave).

@@ -1543,6 +1543,46 @@ int main (int argc, char** argv)
             setPlain ("wrp_algo", 0.3f);
             check (ok, "Morphic: FM Stack, FM Bell and FM Duo play with expo, linear and through-zero FM (peaks " + peaks + ")");
         }
+        // Recursive v1.4: in Synth the Algorithm knob has a job on more waves (Square = Sub, Harmonics = Odd / Even, ...),
+        // and the wave menu lists the FM family under FM (linked by id, not by position).
+        {
+            auto playPeakDiff = [&] (int carrier)
+            {
+                setPlain ("wrp_carrier", (float) carrier);
+                setPlain ("wrp_mode", 1.0f);
+                std::vector<float> a[2];
+                for (int k = 0; k < 2; ++k)
+                {
+                    setPlain ("wrp_algo", k == 0 ? 0.05f : 0.95f);
+                    eng.setPlaying (true);
+                    for (int b = 0; b < 40; ++b)
+                    {
+                        io.clear();
+                        proc.processBlock (io, midi);
+                        if (b >= 30) for (int i = 0; i < 512; ++i) a[k].push_back (io.getSample (0, i));
+                    }
+                    eng.setPlaying (false);
+                }
+                double rmsA = 0, rmsB = 0;
+                for (size_t i = 0; i < a[0].size(); ++i) { rmsA += a[0][i] * a[0][i]; rmsB += a[1][i] * a[1][i]; }
+                return std::abs (std::sqrt (rmsA) - std::sqrt (rmsB)) / juce::jmax (1.0e-6, std::sqrt (rmsA) + std::sqrt (rmsB));
+            };
+            const double sub = playPeakDiff (4), harm = playPeakDiff (11);
+            setPlain ("wrp_carrier", 4.0f);
+            setPlain ("wrp_mode", 2.0f);
+            setPlain ("wrp_algo", 0.3f);
+            se.showModulePageForTest (2, 0);
+            juce::ComboBox* waves = nullptr;
+            if (auto* page = se.getModulePageForTest())
+                for (auto* c : page->getChildren())
+                    if (auto* cb = dynamic_cast<juce::ComboBox*> (c); cb != nullptr && cb->getNumItems() == 18) waves = cb;
+            const bool order = waves != nullptr && waves->getItemId (8) == 16 && waves->getItemText (8) == "FM Stack"
+                               && waves->getSelectedId() == 5;   // Square (value 4) still selected by id
+            check (sub > 0.01 && harm > 0.01 && order,
+                   "Morphic: Algorithm changes Square (Sub) and Harmonics (Odd / Even) in Synth; the wave menu lists FM Stack under FM ("
+                       + juce::String (sub, 3) + ", " + juce::String (harm, 3) + ", menu "
+                       + (waves == nullptr ? juce::String ("none") : juce::String (waves->getItemId (8)) + " " + waves->getItemText (8) + " sel " + juce::String (waves->getSelectedId())) + ")");
+        }
         se.getRackForTest()->select (2);
         {
             // Lay the Modulation panel out again (the app's timer does this), then the switch shows on the picture.

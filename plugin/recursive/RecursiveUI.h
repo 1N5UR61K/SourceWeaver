@@ -133,6 +133,7 @@ private:
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> aS;
         std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> aC;
         std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> aB;
+        std::unique_ptr<juce::ParameterAttachment> aP;   // a menu linked by item id (Morphic's wave list)
     };
     int layout (int width, bool apply);
 
