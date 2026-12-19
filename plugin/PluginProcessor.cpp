@@ -32,6 +32,8 @@ SourceweaverProcessor::SourceweaverProcessor()
             auto* raw = apvts.getRawParameterValue (id);
             auto& u = unitRaw[(size_t) unit];
             u.raw[plain.toStdString()] = raw;
+            if (id.startsWith ("usr"))   // the user scales are shared: both Recursives read them
+                unitRaw[1].raw[id.toStdString()] = raw;
             const auto base = params::baseParamId (plain);
             const int t = params::typeOfParam (base);
             if (t < 0 || base.endsWith ("_on") || base.endsWith ("_mix")) continue;

@@ -21,6 +21,113 @@ const char* blurb (int moduleId)
         default: return "";
     }
 }
+
+// The notes of a user scale as a one-octave keyboard (C = the Pitch / Root note). Click a key to add or remove it.
+// Shared by every Morphic and Plangent (usr1_notes / usr2_notes, saved with the project). As in Recursive v1.2.
+class ScaleKeys : public juce::Component, private juce::Timer
+{
+public:
+    ScaleKeys (SourceweaverProcessor& p, int user, juce::Colour acc) : which (user), accentCol (acc)
+    {
+        param = dynamic_cast<juce::RangedAudioParameter*> (p.apvts.getParameter (user == 1 ? "usr1_notes" : "usr2_notes"));
+        from.setTextWhenNothingSelected ("Copy a scale...");
+        for (int i = 0; i < mmfx::Scales::kTable; ++i) from.addItem (mmfx::Scales::name (i), i + 1);
+        from.onChange = [this]
+        {
+            const int i = from.getSelectedId() - 1;
+            if (i < 0) return;
+            const auto d = mmfx::Scales::get (i);
+            int m = 0;
+            for (int k = 0; k < d.len; ++k) m |= 1 << d.deg[k];
+            setMask (m);
+            from.setSelectedId (0, juce::dontSendNotification);
+        };
+        from.setTooltip ("Start from one of the built-in scales, then change single notes.");
+        addAndMakeVisible (from);
+        clear.onClick = [this] { setMask (1); };
+        clear.setTooltip ("Keep only the root note.");
+        addAndMakeVisible (clear);
+        setLookAndFeel (&look);
+        setSize (372, 196);
+        startTimerHz (15);   // follows the other pages and project loads
+    }
+    ~ScaleKeys() override { setLookAndFeel (nullptr); }
+    int mask() const { return param != nullptr ? juce::roundToInt (param->convertFrom0to1 (param->getValue())) : 0; }
+    void setMask (int m)
+    {
+        if (param == nullptr) return;
+        param->beginChangeGesture();
+        param->setValueNotifyingHost (param->convertTo0to1 ((float) (m & 0xFFF)));
+        param->endChangeGesture();
+        repaint();
+    }
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (12);
+        auto bottom = r.removeFromBottom (26);
+        clear.setBounds (bottom.removeFromRight (80));
+        bottom.removeFromRight (8);
+        from.setBounds (bottom);
+    }
+    juce::Rectangle<float> keyArea() const { return getLocalBounds().reduced (12).withTrimmedTop (40).withTrimmedBottom (36).toFloat(); }
+    juce::Rectangle<float> keyRect (int k) const
+    {
+        const auto area = keyArea();
+        const float ww = area.getWidth() / 7.0f;
+        static const int white[] = { 0, -1, 1, -1, 2, 3, -1, 4, -1, 5, -1, 6 };
+        static const float black[] = { 0, 0.68f, 0, 1.72f, 0, 0, 3.66f, 0, 4.7f, 0, 5.74f, 0 };
+        if (white[k] >= 0) return { area.getX() + ww * (float) white[k], area.getY(), ww, area.getHeight() };
+        return { area.getX() + ww * black[k], area.getY(), ww * 0.6f, area.getHeight() * 0.6f };
+    }
+    int keyAt (juce::Point<float> pt) const
+    {
+        for (int k : { 1, 3, 6, 8, 10 }) if (keyRect (k).contains (pt)) return k;   // black keys sit on top
+        for (int k : { 0, 2, 4, 5, 7, 9, 11 }) if (keyRect (k).contains (pt)) return k;
+        return -1;
+    }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        const int k = keyAt (e.position);
+        if (k >= 0) setMask (mask() ^ (1 << k));
+    }
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (theme::panel);
+        g.setColour (theme::text);
+        g.setFont (juce::FontOptions (15.0f, juce::Font::bold));
+        g.drawText ("USER " + juce::String (which) + "  NOTES", 12, 8, getWidth() - 24, 18, juce::Justification::left);
+        g.setColour (theme::dim);
+        g.setFont (juce::FontOptions (11.5f));
+        g.drawText ("C = the Pitch / Root note. Lit keys are in the scale; click to change.", 12, 24, getWidth() - 24, 14,
+                    juce::Justification::left);
+        const int m = mask();
+        static const char* names[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+        auto drawKey = [&] (int k, bool isBlack)
+        {
+            auto r = keyRect (k).reduced (1.0f);
+            const bool on = (m >> k) & 1;
+            g.setColour (on ? accentCol : (isBlack ? theme::bg : theme::panel2.brighter (0.25f)));
+            g.fillRoundedRectangle (r, 3.0f);
+            g.setColour (on ? accentCol.brighter (0.5f) : theme::line);
+            g.drawRoundedRectangle (r, 3.0f, 1.0f);
+            g.setColour (on ? theme::bg : theme::dim);
+            g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+            g.drawText (names[k], r.removeFromBottom (18.0f), juce::Justification::centred);
+        };
+        for (int k : { 0, 2, 4, 5, 7, 9, 11 }) drawKey (k, false);
+        for (int k : { 1, 3, 6, 8, 10 }) drawKey (k, true);
+    }
+
+private:
+    void timerCallback() override { if (mask() != shown) { shown = mask(); repaint(); } }
+    int which;
+    juce::Colour accentCol;
+    juce::RangedAudioParameter* param = nullptr;
+    Look look;
+    juce::ComboBox from;
+    juce::TextButton clear { "Root only" };
+    int shown = -1;
+};
 } // namespace
 
 //==============================================================================
@@ -668,6 +775,21 @@ ModulePage::ModulePage (SourceweaverProcessor& p, int id, int u)
             });
         };
     }
+    if (ty == mmfx::MODULE_WARPS || ty == mmfx::MODULE_RINGS)
+    {
+        scaleNotes.setTooltip ("Pick the notes of this user scale (shared by every Morphic and Plangent in both Recursives).");
+        scaleNotes.setWantsKeyboardFocus (false);
+        scaleNotes.setMouseClickGrabsKeyboardFocus (false);
+        scaleNotes.onClick = [this]
+        {
+            const int sc = juce::roundToInt (proc.apvts.getRawParameterValue (params::unitId (unit,
+                               params::slotParamId (moduleId, type, type == mmfx::MODULE_WARPS ? "wrp_scale" : "rng_scale")))->load());
+            auto keys = std::make_unique<ScaleKeys> (proc, sc == mmfx::Scales::kUser2 ? 2 : 1, accent (type));
+            auto* top = getTopLevelComponent();
+            juce::CallOutBox::launchAsynchronously (std::move (keys), top->getLocalArea (this, scaleNotes.getBounds()), top);
+        };
+        addChildComponent (scaleNotes);
+    }
     if (ty == mmfx::MODULE_RINGS) detector = &chain.ringsAt[id].detector;
     if (ty == mmfx::MODULE_WARPS) detector = &chain.warpsAt[id].detector;
     if (detector != nullptr) lastHits = detector->hits.load();
@@ -685,6 +807,11 @@ void ModulePage::timerCallback()
     auto& apv = proc.apvts;
     auto val = [&apv, this] (const char* id)
     { return juce::roundToInt (apv.getRawParameterValue (params::unitId (unit, params::slotParamId (moduleId, type, id)))->load()); };
+    if (scaleCombo != nullptr)
+    {
+        const int sc = val (type == mmfx::MODULE_WARPS ? "wrp_scale" : "rng_scale");
+        if (sc != shownScale) { shownScale = sc; placeScaleNotes(); }
+    }
     auto dim = [this] (std::function<bool (const juce::String&)> active)
     {
         for (auto& c : controls)
@@ -826,7 +953,17 @@ int ModulePage::layout (int width, bool apply)
         {
             if (c->kind != params::Ctl::Choice) continue;
             const int x = pad + col * (cw + 8);
-            if (apply) { c->label->setBounds (x, y, cw, 16); c->combo->setBounds (x, y + 16, cw, 24); }
+            if (apply)
+            {
+                c->label->setBounds (x, y, cw, 16);
+                c->combo->setBounds (x, y + 16, cw, 24);
+                if (c->id == "wrp_scale" || c->id == "rng_scale") {
+                    scaleCombo = c->combo.get();
+                    scaleCell = c->combo->getBounds();
+                    shownScale = juce::roundToInt (proc.apvts.getRawParameterValue (params::unitId (unit, params::slotParamId (moduleId, type, c->id)))->load());
+                    placeScaleNotes();
+                }
+            }
             if (++col == perRow) { col = 0; y += 46; }
         }
         if (col != 0) y += 46;
@@ -874,6 +1011,16 @@ int ModulePage::layout (int width, bool apply)
     }
     y += ((i + perRow - 1) / perRow) * ch;
     return y + pad;
+}
+
+void ModulePage::placeScaleNotes()
+{
+    if (scaleCombo == nullptr) return;
+    const bool user = shownScale == mmfx::Scales::kUser1 || shownScale == mmfx::Scales::kUser2;
+    auto cell = scaleCell;
+    scaleNotes.setVisible (user);
+    if (user) scaleNotes.setBounds (cell.removeFromRight (62));
+    scaleCombo->setBounds (user ? cell.withTrimmedRight (6) : scaleCell);
 }
 
 int ModulePage::heightFor (int width) const { return const_cast<ModulePage*> (this)->layout (width, false); }

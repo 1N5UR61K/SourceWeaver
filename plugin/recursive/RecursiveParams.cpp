@@ -284,6 +284,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout params::createLayout() {
         }
   }
   pfx = {}; npfx = {}; spfx = {}; snpfx = {};
+  // Dec 2026 (Recursive v1.2): the notes of the two user scales (bit k = k semitones above the root),
+  // shared by every Morphic and Plangent in both Recursives. Edited with the keyboard next to the Scale menu.
+  p.push_back(std::make_unique<juce::AudioParameterInt>(juce::ParameterID { "usr1_notes", 1 }, "User Scale 1 Notes", 0, 4095,
+                                                        mmfx::Scales::kUser1Default));
+  p.push_back(std::make_unique<juce::AudioParameterInt>(juce::ParameterID { "usr2_notes", 1 }, "User Scale 2 Notes", 0, 4095,
+                                                        mmfx::Scales::kUser2Default));
   // Mod matrix (32 rows; v0.9 had 8). The target list is params::modDestinations() (append-only).
   {
     juce::StringArray dests { "None" };

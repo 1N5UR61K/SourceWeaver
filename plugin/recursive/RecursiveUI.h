@@ -154,6 +154,12 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
     float hitGlow = 0.0f;
     bool hitActive = false;
+    // User 1 / User 2 picked in the Scale menu: a "Notes" button beside it opens a keyboard of the scale's notes.
+    juce::TextButton scaleNotes { "Notes" };
+    juce::ComboBox* scaleCombo = nullptr;
+    juce::Rectangle<int> scaleCell;
+    int shownScale = -1;
+    void placeScaleNotes();
 };
 /** Recursive Mod in the void (under the rack): its 8 modulators move the knobs of both Recursives. It holds
     MOD PAGE and the mod matrix (handed to onExtraArea); the modulators show beside the module page. */

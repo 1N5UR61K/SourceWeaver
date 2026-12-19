@@ -1776,6 +1776,25 @@ int main (int argc, char** argv)
                 png.writeImageToStream (img, os);
             }
         }
+        // User scales (Recursive v1.2): User 1 / User 2 in any Scale menu play the notes picked on the keyboard.
+        {
+            setP ("usr1_notes", (float) 0x91);        // root, major third, fifth
+            setP ("r2_s1_wrp_scale", (float) mmfx::Scales::kUser1);
+            setP ("rng_scale", (float) mmfx::Scales::kUser2);
+            for (int b = 0; b < 2; ++b) { io.clear(); proc.processBlock (io, midi); }
+            const auto d = mmfx::Scales::get (proc.getChain (1).warpsAt[0].params.scale);
+            const bool notes = d.len == 3 && d.deg[0] == 0 && d.deg[1] == 4 && d.deg[2] == 7;
+            const bool minor = proc.getChain (0).rings.params.scale == mmfx::Scales::fromMask (mmfx::Scales::kUser2Default);
+            auto* page = se.getModulePageForTest();
+            if (page != nullptr) page->resized();
+            bool notesButton = false;
+            if (page != nullptr)
+                for (auto* c : page->getChildren())
+                    if (auto* tb = dynamic_cast<juce::TextButton*> (c); tb != nullptr && tb->getButtonText() == "Notes")
+                        notesButton = tb->isVisible();
+            check (notes && minor && notesButton && juce::String (mmfx::Scales::name (mmfx::Scales::kUser1)) == "User 1",
+                   "user scales: User 1 plays its picked notes (C E G) in Recursive 2's slot-1 Morphic, User 2 starts as Minor; Notes button on the page");
+        }
         // Saved with the project: both Recursives, Recursive Mod, each row's FX choice.
         const auto f = out.getChildFile ("two recursives.srcproj");
         proc.saveToFile (proc.projectToTree (f), f);
@@ -1786,7 +1805,8 @@ int main (int argc, char** argv)
                    && proc.apvts.getParameter ("r2_drv_on")->getValue() > 0.5f
                    && proc.wavetableName (1).contains ("WT") && proc.wavetableName (0).isEmpty()
                    && proc.getRecursiveType (1, 0) == mmfx::MODULE_WARPS && proc.getRecursiveType (0, 0) == mmfx::MODULE_DRIVE
-                   && proc.wavetableName (1, 0).contains ("WT"),
+                   && proc.wavetableName (1, 0).contains ("WT")
+                   && juce::roundToInt (proc.apvts.getRawParameterValue ("usr1_notes")->load()) == 0x91,
                "Recursive 2: saved with the project (both Recursives, Recursive Mod, the rows' FX, its own wavetables, the slot's Morphic)");
         se.showSecretMenuForTest (2);   // Recursive 1 away: Recursive 2 stays, alone
         check (! proc.isRecursiveOn (0) && proc.isRecursiveOn (1) && se.getRackForTest() == nullptr && se.getRack2ForTest() != nullptr

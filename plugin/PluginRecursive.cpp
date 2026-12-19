@@ -215,6 +215,15 @@ void SourceweaverProcessor::applyRecursiveParams (const UnitRaw& s, mmfx::Chain&
         return modded ? mod->value (raw) : raw->load();
     };
     auto getF = [&s, &value] (const char* id) { return value (s (id)); };
+    // A Scale menu entry -> the scale the engines use (User 1 / User 2 become their note masks).
+    auto scaleOf = [&s] (int listIndex)
+    {
+        using mmfx::Scales;
+        if (listIndex != Scales::kUser1 && listIndex != Scales::kUser2) return listIndex;
+        auto* raw = s (listIndex == Scales::kUser1 ? "usr1_notes" : "usr2_notes");
+        return Scales::fromMask (raw != nullptr ? juce::roundToInt (raw->load())
+                                                : (listIndex == Scales::kUser1 ? Scales::kUser1Default : Scales::kUser2Default));
+    };
     chain.inputGainDb = getF ("in_gain");
     chain.outputGainDb = getF ("out_gain");
     for (int m = 0; m < Chain::kSlots; ++m)
@@ -273,7 +282,7 @@ void SourceweaverProcessor::applyRecursiveParams (const UnitRaw& s, mmfx::Chain&
                 w.attackMs = F ("wrp_atk");
                 w.releaseMs = F ("wrp_rel");
                 w.noteMode = I ("wrp_notes");
-                w.scale = I ("wrp_scale");
+                w.scale = scaleOf (I ("wrp_scale"));
                 w.octaves = I ("wrp_range");
                 w.variation = F ("wrp_nvar");
                 w.trigThresholdDb = F ("wrp_tthr");
@@ -300,7 +309,7 @@ void SourceweaverProcessor::applyRecursiveParams (const UnitRaw& s, mmfx::Chain&
                 r.followMidi = B ("rng_midi");
                 r.trigger = I ("rng_trig");
                 r.noteMode = I ("rng_notes");
-                r.scale = I ("rng_scale");
+                r.scale = scaleOf (I ("rng_scale"));
                 r.octaves = I ("rng_range");
                 r.variation = F ("rng_nvar");
                 r.trigThresholdDb = F ("rng_tthr");

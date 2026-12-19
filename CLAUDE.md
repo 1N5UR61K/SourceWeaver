@@ -42,3 +42,21 @@
 - Ported Recursive f36bb73 (synced Rate knob `note` in ModPanel; MIDI notes play Morphic synth / strike Plangent without input).
 - The engine still supports quarter-step lengths (`setPatternQuarters`, `stepFraction`), but the UI only sets whole steps
   (owner dropped quarter steps, 17 Dec); not saved.
+
+## Any module in any slot + user scales (19 Dec 2026, from Recursive v1.1 d13b511 / v1.2 0f8b158)
+- `third_party/recursive/core/chain.*` = Recursive v1.1 (every slot owns one engine of each type; `driveAt[]`..`glitchAt[]`,
+  `setType`, latency = slowest type x 5 = 560 @ 48k). `common/trigger.h` = v1.2 (Scales 40 entries, User 1/2 = 38/39,
+  `fromMask`, `get` returns by value).
+- Param ids: slot k holding another type = `s<k+1>_<id>` (`params::slotParamId/baseParamId/typeOfParam`), Recursive 2 puts
+  `r2_` in front (`r2_s1_wrp_algo`). Added after the modulators; their mod targets appended at the END of `modDestinations()`
+  (unit 1 slots, then r2_). `sed_bpm/sed_sync`, `_on/_mix` are per unit/slot, never copied.
+- Processor: `recursiveTypes[unit][slot]`, `get/setRecursiveTypes`, `setRecursiveType`, `typesVersion`; state "types"/"types2"
+  (missing = 0..4). `UnitRaw::slot[sl][type]` maps plain id -> raw (built in the constructor), `applyRecursiveParams(..., types, mod)`
+  fills each slot's engine (old and new while swapping). Wavetables per unit and slot (`wtIndex`, `wavetableKey(unit, slot)`:
+  Morphic's own slot keeps "wavetablePath"/"wavetablePath2", others "_s<N>").
+- UI: `Card::showTypeMenu` (click the name), `Rack::setSlotType`; the Rack timer re-selects the slot when its type changes so
+  the page is rebuilt. `ModulePage(proc, slot, unit)` has `type`; controls keep plain ids in `Control::id`. ModPanel
+  `buildTargetMenu` groups by unit, Main / Module mix / slot by position, rebuilt on `typesVersion` or order changes.
+- User scales: global `usr1_notes` / `usr2_notes` (AudioParameterInt 0..4095, shared by both units: also put in unit 1's
+  `UnitRaw::raw`), resolved in `applyRecursiveParams` (`scaleOf`). `ScaleKeys` (RecursiveUI.cpp) in a CallOutBox from the
+  page's "Notes" button (`placeScaleNotes`). No undo (Sourceweaver has no undo for Recursive knobs).

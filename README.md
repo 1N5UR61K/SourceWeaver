@@ -316,3 +316,13 @@ plugin test (`SourceweaverPluginTest <input folder> <output folder>`). `plugin/`
   page's place.
 - **Recursive's latest fixes:** the modulators' synced Rate is the same knob as in Free, stepping through the note
   values; with MIDI Pitch on, MIDI notes play Morphic's synth and strike Plangent even with no audio coming in.
+
+## Update 9 (2026-12-19): any module in any slot, user scales (from Recursive v1.1 / v1.2)
+- **Any module in any slot:** click a module's name on a Recursive card (the small arrow) and pick another module
+  for that slot. You can have, say, two Morphics and no Erosion, or five Sedimentes in a row. Each copy has its own
+  knobs, its own wavetable (Morphic) and its own targets in the mod matrix (listed by chain position, e.g.
+  "1  Morphic"). Works in both Recursives; saved with the project. Old projects open unchanged.
+- **User scales:** every Scale menu (Morphic, Plangent) now ends with **User 1** and **User 2**. Pick one and a
+  **Notes** button appears beside the menu: click it for a one-octave keyboard, light the notes you want (C = the
+  Pitch / Root note), or start from "Copy a scale...". The two user scales are shared by every Morphic and Plangent
+  in both Recursives and are saved with the project. User 1 starts as Major, User 2 as Minor.
