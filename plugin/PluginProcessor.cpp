@@ -19,13 +19,24 @@ SourceweaverProcessor::SourceweaverProcessor()
     const auto order = mmfx::Chain::defaultOrder();
     for (auto& o : recursiveOrder)
         for (int i = 0; i < mmfx::Chain::kSlots; ++i) o[(size_t) i].store (order[(size_t) i]);
-    // Each Recursive's knobs by their plain IDs ("r2_drv_drive" is Recursive 2's "drv_drive").
+    for (auto& t : recursiveTypes)
+        for (int i = 0; i < mmfx::Chain::kSlots; ++i) t[(size_t) i].store (i);
+    // Each Recursive's knobs by their plain IDs ("r2_drv_drive" is Recursive 2's "drv_drive"), and every
+    // slot's knobs per module type ("s1_wrp_algo" = slot 1's Morphic "wrp_algo"; Morphic's own slot: "wrp_algo").
     for (auto* prm : getParameters())
         if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (prm))
         {
             const auto id = r->getParameterID();
             const int unit = id.startsWith ("r2_") ? 1 : 0;
-            unitRaw[(size_t) unit].raw[(unit == 1 ? id.substring (3) : id).toStdString()] = apvts.getRawParameterValue (id);
+            const auto plain = unit == 1 ? id.substring (3) : id;
+            auto* raw = apvts.getRawParameterValue (id);
+            auto& u = unitRaw[(size_t) unit];
+            u.raw[plain.toStdString()] = raw;
+            const auto base = params::baseParamId (plain);
+            const int t = params::typeOfParam (base);
+            if (t < 0 || base.endsWith ("_on") || base.endsWith ("_mix")) continue;
+            for (int sl = 0; sl < mmfx::Chain::kSlots; ++sl)
+                if (params::slotParamId (sl, t, base) == plain) u.slot[(size_t) sl][(size_t) t][base.toStdString()] = raw;
         }
     formats.registerBasicFormats();
     loadPreferences();

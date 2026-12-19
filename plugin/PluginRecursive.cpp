@@ -65,6 +65,39 @@ void SourceweaverProcessor::setRecursiveOrder (const std::array<int, Chain::kSlo
     sendChangeMessage();
 }
 
+std::array<int, Chain::kSlots> SourceweaverProcessor::getRecursiveTypes (int unit) const
+{
+    std::array<int, Chain::kSlots> t {};
+    const auto& ty = recursiveTypes[(size_t) juce::jlimit (0, kUnits - 1, unit)];
+    for (int i = 0; i < Chain::kSlots; ++i) t[(size_t) i] = ty[(size_t) i].load();
+    return t;
+}
+
+int SourceweaverProcessor::getRecursiveType (int unit, int slot) const
+{
+    return recursiveTypes[(size_t) juce::jlimit (0, kUnits - 1, unit)][(size_t) juce::jlimit (0, Chain::kSlots - 1, slot)].load();
+}
+
+void SourceweaverProcessor::setRecursiveTypes (const std::array<int, Chain::kSlots>& types, int unit)
+{
+    if (! juce::isPositiveAndBelow (unit, kUnits)) return;
+    bool changed = false;
+    for (int i = 0; i < Chain::kSlots; ++i)
+    {
+        const int t = juce::jlimit (0, (int) mmfx::MODULE_COUNT - 1, types[(size_t) i]);
+        changed = changed || recursiveTypes[(size_t) unit][(size_t) i].exchange (t) != t;
+    }
+    if (changed) { ++typesVersion; sendChangeMessage(); }
+}
+
+void SourceweaverProcessor::setRecursiveType (int unit, int slot, int type)
+{
+    if (! juce::isPositiveAndBelow (slot, Chain::kSlots)) return;
+    auto t = getRecursiveTypes (unit);
+    t[(size_t) slot] = type;
+    setRecursiveTypes (t, unit);
+}
+
 void SourceweaverProcessor::resetRecursiveUnit (int unit)
 {
     for (auto* p : getParameters())
@@ -73,6 +106,7 @@ void SourceweaverProcessor::resetRecursiveUnit (int unit)
                 && ! r->getParameterID().startsWith ("mod") && ! r->getParameterID().startsWith ("mm"))
                 r->setValueNotifyingHost (r->getDefaultValue());
     setRecursiveOrder (Chain::defaultOrder(), unit);
+    setRecursiveTypes (Chain::defaultTypes(), unit);
 }
 
 void SourceweaverProcessor::resetRecursive()
@@ -80,10 +114,13 @@ void SourceweaverProcessor::resetRecursive()
     for (auto* p : getParameters())
         if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
             r->setValueNotifyingHost (r->getDefaultValue());
-    for (int u = 0; u < kUnits; ++u) setRecursiveOrder (Chain::defaultOrder(), u);
+    for (int u = 0; u < kUnits; ++u)
+    {
+        setRecursiveOrder (Chain::defaultOrder(), u);
+        setRecursiveTypes (Chain::defaultTypes(), u);
+        for (int sl = 0; sl < Chain::kSlots; ++sl) apvts.state.removeProperty (wavetableKey (u, sl), nullptr);
+    }
     apvts.state.removeChild (apvts.state.getChildWithName ("MODDATA"), nullptr);
-    apvts.state.removeProperty ("wavetablePath", nullptr);
-    apvts.state.removeProperty ("wavetablePath2", nullptr);
     modStateLoaded();
     loadWavetableFromState();
 }
@@ -99,6 +136,9 @@ juce::ValueTree SourceweaverProcessor::recursiveToTree() const
         juce::StringArray o;
         for (int v : getRecursiveOrder (u)) o.add (juce::String (v));
         t.setProperty (u == 0 ? "order" : "order2", o.joinIntoString (","), nullptr);
+        juce::StringArray ty;
+        for (int v : getRecursiveTypes (u)) ty.add (juce::String (v));
+        t.setProperty (u == 0 ? "types" : "types2", ty.joinIntoString (","), nullptr);
     }
     t.appendChild (const_cast<juce::AudioProcessorValueTreeState&> (apvts).copyState(), nullptr);
     return t;
@@ -141,6 +181,13 @@ void SourceweaverProcessor::loadRecursive (const juce::ValueTree& t)
             for (int i = 0; i < Chain::kSlots; ++i) order[(size_t) i] = o[i].getIntValue();
             setRecursiveOrder (order, u);
         }
+        // Which module each slot holds (projects from before: every slot its own, 0 1 2 3 4).
+        juce::StringArray ty;
+        ty.addTokens (t.getProperty (u == 0 ? "types" : "types2", "0,1,2,3,4").toString(), ",", "");
+        auto types = Chain::defaultTypes();
+        if (ty.size() == Chain::kSlots)
+            for (int i = 0; i < Chain::kSlots; ++i) types[(size_t) i] = juce::jlimit (0, (int) mmfx::MODULE_COUNT - 1, ty[i].getIntValue());
+        setRecursiveTypes (types, u);
     }
     setRecursiveOn ((bool) t.getProperty ("on", false), 0);
     setRecursiveOn ((bool) t.getProperty ("on2", false), 1);
@@ -157,16 +204,17 @@ void SourceweaverProcessor::loadRecursive (const juce::ValueTree& t)
 //==============================================================================
 void SourceweaverProcessor::applyRecursiveParams (const UnitRaw& s, mmfx::Chain& chain,
                                                   const std::array<int, Chain::kSlots>& order,
+                                                  const std::array<int, Chain::kSlots>& types,
                                                   const recursive::Modulation* mod) noexcept
 {
     // Knob values with the mod matrix applied (only float knobs can be targets).
     const bool modded = mod != nullptr && mod->active();
-    auto getF = [&s, mod, modded] (const char* id)
+    auto value = [mod, modded] (std::atomic<float>* raw)
     {
-        auto* raw = s (id);
         if (raw == nullptr) return 0.0f;
         return modded ? mod->value (raw) : raw->load();
     };
+    auto getF = [&s, &value] (const char* id) { return value (s (id)); };
     chain.inputGainDb = getF ("in_gain");
     chain.outputGainDb = getF ("out_gain");
     for (int m = 0; m < Chain::kSlots; ++m)
@@ -176,87 +224,122 @@ void SourceweaverProcessor::applyRecursiveParams (const UnitRaw& s, mmfx::Chain&
         chain.slot[m].enabled = getB (s, on[m]);
         chain.slot[m].mix = getF (mix[m]);
     }
-    auto& d = chain.drive.params;
-    d.algo = getI (s, "drv_algo");
-    d.driveDb = getF ("drv_drive");
-    d.character = getF ("drv_char");
-    d.tone = getF ("drv_tone");
-    d.outputDb = getF ("drv_out");
-    d.envAmount = getF ("drv_env");
-    d.envThresholdDb = getF ("drv_thresh");
-    d.envReleaseMs = getF ("drv_release");
-
-    auto& f = chain.filter.params;
-    f.model = getI (s, "flt_model");
-    f.mode = getI (s, "flt_mode");
-    f.cutoffHz = getF ("flt_cutoff");
-    f.resonance = getF ("flt_res");
-    f.drive = getF ("flt_drive");
-    f.envAmount = getF ("flt_env");
-    f.envThresholdDb = getF ("flt_thresh");
-    f.envReleaseMs = getF ("flt_release");
-
-    auto& w = chain.warps.params;
-    w.carrier = getI (s, "wrp_carrier");
-    w.algorithm = getF ("wrp_algo");
-    w.timbre = getF ("wrp_timbre");
-    w.pitch = getF ("wrp_pitch");
-    w.inputDrive = getF ("wrp_level");
-    w.carrierDrive = getF ("wrp_sclevel");
-    w.followMidi = getB (s, "wrp_midi");
-    w.mode = getI (s, "wrp_mode");
-    w.attackMs = getF ("wrp_atk");
-    w.releaseMs = getF ("wrp_rel");
-    w.noteMode = getI (s, "wrp_notes");
-    w.scale = getI (s, "wrp_scale");
-    w.octaves = getI (s, "wrp_range");
-    w.variation = getF ("wrp_nvar");
-    w.trigThresholdDb = getF ("wrp_tthr");
-    w.trigSensitivity = getF ("wrp_tsens");
-    w.trigHoldMs = getF ("wrp_thold");
-    w.pulseWidth = getF ("wrp_pw");
-    w.shape = getF ("wrp_shape");
-    w.wtPos = getF ("wrp_wtpos");
-
-    auto& r = chain.rings.params;
-    r.model = getI (s, "rng_model");
-    const int polys[] = { 1, 2, 4 };
-    r.polyphony = polys[juce::jlimit (0, 2, getI (s, "rng_poly"))];
-    r.exciter = getI (s, "rng_exciter");
-    r.structure = getF ("rng_struct");
-    r.brightness = getF ("rng_bright");
-    r.damping = getF ("rng_damp");
-    r.position = getF ("rng_pos");
-    r.pitch = getF ("rng_pitch");
-    r.inputGain = getF ("rng_in");
-    r.followMidi = getB (s, "rng_midi");
-    r.trigger = getI (s, "rng_trig");
-    r.noteMode = getI (s, "rng_notes");
-    r.scale = getI (s, "rng_scale");
-    r.octaves = getI (s, "rng_range");
-    r.variation = getF ("rng_nvar");
-    r.trigThresholdDb = getF ("rng_tthr");
-    r.trigSensitivity = getF ("rng_tsens");
-    r.trigHoldMs = getF ("rng_thold");
-
-    auto& g = chain.glitch.params;
-    g.style = getI (s, "sed_style");
-    const int subs[] = { 6, 8, 12, 16, 24, 32 };
-    g.subdivision = subs[juce::jlimit (0, 5, getI (s, "sed_subdiv"))];
-    g.maxPhraseBars = getI (s, "sed_phrase");
-    g.maxRepeats = getI (s, "sed_repeats");
-    g.stutterChance = getF ("sed_stutter");
-    g.stutterArea = getF ("sed_area");
-    g.straight = getF ("sed_straight");
-    g.rollSpeed = getF ("sed_speed");
-    g.activity = getF ("sed_activity");
-    g.gate = std::max (0.05f, getF ("sed_gate"));
-    g.fadeMs = getF ("sed_fade");
-    g.ampVar = getF ("sed_ampvar");
-    g.panSpread = getF ("sed_pan");
-    g.pitch = getF ("sed_pitch");
-    g.crush = getF ("sed_crush");
-    g.comb = getF ("sed_comb");
+    // Every slot's module (any type in any slot, Recursive v1.1), from that slot's own knobs. While a slot
+    // swaps type, both the old and the new engine get their settings.
+    auto fill = [&] (int sl, int type)
+    {
+        auto F = [&] (const char* id) { return value (s.at (sl, type, id)); };
+        auto I = [&] (const char* id) { auto* raw = s.at (sl, type, id); return raw != nullptr ? juce::roundToInt (raw->load()) : 0; };
+        auto B = [&] (const char* id) { auto* raw = s.at (sl, type, id); return raw != nullptr && raw->load() > 0.5f; };
+        switch (type)
+        {
+            case mmfx::MODULE_DRIVE:
+            {
+                auto& d = chain.driveAt[sl].params;
+                d.algo = I ("drv_algo");
+                d.driveDb = F ("drv_drive");
+                d.character = F ("drv_char");
+                d.tone = F ("drv_tone");
+                d.outputDb = F ("drv_out");
+                d.envAmount = F ("drv_env");
+                d.envThresholdDb = F ("drv_thresh");
+                d.envReleaseMs = F ("drv_release");
+                break;
+            }
+            case mmfx::MODULE_FILTER:
+            {
+                auto& f = chain.filterAt[sl].params;
+                f.model = I ("flt_model");
+                f.mode = I ("flt_mode");
+                f.cutoffHz = F ("flt_cutoff");
+                f.resonance = F ("flt_res");
+                f.drive = F ("flt_drive");
+                f.envAmount = F ("flt_env");
+                f.envThresholdDb = F ("flt_thresh");
+                f.envReleaseMs = F ("flt_release");
+                break;
+            }
+            case mmfx::MODULE_WARPS:
+            {
+                auto& w = chain.warpsAt[sl].params;
+                w.carrier = I ("wrp_carrier");
+                w.algorithm = F ("wrp_algo");
+                w.timbre = F ("wrp_timbre");
+                w.pitch = F ("wrp_pitch");
+                w.inputDrive = F ("wrp_level");
+                w.carrierDrive = F ("wrp_sclevel");
+                w.followMidi = B ("wrp_midi");
+                w.mode = I ("wrp_mode");
+                w.attackMs = F ("wrp_atk");
+                w.releaseMs = F ("wrp_rel");
+                w.noteMode = I ("wrp_notes");
+                w.scale = I ("wrp_scale");
+                w.octaves = I ("wrp_range");
+                w.variation = F ("wrp_nvar");
+                w.trigThresholdDb = F ("wrp_tthr");
+                w.trigSensitivity = F ("wrp_tsens");
+                w.trigHoldMs = F ("wrp_thold");
+                w.pulseWidth = F ("wrp_pw");
+                w.shape = F ("wrp_shape");
+                w.wtPos = F ("wrp_wtpos");
+                break;
+            }
+            case mmfx::MODULE_RINGS:
+            {
+                auto& r = chain.ringsAt[sl].params;
+                r.model = I ("rng_model");
+                const int polys[] = { 1, 2, 4 };
+                r.polyphony = polys[juce::jlimit (0, 2, I ("rng_poly"))];
+                r.exciter = I ("rng_exciter");
+                r.structure = F ("rng_struct");
+                r.brightness = F ("rng_bright");
+                r.damping = F ("rng_damp");
+                r.position = F ("rng_pos");
+                r.pitch = F ("rng_pitch");
+                r.inputGain = F ("rng_in");
+                r.followMidi = B ("rng_midi");
+                r.trigger = I ("rng_trig");
+                r.noteMode = I ("rng_notes");
+                r.scale = I ("rng_scale");
+                r.octaves = I ("rng_range");
+                r.variation = F ("rng_nvar");
+                r.trigThresholdDb = F ("rng_tthr");
+                r.trigSensitivity = F ("rng_tsens");
+                r.trigHoldMs = F ("rng_thold");
+                break;
+            }
+            case mmfx::MODULE_GLITCH:
+            {
+                auto& g = chain.glitchAt[sl].params;
+                g.style = I ("sed_style");
+                const int subs[] = { 6, 8, 12, 16, 24, 32 };
+                g.subdivision = subs[juce::jlimit (0, 5, I ("sed_subdiv"))];
+                g.maxPhraseBars = I ("sed_phrase");
+                g.maxRepeats = I ("sed_repeats");
+                g.stutterChance = F ("sed_stutter");
+                g.stutterArea = F ("sed_area");
+                g.straight = F ("sed_straight");
+                g.rollSpeed = F ("sed_speed");
+                g.activity = F ("sed_activity");
+                g.gate = std::max (0.05f, F ("sed_gate"));
+                g.fadeMs = F ("sed_fade");
+                g.ampVar = F ("sed_ampvar");
+                g.panSpread = F ("sed_pan");
+                g.pitch = F ("sed_pitch");
+                g.crush = F ("sed_crush");
+                g.comb = F ("sed_comb");
+                break;
+            }
+            default: break;
+        }
+    };
+    for (int sl = 0; sl < Chain::kSlots; ++sl)
+    {
+        const int want = types[(size_t) sl], playing = chain.type (sl);
+        fill (sl, want);
+        if (playing != want) fill (sl, playing);
+        chain.setType (sl, want);
+    }
     chain.setOrder (order);
 }
 
@@ -266,7 +349,7 @@ void SourceweaverProcessor::pullRecursiveParams() noexcept
     for (int u = 0; u < kUnits; ++u)
     {
         const auto& raw = unitRaw[(size_t) u];
-        applyRecursiveParams (raw, chains[(size_t) u], getRecursiveOrder (u), mod);
+        applyRecursiveParams (raw, chains[(size_t) u], getRecursiveOrder (u), getRecursiveTypes (u), mod);
         fxFreeBpm[(size_t) u] = getRawF (raw, "sed_bpm");
         fxForceFree[(size_t) u] = getI (raw, "sed_sync") == 1;
     }
@@ -509,23 +592,26 @@ void SourceweaverProcessor::modStateLoaded()
 //==============================================================================
 // Morphic's wavetable (message thread)
 //==============================================================================
-void SourceweaverProcessor::installWavetable (std::unique_ptr<mmfx::Wavetable> w, const juce::String& path, const juce::String& name, int unit)
+void SourceweaverProcessor::installWavetable (std::unique_ptr<mmfx::Wavetable> w, const juce::String& path, const juce::String& name, int unit, int slot)
 {
-    // Each Recursive's Morphic has its own wavetable ("wavetablePath" / "wavetablePath2" in the state).
+    // Every Morphic has its own wavetable: per Recursive and per slot ("wavetablePath" / "wavetablePath2"
+    // for Morphic's own slot, "wavetablePath_s1" etc. for a Morphic in another slot).
     unit = juce::jlimit (0, kUnits - 1, unit);
-    auto& c = chains[(size_t) unit];
-    c.warps.wavetable.store (w.get());
+    slot = juce::jlimit (0, Chain::kSlots - 1, slot);
+    auto& wm = chains[(size_t) unit].warpsAt[slot];
+    wm.wavetable.store (w.get());
     // Wait until the audio thread is not reading the old one, then free it.
-    for (int i = 0; i < 20000 && c.warps.wavetableBusy.load(); ++i) std::this_thread::yield();
-    wtOwned[(size_t) unit] = std::move (w);
-    wtPath[(size_t) unit] = path;
-    wtName[(size_t) unit] = name;
-    const juce::Identifier key (wavetableKey (unit));
+    for (int i = 0; i < 20000 && wm.wavetableBusy.load(); ++i) std::this_thread::yield();
+    const auto k = wtIndex (unit, slot);
+    wtOwned[k] = std::move (w);
+    wtPath[k] = path;
+    wtName[k] = name;
+    const juce::Identifier key (wavetableKey (unit, slot));
     if (path.isEmpty()) apvts.state.removeProperty (key, nullptr);
     else apvts.state.setProperty (key, path, nullptr);
 }
 
-bool SourceweaverProcessor::loadWavetable (const juce::File& f, juce::String& error, int unit)
+bool SourceweaverProcessor::loadWavetable (const juce::File& f, juce::String& error, int unit, int slot)
 {
     juce::AudioFormatManager fm;
     fm.registerBasicFormats();
@@ -538,11 +624,11 @@ bool SourceweaverProcessor::loadWavetable (const juce::File& f, juce::String& er
     std::vector<float> mono ((size_t) frames, 0.0f);
     for (int c = 0; c < buf.getNumChannels(); ++c)
         for (int i = 0; i < frames; ++i) mono[(size_t) i] += buf.getSample (c, i) / (float) buf.getNumChannels();
-    installWavetable (mmfx::Wavetable::fromFile (mono.data(), frames), f.getFullPathName(), f.getFileNameWithoutExtension(), unit);
+    installWavetable (mmfx::Wavetable::fromFile (mono.data(), frames), f.getFullPathName(), f.getFileNameWithoutExtension(), unit, slot);
     return true;
 }
 
-bool SourceweaverProcessor::wavetableFromRow (int row, juce::String& error, int unit)
+bool SourceweaverProcessor::wavetableFromRow (int row, juce::String& error, int unit, int slot)
 {
     const auto* s = engine.getSample (row);
     if (s == nullptr || s->numFrames < 64) { error = "That row has no sound to make a wavetable from."; return false; }
@@ -566,23 +652,25 @@ bool SourceweaverProcessor::wavetableFromRow (int row, juce::String& error, int 
         std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (stream.get(), 44100.0, 1, 24, {}, 0));
         if (w != nullptr) { stream.release(); w->writeFromAudioSampleBuffer (out, 0, out.getNumSamples()); }
     }
-    installWavetable (std::move (wt), file.existsAsFile() ? file.getFullPathName() : juce::String(), name, unit);
+    installWavetable (std::move (wt), file.existsAsFile() ? file.getFullPathName() : juce::String(), name, unit, slot);
     return true;
 }
 
 void SourceweaverProcessor::loadWavetableFromState()
 {
     for (int unit = 0; unit < kUnits; ++unit)
-    {
-        const juce::String path = apvts.state.getProperty (wavetableKey (unit)).toString();
-        if (path == wtPath[(size_t) unit]) continue;
-        if (path.isEmpty()) { installWavetable (nullptr, {}, {}, unit); continue; }
-        juce::String err;
-        juce::File f (path);
-        if (! f.existsAsFile() || ! loadWavetable (f, err, unit))
+        for (int slot = 0; slot < Chain::kSlots; ++slot)
         {
-            wtPath[(size_t) unit] = path;
-            wtName[(size_t) unit] = "missing: " + f.getFileName();
+            const auto k = wtIndex (unit, slot);
+            const juce::String path = apvts.state.getProperty (wavetableKey (unit, slot)).toString();
+            if (path == wtPath[k]) continue;
+            if (path.isEmpty()) { installWavetable (nullptr, {}, {}, unit, slot); continue; }
+            juce::String err;
+            juce::File f (path);
+            if (! f.existsAsFile() || ! loadWavetable (f, err, unit, slot))
+            {
+                wtPath[k] = path;
+                wtName[k] = "missing: " + f.getFileName();
+            }
         }
-    }
 }

@@ -447,9 +447,10 @@ juce::String SourceweaverProcessor::renderPattern (int pattern, const ExportOpti
             if (! recursiveOn[(size_t) u].load()) continue;
             auto& c = fx[(size_t) u];
             c = std::make_unique<mmfx::Chain>();
-            applyRecursiveParams (unitRaw[(size_t) u], *c, getRecursiveOrder (u));
+            applyRecursiveParams (unitRaw[(size_t) u], *c, getRecursiveOrder (u), getRecursiveTypes (u));
             c->prepare (opt.sampleRate, block);
-            c->warps.wavetable.store (wtOwned[(size_t) u].get());   // this Morphic's wavetable (it stays put while we render)
+            for (int sl = 0; sl < mmfx::Chain::kSlots; ++sl)   // each Morphic's wavetable (it stays put while we render)
+                c->warpsAt[sl].wavetable.store (wtOwned[wtIndex (u, sl)].get());
             fxLatency = c->latency();
             std::vector<float> z ((size_t) block, 0.0f), z2 ((size_t) block, 0.0f);
             c->process (z.data(), z2.data(), block, {});   // settles the module order before the first note
@@ -540,7 +541,7 @@ juce::String SourceweaverProcessor::renderPattern (int pattern, const ExportOpti
                 for (int u = 0; u < kUnits; ++u)
                     if (fx[(size_t) u] != nullptr)
                     {
-                        if (modding) applyRecursiveParams (unitRaw[(size_t) u], *fx[(size_t) u], getRecursiveOrder (u), fxMod.get());
+                        if (modding) applyRecursiveParams (unitRaw[(size_t) u], *fx[(size_t) u], getRecursiveOrder (u), getRecursiveTypes (u), fxMod.get());
                         fx[(size_t) u]->process (bl[u] + o, br[u] + o, len, c);
                     }
             }

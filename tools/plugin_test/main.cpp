@@ -1733,6 +1733,49 @@ int main (int argc, char** argv)
                        && proc.getChain (1).warps.wavetable.load() != nullptr && proc.getChain (0).warps.wavetable.load() == nullptr,
                    "Recursive 2: its Morphic gets its own wavetable (" + proc.wavetableName (1) + "), Recursive 1's stays as it was");
         }
+        // Any module in any slot (Recursive v1.1): Recursive 2's first slot (Erosion's) holds a Morphic with its own knobs.
+        {
+            const int lat0 = proc.getLatencySamples();
+            proc.setRecursiveType (1, 0, mmfx::MODULE_WARPS);
+            setP ("r2_s1_wrp_algo", 0.9f);
+            setP ("r2_drv_on", 1.0f);
+            juce::String err;
+            const bool wt = proc.wavetableFromRow (0, err, 1, 0);
+            bool finite = true;
+            for (int b = 0; b < 40; ++b)
+            {
+                io.clear();
+                proc.processBlock (io, midi);
+                for (int ch = 0; ch < 2; ++ch)
+                    for (int i = 0; i < 512; ++i) finite = finite && std::isfinite (io.getSample (ch, i));
+            }
+            auto& c1 = proc.getChain (1);
+            check (c1.type (0) == mmfx::MODULE_WARPS && std::abs (c1.warpsAt[0].params.algorithm - 0.9f) < 1.0e-3f
+                       && std::abs (c1.warps.params.algorithm - 0.9f) > 0.1f && proc.getChain (0).type (0) == mmfx::MODULE_DRIVE
+                       && wt && c1.warpsAt[0].wavetable.load() != nullptr && proc.wavetableName (1, 0).contains ("WT")
+                       && finite && proc.getLatencySamples() == lat0 && lat0 == c1.latency(),
+                   "any module in any slot: Recursive 2's slot 1 plays a Morphic with its own knobs and wavetable (latency stays "
+                       + juce::String (lat0) + ")");
+            const auto& d2 = params::modDestinations();
+            const bool inList = std::find (d2.begin(), d2.end(), juce::String ("r2_s1_wrp_algo")) != d2.end()
+                                && std::find (d2.begin(), d2.end(), juce::String ("s3_drv_drive")) != d2.end();
+            se.getRack2ForTest()->select (0);
+            auto* page = se.getModulePageForTest();
+            bool pageIds = false;
+            if (page != nullptr)
+                for (auto* c : page->getChildren())
+                    pageIds = pageIds || c->getComponentID() == "r2_s1_wrp_algo";
+            check (inList && page != nullptr && page->getType() == mmfx::MODULE_WARPS && pageIds,
+                   "any module in any slot: the slot's page shows Morphic's knobs (its own copies), and the matrix can target them");
+            {
+                auto img = ed->createComponentSnapshot (ed->getLocalBounds());
+                juce::PNGImageFormat png;
+                auto pf = out.getChildFile ("window_slot_types.png");
+                pf.deleteFile();
+                juce::FileOutputStream os (pf);
+                png.writeImageToStream (img, os);
+            }
+        }
         // Saved with the project: both Recursives, Recursive Mod, each row's FX choice.
         const auto f = out.getChildFile ("two recursives.srcproj");
         proc.saveToFile (proc.projectToTree (f), f);
@@ -1741,8 +1784,10 @@ int main (int argc, char** argv)
         proc.loadFile (f);
         check (fresh && proc.isRecursiveOn (0) && proc.isRecursiveOn (1) && proc.isModOn() && eng.getSlotSettings (0).fxRoute == src::fxRoute2
                    && proc.apvts.getParameter ("r2_drv_on")->getValue() > 0.5f
-                   && proc.wavetableName (1).contains ("WT") && proc.wavetableName (0).isEmpty(),
-               "Recursive 2: saved with the project (both Recursives, Recursive Mod, the rows' FX, its own wavetable)");
+                   && proc.wavetableName (1).contains ("WT") && proc.wavetableName (0).isEmpty()
+                   && proc.getRecursiveType (1, 0) == mmfx::MODULE_WARPS && proc.getRecursiveType (0, 0) == mmfx::MODULE_DRIVE
+                   && proc.wavetableName (1, 0).contains ("WT"),
+               "Recursive 2: saved with the project (both Recursives, Recursive Mod, the rows' FX, its own wavetables, the slot's Morphic)");
         se.showSecretMenuForTest (2);   // Recursive 1 away: Recursive 2 stays, alone
         check (! proc.isRecursiveOn (0) && proc.isRecursiveOn (1) && se.getRackForTest() == nullptr && se.getRack2ForTest() != nullptr
                    && se.getModCardForTest() != nullptr,

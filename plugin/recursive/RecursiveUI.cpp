@@ -220,13 +220,11 @@ void Look::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, floa
 Card::Card (Rack& r, SourceweaverProcessor& p, int id) : moduleId (id), rack (r)
 {
     const juce::String pre = params::unitPrefix (r.getUnit()) + params::slotPrefix (id);
-    power.setColour (juce::ToggleButton::tickColourId, accent (id));
     power.setTooltip ("On / off");
     addAndMakeVisible (power);
     aPower = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, pre + "_on", power);
 
     mix.setSliderStyle (juce::Slider::LinearBar);
-    mix.setColour (juce::Slider::trackColourId, accent (id).withAlpha (0.55f));
     mix.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
     mix.setColour (juce::Slider::textBoxTextColourId, theme::text);
     mix.setTooltip ("Dry / wet. Right-click to modulate it.");
@@ -243,12 +241,45 @@ Card::Card (Rack& r, SourceweaverProcessor& p, int id) : moduleId (id), rack (r)
     for (auto* b : { &up, &down }) addAndMakeVisible (*b);
     for (juce::Component* c : { (juce::Component*) &power, (juce::Component*) &mix, (juce::Component*) &up, (juce::Component*) &down })
         c->setWantsKeyboardFocus (false), c->setMouseClickGrabsKeyboardFocus (false);
+    typeChanged();
+}
+
+int Card::type() const { return rack.getProcessor().getRecursiveType (rack.getUnit(), moduleId); }
+
+void Card::typeChanged()
+{
+    shownType = type();
+    power.setColour (juce::ToggleButton::tickColourId, accent (shownType));
+    mix.setColour (juce::Slider::trackColourId, accent (shownType).withAlpha (0.55f));
+    repaint();
+}
+
+juce::Rectangle<int> Card::nameArea() const
+{
+    const bool compact = getHeight() < 80;
+    const juce::String name = juce::String (Chain::moduleName (juce::jmax (0, shownType))).toUpperCase();
+    const int w = juce::GlyphArrangement::getStringWidthInt (juce::FontOptions (compact ? 14.0f : 16.0f, juce::Font::bold), name) + 18;
+    return compact ? juce::Rectangle<int> (52, 4, w, 20) : juce::Rectangle<int> (12, 25, w, 20);
+}
+
+void Card::showTypeMenu()
+{
+    juce::PopupMenu m;
+    m.addSectionHeader ("Module in this slot");
+    for (int t = 0; t < mmfx::MODULE_COUNT; ++t) m.addItem (t + 1, Chain::moduleName (t), true, t == type());
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withTargetScreenArea (localAreaToGlobal (nameArea())),
+                     [safe = juce::Component::SafePointer<Card> (this)] (int r)
+    {
+        if (safe == nullptr || r <= 0) return;
+        safe->rack.setSlotType (safe->moduleId, r - 1);
+    });
 }
 
 void Card::paint (juce::Graphics& g)
 {
     const auto r = getLocalBounds().toFloat().reduced (1.0f);
-    const auto col = accent (moduleId);
+    const int t = juce::jmax (0, shownType);
+    const auto col = accent (t);
     g.setColour ((selected ? theme::panel2 : theme::panel).withAlpha (0.92f));
     g.fillRoundedRectangle (r, 6.0f);
     g.setColour (selected ? theme::brass : theme::brassDark.withAlpha (0.6f));
@@ -264,12 +295,18 @@ void Card::paint (juce::Graphics& g)
     g.setColour (theme::brass.withAlpha (0.8f));
     g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
     g.drawText (numerals[juce::jlimit (0, 4, position)], 12, compact ? 6 : 8, 26, 16, juce::Justification::left);
-    theme::moduleGlyph (g, moduleId, { compact ? 38.0f : 46.0f, compact ? 14.0f : 16.0f }, compact ? 6.5f : 7.5f,
+    theme::moduleGlyph (g, t, { compact ? 38.0f : 46.0f, compact ? 14.0f : 16.0f }, compact ? 6.5f : 7.5f,
                         selected ? col : col.withAlpha (0.75f), 1.0f);
-    g.setColour (theme::text);
+    // The name: click it to pick another module for this slot (a small arrow says so).
+    const auto na = nameArea();
+    g.setColour (nameHover ? theme::brass.brighter (0.3f) : theme::text);
     g.setFont (juce::FontOptions (compact ? 14.0f : 16.0f, juce::Font::bold));
-    if (compact) g.drawText (juce::String (Chain::moduleName (moduleId)).toUpperCase(), 52, 4, getWidth() - 90, 20, juce::Justification::left);
-    else         g.drawText (juce::String (Chain::moduleName (moduleId)).toUpperCase(), 12, 25, getWidth() - 50, 20, juce::Justification::left);
+    g.drawText (juce::String (Chain::moduleName (t)).toUpperCase(), na.withTrimmedRight (14), juce::Justification::left);
+    juce::Path arrow;
+    const float ax = (float) na.getRight() - 7.0f, ay = (float) na.getCentreY();
+    arrow.addTriangle (ax - 3.5f, ay - 1.5f, ax + 3.5f, ay - 1.5f, ax, ay + 2.5f);
+    g.setColour (nameHover ? theme::brass.brighter (0.3f) : theme::brass.withAlpha (0.7f));
+    g.fillPath (arrow);
 
     const auto meter = juce::Rectangle<float> (12.0f, compact ? 27.0f : 48.0f, (float) getWidth() - 24.0f, 3.0f);
     g.setColour (theme::screen);
@@ -290,7 +327,17 @@ void Card::resized()
     mix.setBounds (bottom.withTrimmedRight (6));
 }
 
-void Card::mouseDown (const juce::MouseEvent&) { rack.select (moduleId); }
+void Card::mouseDown (const juce::MouseEvent& e)
+{
+    rack.select (moduleId);
+    if (nameArea().contains (e.getPosition()) && e.mods.isLeftButtonDown()) showTypeMenu();
+}
+
+void Card::mouseMove (const juce::MouseEvent& e)
+{
+    const bool h = nameArea().contains (e.getPosition());
+    if (h != nameHover) { nameHover = h; setMouseCursor (h ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor); repaint(); }
+}
 
 //==============================================================================
 Rack::Rack (SourceweaverProcessor& p, int u) : proc (p), unit (u)
@@ -397,6 +444,7 @@ void Rack::layoutCards()
 
 void Rack::select (int moduleId)
 {
+    for (auto& c : cards) if (c->type() != c->shownType) c->typeChanged();
     selected = moduleId;
     for (auto& c : cards) { c->selected = c->moduleId == moduleId; c->repaint(); }
     if (onSelect) onSelect (moduleId);
@@ -420,9 +468,21 @@ void Rack::moveModule (int moduleId, int newPosition)
     layoutCards();
 }
 
+void Rack::setSlotType (int slot, int type)
+{
+    proc.setRecursiveType (unit, slot, type);
+    timerCallback();   // the card's colours, and the page if it shows this slot
+}
+
 void Rack::timerCallback()
 {
     if (proc.getRecursiveOrder (unit) != shownOrder) layoutCards();
+    for (auto& c : cards)   // a slot got another module (the menu, a project loaded): new colours, new page
+        if (c->type() != c->shownType)
+        {
+            c->typeChanged();
+            if (selected == c->moduleId) select (selected);
+        }
     auto& chain = proc.getChain (unit);
     for (auto& c : cards)
     {
@@ -433,12 +493,15 @@ void Rack::timerCallback()
 }
 
 //==============================================================================
-ModulePage::ModulePage (SourceweaverProcessor& p, int id, int u) : proc (p), moduleId (id), unit (u), blurb (recursive::blurb (id))
+ModulePage::ModulePage (SourceweaverProcessor& p, int id, int u)
+    : proc (p), moduleId (id), unit (u), type (p.getRecursiveType (u, id)), blurb (recursive::blurb (p.getRecursiveType (u, id)))
 {
-    auto pid = [u] (const char* plain) { return params::unitId (u, plain); };
+    // This slot's knobs for the module it holds ("s1_wrp_algo" = slot 1's Morphic; "r2_" for Recursive 2).
+    const int ty = type;
+    auto pid = [u, id, ty] (const char* plain) { return params::unitId (u, params::slotParamId (id, ty, plain)); };
     setLookAndFeel (&look);
-    const auto col = accent (id);
-    for (const auto& item : params::pageItems (id))
+    const auto col = accent (ty);
+    for (const auto& item : params::pageItems (ty))
     {
         auto c = std::make_unique<Control>();
         c->kind = item.ctl;
@@ -500,7 +563,7 @@ ModulePage::ModulePage (SourceweaverProcessor& p, int id, int u) : proc (p), mod
     auto* rFltMode = p.apvts.getRawParameterValue (pid ("flt_mode"));
     auto* rFltRes = p.apvts.getRawParameterValue (pid ("flt_res"));
     auto add = [this] (vis::Visual* v) { visuals.emplace_back (v); addAndMakeVisible (*v); };
-    switch (id)
+    switch (ty)
     {
         case mmfx::MODULE_DRIVE:
             add (new vis::TransferView (chain.tapIn[id], col, [rDrvAlgo, rDrvChar, rDrvDrive] (float x)
@@ -518,7 +581,7 @@ ModulePage::ModulePage (SourceweaverProcessor& p, int id, int u) : proc (p), mod
         case mmfx::MODULE_FILTER:
         {
             auto* s = new vis::SpectrumView (chain.tapOut[id], sr, col, "spectrum + filter response");
-            auto& flt = chain.filter;
+            auto& flt = chain.filterAt[id];
             s->marker = [&flt] { return flt.displayCutoff.load(); };
             s->overlay = [rFltModel, rFltMode, rFltRes, &flt] (float hz)
             {
@@ -533,8 +596,8 @@ ModulePage::ModulePage (SourceweaverProcessor& p, int id, int u) : proc (p), mod
             // As in Recursive: the scope, then the oscillator's wave (the wavetable in depth); click it for the spectrum.
             add (new vis::ScopeView (chain.tapIn[id], chain.tapOut[id], col));
             auto* ov = new vis::OscView (chain.tapOut[id], sr, col);
-            auto& wm = chain.warps;
-            auto* rOn = p.apvts.getRawParameterValue (pid ("wrp_on"));
+            auto& wm = chain.warpsAt[id];
+            auto* rOn = p.apvts.getRawParameterValue (params::unitId (u, juce::String (params::slotPrefix (id)) + "_on"));
             auto* rCarrier = p.apvts.getRawParameterValue (pid ("wrp_carrier"));
             // Live values (after modulation) while Morphic runs; the knobs while it is off.
             auto live = [rOn] (std::atomic<float>& v, std::atomic<float>* knob)
@@ -543,8 +606,8 @@ ModulePage::ModulePage (SourceweaverProcessor& p, int id, int u) : proc (p), mod
             ov->pw = live (wm.livePw, p.apvts.getRawParameterValue (pid ("wrp_pw")));
             ov->wtPos = live (wm.liveWtPos, p.apvts.getRawParameterValue (pid ("wrp_wtpos")));
             ov->shape = live (wm.liveShape, p.apvts.getRawParameterValue (pid ("wrp_shape")));
-            ov->table = [&p, u] { return p.getWavetable (u); };
-            ov->tableName = [&p, u] { return p.wavetableName (u); };
+            ov->table = [&p, u, id] { return p.getWavetable (u, id); };
+            ov->tableName = [&p, u, id] { return p.wavetableName (u, id); };
             add (ov);
             break;
         }
@@ -553,18 +616,18 @@ ModulePage::ModulePage (SourceweaverProcessor& p, int id, int u) : proc (p), mod
             add (new vis::ScopeView (chain.tapIn[id], chain.tapOut[id], col));
             break;
         case mmfx::MODULE_GLITCH:
-            add (new vis::CutView (chain.glitch.display, col));
+            add (new vis::CutView (chain.glitchAt[id].display, col));
             add (new vis::HistoryView (chain.tapOut[id], sr, col, nullptr));
             break;
         default: break;
     }
-    if (id == mmfx::MODULE_GLITCH)
+    if (ty == mmfx::MODULE_GLITCH)
     {
         tempoInfo.setFont (juce::FontOptions (12.5f, juce::Font::bold));
         tempoInfo.setColour (juce::Label::textColourId, col);
         addAndMakeVisible (tempoInfo);
     }
-    if (id == mmfx::MODULE_WARPS)
+    if (ty == mmfx::MODULE_WARPS)
     {
         for (auto* b : { &wtLoad, &wtFromRow })
         {
@@ -586,7 +649,7 @@ ModulePage::ModulePage (SourceweaverProcessor& p, int id, int u) : proc (p), mod
                 const auto f = fc.getResult();
                 if (safe == nullptr || ! f.existsAsFile()) return;
                 juce::String err;
-                if (! safe->proc.loadWavetable (f, err, safe->unit)) safe->wtName.setText (err, juce::dontSendNotification);
+                if (! safe->proc.loadWavetable (f, err, safe->unit, safe->moduleId)) safe->wtName.setText (err, juce::dontSendNotification);
             });
         };
         wtFromRow.onClick = [this]
@@ -601,12 +664,12 @@ ModulePage::ModulePage (SourceweaverProcessor& p, int id, int u) : proc (p), mod
             {
                 if (safe == nullptr || r <= 0) return;
                 juce::String err;
-                if (! safe->proc.wavetableFromRow (r - 1, err, safe->unit)) safe->wtName.setText (err, juce::dontSendNotification);
+                if (! safe->proc.wavetableFromRow (r - 1, err, safe->unit, safe->moduleId)) safe->wtName.setText (err, juce::dontSendNotification);
             });
         };
     }
-    if (id == mmfx::MODULE_RINGS) detector = &chain.rings.detector;
-    if (id == mmfx::MODULE_WARPS) detector = &chain.warps.detector;
+    if (ty == mmfx::MODULE_RINGS) detector = &chain.ringsAt[id].detector;
+    if (ty == mmfx::MODULE_WARPS) detector = &chain.warpsAt[id].detector;
     if (detector != nullptr) lastHits = detector->hits.load();
     startTimerHz (20);
     timerCallback();
@@ -620,7 +683,8 @@ ModulePage::~ModulePage()
 void ModulePage::timerCallback()
 {
     auto& apv = proc.apvts;
-    auto val = [&apv, this] (const char* id) { return juce::roundToInt (apv.getRawParameterValue (params::unitId (unit, id))->load()); };
+    auto val = [&apv, this] (const char* id)
+    { return juce::roundToInt (apv.getRawParameterValue (params::unitId (unit, params::slotParamId (moduleId, type, id)))->load()); };
     auto dim = [this] (std::function<bool (const juce::String&)> active)
     {
         for (auto& c : controls)
@@ -630,7 +694,7 @@ void ModulePage::timerCallback()
                 if (comp != nullptr) comp->setAlpha (a);
         }
     };
-    if (moduleId == mmfx::MODULE_RINGS)
+    if (type == mmfx::MODULE_RINGS)
     {
         const int trig = val ("rng_trig"), notes = val ("rng_notes");
         hitActive = trig != 0 || notes != 0;
@@ -641,7 +705,7 @@ void ModulePage::timerCallback()
             return params::crystalKnobActive (id, trig, notes);
         });
     }
-    if (moduleId == mmfx::MODULE_WARPS)
+    if (type == mmfx::MODULE_WARPS)
     {
         const int mode = val ("wrp_mode"), notes = val ("wrp_notes"), carrier = val ("wrp_carrier");
         hitActive = mode != 0;
@@ -665,7 +729,7 @@ void ModulePage::timerCallback()
         }
         if (carrier == 5)
         {
-            const auto n = proc.wavetableName (unit);
+            const auto n = proc.wavetableName (unit, moduleId);
             const auto t = n.isEmpty() ? juce::String ("no wavetable yet (plays a sine)") : "wavetable: " + n;
             const bool showingError = ! wtName.getText().startsWith ("wavetable") && ! wtName.getText().startsWith ("no wavetable")
                                       && wtName.getText().isNotEmpty() && n == lastWtName;
@@ -680,7 +744,7 @@ void ModulePage::timerCallback()
         else hitGlow *= 0.7f;
         repaint (0, 0, getWidth(), 30);
     }
-    if (moduleId == mmfx::MODULE_FILTER)
+    if (type == mmfx::MODULE_FILTER)
     {
         const int model = val ("flt_model");
         if (model != shownModel)
@@ -695,7 +759,7 @@ void ModulePage::timerCallback()
             }
         }
     }
-    if (moduleId == mmfx::MODULE_GLITCH)
+    if (type == mmfx::MODULE_GLITCH)
     {
         const int style = val ("sed_style");
         const bool free = val ("sed_sync") == 1;
@@ -716,17 +780,19 @@ void ModulePage::timerCallback()
 void ModulePage::paint (juce::Graphics& g)
 {
     const auto r = getLocalBounds().toFloat();
-    const auto col = accent (moduleId);
+    const auto col = accent (type);
     g.setColour (theme::panel.withAlpha (0.92f));
     g.fillRoundedRectangle (r, 8.0f);
     g.setColour (theme::brass.withAlpha (0.25f));
     g.drawRoundedRectangle (r.reduced (0.5f), 8.0f, 1.0f);
     g.setColour (col);
     g.fillRoundedRectangle (r.withWidth (3.0f).reduced (0.0f, 12.0f), 1.5f);
-    theme::moduleGlyph (g, moduleId, { 24.0f, 22.0f }, 10.0f, col, 1.1f);
+    theme::moduleGlyph (g, type, { 24.0f, 22.0f }, 10.0f, col, 1.1f);
     g.setColour (theme::text);
     g.setFont (juce::FontOptions (19.0f, juce::Font::bold));
-    g.drawText (juce::String (Chain::moduleName (moduleId)).toUpperCase() + (unit == 1 ? "   (RECURSIVE 2)" : ""),
+    // "MORPHIC  (SLOT 2)" when the module sits in another module's slot.
+    g.drawText (juce::String (Chain::moduleName (type)).toUpperCase() + (type != moduleId ? "  SLOT " + juce::String (moduleId + 1) : juce::String())
+                    + (unit == 1 ? (type != moduleId ? "  R2" : "   (RECURSIVE 2)") : ""),
                 42, 10, getWidth() - 50, 24, juce::Justification::left);
     if (detector != nullptr)
     {
@@ -765,12 +831,12 @@ int ModulePage::layout (int width, bool apply)
         }
         if (col != 0) y += 46;
     }
-    if (moduleId == mmfx::MODULE_GLITCH)
+    if (type == mmfx::MODULE_GLITCH)
     {
         if (apply) tempoInfo.setBounds (pad, y, w, 20);
         y += 24;
     }
-    if (moduleId == mmfx::MODULE_WARPS && wtLoad.isVisible())
+    if (type == mmfx::MODULE_WARPS && wtLoad.isVisible())
     {
         if (apply)
         {

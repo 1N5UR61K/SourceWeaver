@@ -298,6 +298,14 @@ public:
             auto it = raw.find (std::string_view (id));
             return it != raw.end() ? it->second : nullptr;
         }
+        /** A slot's knobs for one module type, by plain id (slot 1's Morphic: "s1_wrp_algo" under "wrp_algo"). */
+        std::array<std::array<std::map<std::string, std::atomic<float>*, std::less<>>, mmfx::MODULE_COUNT>, mmfx::Chain::kSlots> slot;
+        std::atomic<float>* at (int sl, int type, const char* id) const noexcept
+        {
+            const auto& m = slot[(size_t) sl][(size_t) type];
+            auto it = m.find (std::string_view (id));
+            return it != m.end() ? it->second : nullptr;
+        }
     };
     juce::AudioProcessorValueTreeState apvts;   // Recursive's knobs (the same IDs as the Recursive plugin)
     mmfx::Chain& getChain (int unit = 0)            { return chains[(size_t) juce::jlimit (0, kUnits - 1, unit)]; }
@@ -306,6 +314,12 @@ public:
     void setRecursiveOn (bool on, int unit = 0);    // saved with the project
     std::array<int, mmfx::Chain::kSlots> getRecursiveOrder (int unit = 0) const;
     void setRecursiveOrder (const std::array<int, mmfx::Chain::kSlots>&, int unit = 0);
+    /** Any module in any slot (Recursive v1.1): the module type each slot holds (a ModuleId; default 0 1 2 3 4). */
+    std::array<int, mmfx::Chain::kSlots> getRecursiveTypes (int unit = 0) const;
+    int  getRecursiveType (int unit, int slot) const;
+    void setRecursiveTypes (const std::array<int, mmfx::Chain::kSlots>&, int unit = 0);   // saved with the project
+    void setRecursiveType (int unit, int slot, int type);
+    std::atomic<int> typesVersion { 0 };   // goes up on every type change (the mod matrix menus follow it)
     void resetRecursive();             // every knob back to its default, the default order
     void resetRecursiveUnit (int unit);   // one Recursive's knobs back to their defaults, the default order
     /** Recursive Mod: the 8 modulators and the matrix, added from the void like Recursive (shared by both). */
@@ -328,14 +342,20 @@ public:
     std::array<std::atomic<float>, kRows>& rowShown { modulation.rowShown };
 
     //--- Morphic's wavetable ---------------------------------------------------------------
-    //    (each Recursive's Morphic has its own: unit 0 / 1)
-    bool loadWavetable (const juce::File&, juce::String& error, int unit = 0);
+    //    (every Morphic has its own: per Recursive (unit 0 / 1) and per slot; Morphic's own slot is 2)
+    static constexpr int kWtSlot = mmfx::MODULE_WARPS;
+    bool loadWavetable (const juce::File&, juce::String& error, int unit = 0, int slot = kWtSlot);
     /** Makes a wavetable from a row's sample (cut into 64 waves; also saved as a .wav). */
-    bool wavetableFromRow (int row, juce::String& error, int unit = 0);
-    /** The unit's loaded wavetable (message thread only: for Morphic's display), or nullptr. */
-    const mmfx::Wavetable* getWavetable (int unit = 0) const { return wtOwned[(size_t) juce::jlimit (0, kUnits - 1, unit)].get(); }
-    juce::String wavetableName (int unit = 0) const { return wtName[(size_t) juce::jlimit (0, kUnits - 1, unit)]; }
-    static const char* wavetableKey (int unit)     { return unit == 1 ? "wavetablePath2" : "wavetablePath"; }
+    bool wavetableFromRow (int row, juce::String& error, int unit = 0, int slot = kWtSlot);
+    /** That Morphic's loaded wavetable (message thread only: for Morphic's display), or nullptr. */
+    const mmfx::Wavetable* getWavetable (int unit = 0, int slot = kWtSlot) const { return wtOwned[wtIndex (unit, slot)].get(); }
+    juce::String wavetableName (int unit = 0, int slot = kWtSlot) const { return wtName[wtIndex (unit, slot)]; }
+    /** "wavetablePath" / "wavetablePath2" for Morphic's own slot (as before), "..._s<N>" for the others. */
+    static juce::String wavetableKey (int unit, int slot = kWtSlot)
+    {
+        const juce::String k = unit == 1 ? "wavetablePath2" : "wavetablePath";
+        return slot == kWtSlot ? k : k + "_s" + juce::String (slot + 1);
+    }
 
     //--- recording the output (standalone) -------------------------------------------
     juce::String startRecording (const juce::File&);
@@ -400,12 +420,17 @@ private:
     bool modWasPaused = false;
     void writeModDataToState (int i);
     void modStateLoaded();
-    std::array<std::unique_ptr<mmfx::Wavetable>, kUnits> wtOwned;
-    std::array<juce::String, kUnits> wtPath, wtName;
-    void installWavetable (std::unique_ptr<mmfx::Wavetable>, const juce::String& path, const juce::String& name, int unit = 0);
+    static size_t wtIndex (int unit, int slot)
+    {
+        return (size_t) (juce::jlimit (0, kUnits - 1, unit) * mmfx::Chain::kSlots + juce::jlimit (0, mmfx::Chain::kSlots - 1, slot));
+    }
+    std::array<std::unique_ptr<mmfx::Wavetable>, kUnits * mmfx::Chain::kSlots> wtOwned;
+    std::array<juce::String, kUnits * mmfx::Chain::kSlots> wtPath, wtName;
+    void installWavetable (std::unique_ptr<mmfx::Wavetable>, const juce::String& path, const juce::String& name, int unit, int slot);
     void loadWavetableFromState();
     std::array<std::atomic<bool>, kUnits> recursiveOn {};
     std::array<std::array<std::atomic<int>, mmfx::Chain::kSlots>, kUnits> recursiveOrder;
+    std::array<std::array<std::atomic<int>, mmfx::Chain::kSlots>, kUnits> recursiveTypes;   // (set to 0 1 2 3 4 at start)
     int fxMaxBlock = 512;
     std::vector<float> fxScratch;
     double fxPpq = 0.0;
@@ -418,6 +443,7 @@ private:
     void pullRecursiveParams() noexcept;
     static void applyRecursiveParams (const UnitRaw&, mmfx::Chain&,
                                       const std::array<int, mmfx::Chain::kSlots>& order,
+                                      const std::array<int, mmfx::Chain::kSlots>& types,
                                       const recursive::Modulation* mod = nullptr) noexcept;
     int exportFxMode = 1;
     bool exportStems = false;

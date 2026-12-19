@@ -245,11 +245,33 @@ inline const char* tooltip(const juce::String& id) {
     { "sed_bpm", "Tempo used when Tempo is Free, or when there's no DAW (standalone)." },
   };
   juce::String key = id.startsWith("r2_") ? id.substring(3) : id;
+  // "s3_wrp_algo" -> "wrp_algo" (copies for a slot holding another module share the plain id's help)
+  if (key.length() > 3 && key[0] == 's' && key[1] >= '1' && key[1] <= '5' && key[2] == '_') key = key.substring(3);
   // "mod3_rate" -> "mod_rate", "mm5_amt" -> "mm_amt"
   if ((id.startsWith("mod") || id.startsWith("mm")) && id.containsChar('_'))
     key = id.upToFirstOccurrenceOf("_", false, false).retainCharacters("mod") + "_" + id.fromFirstOccurrenceOf("_", false, false);
   auto it = tips.find(key);
   return it != tips.end() ? it->second : "";
+}
+
+// ---- Any module in any slot (from Recursive v1.1, Dec 2026) ----------------------------------
+// Slot k's own type (k) keeps the plain ids ("wrp_algo"); slot k holding another type uses
+// "s<k+1>_" + the plain id ("s1_wrp_algo"); Recursive 2 puts "r2_" in front of either.
+// "sed_bpm" / "sed_sync" (one Free BPM and Tempo mode per Recursive) and a slot's "_on" / "_mix" are never copied.
+inline juce::String slotParamId(int slot, int type, const juce::String& base) {
+  if (slot == type || base == "sed_bpm" || base == "sed_sync") return base;
+  return "s" + juce::String(slot + 1) + "_" + base;
+}
+// The plain id of a (possibly copied) module parameter: "s3_wrp_algo" -> "wrp_algo" (no "r2_" expected).
+inline juce::String baseParamId(const juce::String& id) {
+  if (id.length() > 3 && id[0] == 's' && id[1] >= '1' && id[1] <= '5' && id[2] == '_') return id.substring(3);
+  return id;
+}
+// Module type of a plain module parameter id (by its prefix), or -1.
+inline int typeOfParam(const juce::String& base) {
+  static const char* p[] = { "drv_", "flt_", "wrp_", "rng_", "sed_" };
+  for (int t = 0; t < 5; ++t) if (base.startsWith(p[t])) return t;
+  return -1;
 }
 
 // ---- Modulation --------------------------------------------------------------------
@@ -279,6 +301,18 @@ inline const std::vector<juce::String>& modDestinations() {
     // Dec 2026: Morphic's Wave Shape (the newer waves), for both Recursives.
     v.push_back("wrp_shape");
     v.push_back("r2_wrp_shape");
+    // Dec 2026 (Recursive v1.1): the copies of every module knob for slots holding another type,
+    // Recursive 1 slot by slot, then Recursive 2.
+    std::vector<juce::String> home;
+    for (const auto& d : v)
+      if (! d.startsWith("r2_") && typeOfParam(d) >= 0 && ! d.endsWith("_mix")) home.push_back(d);
+    for (const char* unit : { "", "r2_" })
+      for (int sl = 0; sl < 5; ++sl)
+        for (int t = 0; t < 5; ++t) {
+          if (t == sl) continue;
+          for (const auto& d : home)
+            if (typeOfParam(d) == t && slotParamId(sl, t, d) != d) v.push_back(unit + slotParamId(sl, t, d));
+        }
     return v;
   }();
   return d;

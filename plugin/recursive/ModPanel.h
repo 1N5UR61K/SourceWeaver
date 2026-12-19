@@ -131,6 +131,9 @@ class ModPanel : public juce::Component, private juce::Timer {
  private:
   void timerCallback() override;
   juce::Rectangle<int> tabArea(int s) const;
+  void buildTargetMenu(juce::ComboBox& box, int row, int selectedId = -1);
+  int menuTypesVersion = -1;
+  std::array<std::array<int, 5>, 2> menuOrder {};
   recursive::Look look;   // drawn as in Recursive (knobs, menus, buttons)
   SourceweaverProcessor& proc;
   Part part;

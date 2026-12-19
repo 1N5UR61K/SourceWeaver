@@ -621,30 +621,87 @@ void ModSlotEditor::layoutForType() {
 
 // ---- Panel ----------------------------------------------------------------------------------
 
+// Targets in sub-menus: per Recursive, Main, Module mix, then one per slot in chain order ("2  Morphic",
+// showing the knobs of the module the slot holds now), then the modulators. Rebuilt when a slot changes
+// module or the order changes (any module in any slot, Recursive v1.1).
+void ModPanel::buildTargetMenu(juce::ComboBox& box, int row, int selectedId) {
+  const auto& dests = params::modDestinations();
+  if (selectedId < 0) selectedId = juce::roundToInt(proc.apvts.getRawParameterValue(params::rowId(row, "dst"))->load()) + 1;
+  auto* root = box.getRootMenu();
+  root->clear();
+  root->addItem(1, "None", true, selectedId == 1);
+  juce::StringArray groups;
+  std::vector<juce::PopupMenu> subs;
+  auto add = [&](const juce::String& g, int itemId, const juce::String& text) {
+    int k = groups.indexOf(g);
+    if (k < 0) { groups.add(g); subs.emplace_back(); k = groups.size() - 1; }
+    subs[size_t(k)].addItem(itemId, text, true, itemId == selectedId);
+  };
+  std::array<std::array<int, mmfx::Chain::kSlots>, SourceweaverProcessor::kUnits> order, types;
+  for (int u = 0; u < SourceweaverProcessor::kUnits; ++u) {
+    order[size_t(u)] = proc.getRecursiveOrder(u);
+    types[size_t(u)] = proc.getRecursiveTypes(u);
+    const juce::String up = u == 1 ? "Recursive 2: " : "";
+    groups.add(up + "Main"); subs.emplace_back();
+    groups.add(up + "Module mix"); subs.emplace_back();
+    for (int pos = 0; pos < mmfx::Chain::kSlots; ++pos) {
+      groups.add(up + juce::String(pos + 1) + "  " + mmfx::Chain::moduleName(types[size_t(u)][size_t(order[size_t(u)][size_t(pos)])]));
+      subs.emplace_back();
+    }
+  }
+  for (size_t i = 0; i < dests.size(); ++i) {
+    const juce::String& d = dests[i];
+    const int itemId = int(i) + 2;
+    const int u = d.startsWith("r2_") ? 1 : 0;
+    const juce::String plain = u == 1 ? d.substring(3) : d;
+    const juce::String up = u == 1 ? "Recursive 2: " : "";
+    const juce::String base = params::baseParamId(plain);
+    const int type = params::typeOfParam(base);
+    const auto& ord = order[size_t(u)];
+    auto posOf = [&ord](int slot) { return int(std::find(ord.begin(), ord.end(), slot) - ord.begin()); };
+    auto* prm = proc.apvts.getParameter(d);
+    if (type >= 0 && plain.endsWith("_mix")) {  // a slot's dry/wet
+      add(up + "Module mix", itemId, juce::String(posOf(type) + 1) + "  " + mmfx::Chain::moduleName(types[size_t(u)][size_t(type)]) + " mix");
+      continue;
+    }
+    if (type >= 0) {
+      int owner = -1;  // the slot this knob belongs to, if that slot holds this module now
+      for (int sl = 0; sl < mmfx::Chain::kSlots; ++sl)
+        if (params::slotParamId(sl, type, base) == plain && types[size_t(u)][size_t(sl)] == type) { owner = sl; break; }
+      if (owner < 0) {
+        if (itemId == selectedId) add("Not in the chain", itemId, prm ? prm->getName(64) : d);  // keep an old choice
+        continue;
+      }
+      // The name without "Slot 2 " (the menu says where it is), so a closed box still reads "Morphic Timbre".
+      juce::String text = prm ? prm->getName(64) : d;
+      const bool r2 = text.startsWith("R2 ");
+      if (r2) text = text.substring(3);
+      if (text.startsWith("Slot ")) text = text.fromFirstOccurrenceOf(" ", false, false).fromFirstOccurrenceOf(" ", false, false);
+      if (r2) text = "R2 " + text;
+      const juce::String typeName = mmfx::Chain::moduleName(type);
+      add(up + juce::String(posOf(owner) + 1) + "  " + typeName, itemId, text);
+      continue;
+    }
+    const auto g = groupOf(d);
+    if (edition::kCore && g.endsWith("Sampler")) continue;  // no sampler in Sourceweaver's Recursive
+    if (prm == nullptr) continue;
+    add(g, itemId, prm->getName(64));
+  }
+  for (int k = 0; k < groups.size(); ++k)
+    if (subs[size_t(k)].getNumItems() > 0) root->addSubMenu(groups[k], subs[size_t(k)]);
+  box.setSelectedId(selectedId, juce::dontSendNotification);
+}
+
 ModPanel::ModPanel(SourceweaverProcessor& p, Part pt) : proc(p), part(pt) {
   setLookAndFeel(&look);
-  const auto& dests = params::modDestinations();
+  menuTypesVersion = p.typesVersion.load();
+  menuOrder = { p.getRecursiveOrder(0), p.getRecursiveOrder(1) };
   for (int r = 0; r < (hasMatrix() ? SourceweaverProcessor::kRows : 0); ++r) {
     auto row = std::make_unique<Row>();
     const juce::String src = params::rowId(r, "src"), dst = params::rowId(r, "dst"), amt = params::rowId(r, "amt");
     row->src.addItem("-", 1);
     for (int m = 0; m < SourceweaverProcessor::kMods; ++m) row->src.addItem("Mod " + juce::String(m + 1), m + 2);
-    // Targets, grouped by module in sub-menus (same order as the parameter's list).
-    auto* root = row->dst.getRootMenu();
-    root->addItem(1, "None");
-    // Groups in first-seen order, so late additions (e.g. Morphic's Wave Shape) join their module's menu.
-    juce::StringArray groups;
-    std::vector<juce::PopupMenu> subs;
-    for (size_t i = 0; i < dests.size(); ++i) {
-      const auto g = groupOf(dests[i]);
-      if (edition::kCore && g == "Sampler") continue;  // Recursive Core has no sampler
-      int k = groups.indexOf(g);
-      if (k < 0) { groups.add(g); subs.emplace_back(); k = groups.size() - 1; }
-      auto* prm = proc.apvts.getParameter(dests[i]);
-      subs[size_t(k)].addItem(int(i) + 2, prm ? prm->getName(64) : dests[i]);
-    }
-    for (int k = 0; k < groups.size(); ++k)
-      if (subs[size_t(k)].getNumItems() > 0) root->addSubMenu(groups[k], subs[size_t(k)]);
+    buildTargetMenu(row->dst, r);
     row->dst.setTextWhenNothingSelected("None");
     row->amt.setSliderStyle(juce::Slider::LinearBar);
     row->amt.setColour(juce::Slider::textBoxTextColourId, theme::text);
@@ -707,6 +764,13 @@ void ModPanel::mouseDown(const juce::MouseEvent& e) {
 }
 
 void ModPanel::timerCallback() {
+  if (hasMatrix() && (proc.typesVersion.load() != menuTypesVersion
+                      || proc.getRecursiveOrder(0) != menuOrder[0] || proc.getRecursiveOrder(1) != menuOrder[1])) {
+    menuTypesVersion = proc.typesVersion.load();
+    menuOrder = { proc.getRecursiveOrder(0), proc.getRecursiveOrder(1) };
+    for (int r = 0; r < SourceweaverProcessor::kRows; ++r)
+      if (rows[size_t(r)] != nullptr) buildTargetMenu(rows[size_t(r)]->dst, r);
+  }
   for (int s = 0; s < SourceweaverProcessor::kMods; ++s) {
     float v = proc.modulator(s).value();
     if (Modulator::bipolar(typeOf(proc, s))) v = 0.5f + 0.5f * v;
@@ -718,7 +782,10 @@ void ModPanel::timerCallback() {
     if (rows[size_t(r)] == nullptr) continue;
     auto& row = *rows[size_t(r)];
     const int dstId = juce::roundToInt(proc.apvts.getRawParameterValue(params::rowId(r, "dst"))->load()) + 1;
-    if (row.dst.getSelectedId() != dstId) row.dst.setSelectedId(dstId, juce::dontSendNotification);
+    if (row.dst.getSelectedId() != dstId) {
+      if (row.dst.indexOfItemId(dstId) < 0) buildTargetMenu(row.dst, r, dstId);  // e.g. a knob of a slot that changed module
+      else row.dst.setSelectedId(dstId, juce::dontSendNotification);
+    }
     const int src = row.src.getSelectedId() - 1;
     const auto c = src >= 1 ? slotColour(src - 1) : theme::dim;
     if (row.amt.findColour(juce::Slider::trackColourId) != c.withAlpha(0.7f)) {

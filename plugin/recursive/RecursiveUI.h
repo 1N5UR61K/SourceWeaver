@@ -29,16 +29,25 @@ public:
 
 class Rack;
 
-/** One module in the rack: power, name, glyph, output meter, dry/wet, move up / down. Click = show its page. */
+/** One slot in the rack: power, name, glyph, output meter, dry/wet, move up / down. Click = show its page;
+    click the name = pick the module this slot holds (any module in any slot, as in Recursive v1.1). */
 class Card : public juce::Component
 {
 public:
-    Card (Rack&, SourceweaverProcessor&, int moduleId);
+    Card (Rack&, SourceweaverProcessor&, int slot);
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    int  type() const;                 // the module this slot holds now
+    void typeChanged();                // colours follow the module
+    juce::Rectangle<int> nameArea() const;
+    void showTypeMenu();
 
-    int moduleId;
+    int moduleId;                      // the slot (0..4)
+    int shownType = -1;
+    bool nameHover = false;
+    void mouseExit (const juce::MouseEvent&) override { if (nameHover) { nameHover = false; setMouseCursor (juce::MouseCursor::NormalCursor); repaint(); } }
     int position = 0;
     bool selected = false;
     float level = 0.0f;
@@ -60,6 +69,9 @@ public:
     explicit Rack (SourceweaverProcessor&, int unit = 0);
     ~Rack() override;
     int getUnit() const { return unit; }
+    SourceweaverProcessor& getProcessor() const { return proc; }
+    /** Puts another module type in a slot (its page is rebuilt if it is showing). */
+    void setSlotType (int slot, int type);
     /** The height it wants (compact: with Recursive Mod under it). */
     int preferredHeight() const;
     void paint (juce::Graphics&) override;
@@ -97,14 +109,16 @@ private:
 class ModulePage : public juce::Component, private juce::Timer
 {
 public:
-    ModulePage (SourceweaverProcessor&, int moduleId, int unit = 0);
+    /** slot = the rack slot (its knobs are those of the module type it holds). */
+    ModulePage (SourceweaverProcessor&, int slot, int unit = 0);
     int getUnit() const { return unit; }
     ~ModulePage() override;
     void paint (juce::Graphics&) override;
     void resized() override;
     /** The height it needs at a given width (it sits in a scrolling view). */
     int heightFor (int width) const;
-    int getModuleId() const { return moduleId; }
+    int getModuleId() const { return moduleId; }   // the slot
+    int getType() const { return type; }
 
 private:
     void timerCallback() override;
@@ -126,8 +140,9 @@ private:
     int moduleId;
     int unit;
     Look look;
-    std::vector<std::unique_ptr<Control>> controls;   // (Control::id = the plain ID, without "r2_")
+    std::vector<std::unique_ptr<Control>> controls;   // (Control::id = the plain ID, without "r2_" or "s<k>_")
     std::vector<std::unique_ptr<vis::Visual>> visuals;
+    int type = 0;                      // the module the slot holds (moduleId = the slot)
     juce::String blurb;
     juce::Label tempoInfo;
     mmfx::OnsetTrigger* detector = nullptr;
