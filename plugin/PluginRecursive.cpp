@@ -266,6 +266,11 @@ void SourceweaverProcessor::applyRecursiveParams (const UnitRaw& s, mmfx::Chain&
                 f.envAmount = F ("flt_env");
                 f.envThresholdDb = F ("flt_thresh");
                 f.envReleaseMs = F ("flt_release");
+                f.adsrAttackMs = F ("flt_eatk");
+                f.adsrDecayMs = F ("flt_edec");
+                f.adsrSustain = F ("flt_esus");
+                f.adsrReleaseMs = F ("flt_erel");
+                f.adsrAmount = F ("flt_eamt");
                 break;
             }
             case mmfx::MODULE_WARPS:
@@ -448,7 +453,7 @@ void SourceweaverProcessor::processRecursive (juce::AudioBuffer<float>& buffer, 
             const bool paused = ! running;
             const bool restart = ! paused && modWasPaused;
             modWasPaused = paused;
-            modulation.run (len, mc, (ctx.noteOn && off == 0) || restart, paused);
+            modulation.run (len, mc, ctx.noteOn && off == 0, restart, paused);
             pullRecursiveParams();
             // The envelope followers hear everything Sourceweaver plays (before the effects).
             auto* hl = fxListen[0].data();

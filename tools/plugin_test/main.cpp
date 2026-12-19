@@ -1543,6 +1543,47 @@ int main (int argc, char** argv)
             setPlain ("wrp_algo", 0.3f);
             check (ok, "Morphic: FM Stack, FM Bell and FM Duo play with expo, linear and through-zero FM (peaks " + peaks + ")");
         }
+        // Recursive v1.5: Magma's ADSR opens the cutoff on the sequencer's notes (or hits); the resonance stays tame below 100%.
+        {
+            setPlain ("flt_on", 1.0f);
+            setPlain ("flt_cutoff", 200.0f);
+            setPlain ("flt_res", 0.9f);
+            setPlain ("flt_edec", 200.0f);
+            bool fin = true;
+            auto sweep = [&] (float amount)   // highest cutoff reached over a few notes
+            {
+                setPlain ("flt_eamt", amount);
+                eng.setPlaying (true);
+                float hi = 0.0f;
+                for (int b = 0; b < 200; ++b)
+                {
+                    io.clear();
+                    proc.processBlock (io, midi);
+                    hi = juce::jmax (hi, proc.getChain (0).filter.displayCutoff.load());
+                    for (int i = 0; i < 512; ++i) fin = fin && std::isfinite (io.getSample (0, i));
+                }
+                eng.setPlaying (false);
+                return hi;
+            };
+            const float lo = sweep (0.0f), hi = sweep (1.0f);
+            se.showModulePageForTest (1, 0);
+            {
+                auto img = se.createComponentSnapshot (se.getLocalBounds());
+                juce::PNGImageFormat png;
+                auto pf = out.getChildFile ("window_magma.png");
+                pf.deleteFile();
+                juce::FileOutputStream os (pf);
+                png.writeImageToStream (img, os);
+            }
+            setPlain ("flt_eamt", 0.0f);
+            setPlain ("flt_res", 0.2f);
+            setPlain ("flt_cutoff", 8000.0f);
+            setPlain ("flt_on", 0.0f);
+            const auto& dd = params::modDestinations();
+            const bool targets = std::find (dd.begin(), dd.end(), juce::String ("r2_s3_flt_eamt")) != dd.end();
+            check (fin && hi > lo * 4.0f && targets && proc.getChain (0).filter.params.adsrDecayMs > 100.0f,
+                   "Magma: the ADSR opens the cutoff on the notes (highest " + juce::String (lo, 0) + " Hz without it, " + juce::String (hi, 0) + " Hz with it)");
+        }
         // Recursive v1.4: in Synth the Algorithm knob has a job on more waves (Square = Sub, Harmonics = Odd / Even, ...),
         // and the wave menu lists the FM family under FM (linked by id, not by position).
         {

@@ -66,3 +66,7 @@
 - Recursive v1.4 (df278f6) ported: `osc_shapes.h` alt knob (`OscVoice::alt`, `oscHasAltKnob`, `pdTypeFromKnob`), warps `alt_`
   smoother + Timbre fold crossfade, `params::carrierMenuOrder()` (wave combo linked by item id via `Control::aP`), per-wave
   Algorithm labels/tips, OscView `alt`. Skipped: Play button colours, TempoBox steps (Recursive-only).
+- Recursive v1.5 (30de4fd) ported: filter.* (resonanceCurve, ADSR + OnsetTrigger), modulators.* (`tick(..., fromNote)`),
+  params `flt_eatk/edec/esus/erel/eamt` (+ targets appended at the END of modDestinations: unit 1 home+clones, then r2_),
+  follower names "Magma Follower ..." (ids unchanged), `mod<i>_retrig` (default off) + `Modulation::run(len, clock, noteOn,
+  restart, paused)`, ModPanel "Note retrig" toggle, Magma accent 0xffff7326, ModulePage `groupBoxes` headings for Magma.

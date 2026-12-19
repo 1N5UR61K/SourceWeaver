@@ -161,6 +161,7 @@ private:
     juce::Rectangle<int> scaleCell;
     int shownScale = -1;
     void placeScaleNotes();
+    std::vector<std::pair<juce::Rectangle<int>, juce::String>> groupBoxes;   // knob group headings (Magma)
 };
 /** Recursive Mod in the void (under the rack): its 8 modulators move the knobs of both Recursives. It holds
     MOD PAGE and the mod matrix (handed to onExtraArea); the modulators show beside the module page. */

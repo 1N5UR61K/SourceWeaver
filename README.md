@@ -336,3 +336,10 @@ plugin test (`SourceweaverPluginTest <input folder> <output folder>`). `plugin/`
   **Odd / Even**, Chord **voicing** (Close, 1st / 2nd Inversion, Open), Phase Dist **PD Saw / Pulse / Reso**.
   Timbre at 0% is now the pure wave (the fold fades in). The wave menu lists FM Stack, FM Bell and FM Duo right
   under FM (old projects keep their wave).
+- **(Recursive v1.5) Magma:** the resonance only self-oscillates at the very top (100%); below that it rings and dies
+  away. New **ENVELOPE** (Attack, Decay, Sustain, Release, Env Amount up to 5 octaves) opens the cutoff on every
+  note the sequencer plays (or on audio hits when no MIDI comes in). The follower's knobs sit under **ENVELOPE
+  FOLLOWER**. Magma's colour is now orange-red.
+- **(Recursive v1.5) Modulators: "Note retrig"** switch beside Timing (LFO, AD, Shape, Step Mod). Off (default) = the
+  modulator keeps running, free or in tempo, whatever notes play; on = every note restarts it (still in tempo when
+  synced). Before, every sequencer note restarted them; now they only do with this switch on.

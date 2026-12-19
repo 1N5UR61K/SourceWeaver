@@ -114,13 +114,24 @@ juce::AudioProcessorValueTreeState::ParameterLayout params::createLayout() {
   }
   pct("flt_res", "Magma Resonance", 0.2f);
   pct("flt_drive", "Magma Drive", 0.2f);
-  pct("flt_env", "Magma Env Amount", 0.0f, -1.0f, 1.0f);
-  dbp("flt_thresh", "Magma Env Threshold", -60.0f, 0.0f, -40.0f);
+  pct("flt_env", "Magma Follower Amount", 0.0f, -1.0f, 1.0f);
+  dbp("flt_thresh", "Magma Follower Threshold", -60.0f, 0.0f, -40.0f);
   {
     Range r(5.0f, 1000.0f, 0.1f);
     r.setSkewForCentre(120.0f);
-    p.push_back(std::make_unique<APF>(pid("flt_release"), pnm("Magma Env Release"), r, 120.0f,
+    p.push_back(std::make_unique<APF>(pid("flt_release"), pnm("Magma Follower Release"), r, 120.0f,
         attr([](float v) { return juce::String(juce::roundToInt(v)) + " ms"; })));
+  }
+  {  // Recursive v1.5: ADSR on the cutoff (MIDI notes, or audio hits when no MIDI has come in)
+    auto ms = attr([](float v) { return v < 10.0f ? juce::String(v, 1) + " ms" : v < 1000.0f ? juce::String(juce::roundToInt(v)) + " ms"
+                                                                                 : juce::String(v / 1000.0f, 2) + " s"; });
+    Range a(0.5f, 5000.0f, 0.01f); a.setSkewForCentre(40.0f);
+    p.push_back(std::make_unique<APF>(pid("flt_eatk"), pnm("Magma ADSR Attack"), a, 3.0f, ms));
+    Range d(2.0f, 5000.0f, 0.1f); d.setSkewForCentre(300.0f);
+    p.push_back(std::make_unique<APF>(pid("flt_edec"), pnm("Magma ADSR Decay"), d, 250.0f, ms));
+    pct("flt_esus", "Magma ADSR Sustain", 0.0f);
+    p.push_back(std::make_unique<APF>(pid("flt_erel"), pnm("Magma ADSR Release"), d, 150.0f, ms));
+    pct("flt_eamt", "Magma ADSR Amount", 0.0f, -1.0f, 1.0f);
   }
 
   }
@@ -238,6 +249,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout params::createLayout() {
       p.push_back(std::make_unique<APF>(juce::ParameterID { id("phase"), 1 }, nmf("Phase"), Range(0.0f, 1.0f, 0.0001f), 0.0f,
                                         attr([](float v) { return juce::String(juce::roundToInt(v * 360.0f)) + juce::String(juce::CharPointer_UTF8("\xc2\xb0")); })));
       p.push_back(std::make_unique<APB>(juce::ParameterID { id("rndph"), 1 }, nmf("Random Phase"), false));
+      // Recursive v1.5: MIDI notes restart the cycle only when this is on (off = runs on, free or in tempo).
+      p.push_back(std::make_unique<APB>(juce::ParameterID { id("retrig"), 1 }, nmf("Note Retrigger"), false));
       // Unipolar (off: pushes the knob one way) / Bipolar (on: swings both ways around it), as in Recursive v1.0.2.
       p.push_back(std::make_unique<APB>(juce::ParameterID { id("bip"), 1 }, nmf("Bipolar"), false));
       {

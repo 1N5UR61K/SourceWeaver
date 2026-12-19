@@ -529,7 +529,7 @@ juce::String SourceweaverProcessor::renderPattern (int pattern, const ExportOpti
                     mc.running = true;
                     mc.bpm = bpm;
                     mc.ppq = c.ppq;
-                    fxMod->run (len, mc, (ctx.noteOn && o == 0) || (p == 0 && o == 0), false);
+                    fxMod->run (len, mc, ctx.noteOn && o == 0, p == 0 && o == 0, false);
                     float lsum[64], rsum[64];   // the envelope followers hear everything, before the effects
                     for (int i = 0; i < len; ++i)
                     {

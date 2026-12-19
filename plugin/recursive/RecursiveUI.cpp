@@ -14,7 +14,7 @@ const char* blurb (int moduleId)
     switch (moduleId)
     {
         case 0: return "DRIVE  -  Saturation and destruction. Tube and Tape are smooth and warm, the digital types are not.";
-        case 1: return "FILTER  -  MS-20, Polivoks, Ladder, Diode or Comb. Env Amount opens the filter when the sound rises above the threshold.";
+        case 1: return "FILTER  -  MS-20, Polivoks, Ladder, Diode or Comb. The Envelope opens it on every note (or audio hit with no MIDI); the follower opens it as the sound gets louder.";
         case 2: return "CROSS-MOD / SYNTH  -  Combines the sequencer with an oscillator or your audio input (Carrier = Sidechain). Synth mode: a voice played by the beat's loudness.";
         case 3: return "RESONATOR  -  Everything rings like strings, bells or plates. Exciter = Internal makes it a synth played by the sequencer's MIDI notes.";
         case 4: return "GLITCH SLICER  -  Tempo-synced cuts: Stutter, Warp (rolls) or Pusher (fills). Follows Sourceweaver's tempo.";
@@ -995,6 +995,18 @@ void ModulePage::paint (juce::Graphics& g)
     g.setColour (theme::dim);
     g.setFont (juce::FontOptions (11.5f));
     g.drawFittedText (blurb, 12, 38, getWidth() - 24, 44, juce::Justification::topLeft, 3);
+    for (const auto& gb : groupBoxes)   // knob group headings (Magma): small caps with a hairline either side
+    {
+        const auto b = gb.first.toFloat();
+        g.setFont (juce::FontOptions (11.5f, juce::Font::bold));
+        const float tw = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), gb.second) + 16.0f;
+        const float yy = b.getCentreY();
+        g.setColour (col.withAlpha (0.45f));
+        g.drawHorizontalLine ((int) yy, b.getX(), b.getCentreX() - tw * 0.5f);
+        g.drawHorizontalLine ((int) yy, b.getCentreX() + tw * 0.5f, b.getRight());
+        g.setColour (col.interpolatedWith (theme::text, 0.35f));
+        g.drawText (gb.second, b, juce::Justification::centred);
+    }
 }
 
 int ModulePage::layout (int width, bool apply)
@@ -1062,9 +1074,18 @@ int ModulePage::layout (int width, bool apply)
     const int perRow = juce::jmax (2, w / 92);
     const int cw = w / perRow, ch = 96;
     int i = 0;
+    if (apply) groupBoxes.clear();
     for (auto& c : controls)
     {
         if (c->kind != params::Ctl::Knob) continue;
+        // Recursive v1.5 Magma: the follower and the ADSR each start a new row under a small heading.
+        if (type == mmfx::MODULE_FILTER && (c->id == "flt_env" || c->id == "flt_eatk"))
+        {
+            y += ((i + perRow - 1) / perRow) * ch;
+            i = 0;
+            if (apply) groupBoxes.push_back ({ juce::Rectangle<int> (pad, y, w, 18), c->id == "flt_env" ? "ENVELOPE FOLLOWER" : "ENVELOPE" });
+            y += 20;
+        }
         if (c->id == "wrp_pw" || c->id == "wrp_wtpos" || c->id == "wrp_shape")
             if (! c->slider->isVisible()) continue;   // these three share one place
         auto cell = juce::Rectangle<int> (pad + (i % perRow) * cw, y + (i / perRow) * ch, cw, ch).reduced (3, 2);
