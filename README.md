@@ -319,7 +319,7 @@ plugin test (`SourceweaverPluginTest <input folder> <output folder>`). `plugin/`
 
 ## Update 9 (2026-12-19): any module in any slot, user scales (from Recursive v1.1 / v1.2)
 - **Any module in any slot:** click a module's name on a Recursive card (the small arrow) and pick another module
-  for that slot. You can have, say, two Morphics and no Erosion, or five Sedimentes in a row. Each copy has its own
+  for that slot. You can have, say, two Morphics and no Erosion, or five Sediments in a row. Each copy has its own
   knobs, its own wavetable (Morphic) and its own targets in the mod matrix (listed by chain position, e.g.
   "1  Morphic"). Works in both Recursives; saved with the project. Old projects open unchanged.
 - **User scales:** every Scale menu (Morphic, Plangent) now ends with **User 1** and **User 2**. Pick one and a
