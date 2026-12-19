@@ -159,7 +159,7 @@ bool GridView::overStartLine (juce::Point<float> p) const
 
 bool GridView::overEndLine (juce::Point<float> p) const
 {
-    const float x = juce::jmin (origin.x + (float) proc.getEngine().getPatternLength() * cellW - 1.0f, (float) getWidth() - 2.0f);
+    const float x = juce::jmin (origin.x + (float) proc.getEngine().getPatternSteps() * cellW - 1.0f, (float) getWidth() - 2.0f);
     const float grab = juce::jmax (4.0f, cellW * 0.25f);
     return std::abs (p.x - x) <= grab && p.y >= origin.y - 2.0f && p.y <= origin.y + cellH * (float) kNumRows + 2.0f;
 }
@@ -358,11 +358,13 @@ void GridView::paint (juce::Graphics& g)
     // Steps after the pattern's end are kept but don't play: shade them. The end line is always there
     // (drag it to change the number of steps), with a small handle at the top and the bottom.
     {
-        const float x0 = juce::jmin (origin.x + (float) length * cellW - 1.0f, (float) getWidth() - 2.0f);
-        if (length < cols)
+        // (The length can end on a quarter step: the cut part of the last step is shaded too.)
+        const float steps = (float) engine.getPatternSteps();
+        const float x0 = juce::jmin (origin.x + steps * cellW - 1.0f, (float) getWidth() - 2.0f);
+        if (steps < (float) cols)
         {
             g.setColour (look::background.withAlpha (0.62f));
-            g.fillRect (x0, origin.y, cellW * (float) (cols - length) + 1.0f, usedH);
+            g.fillRect (x0, origin.y, cellW * ((float) cols - steps) + 1.0f, usedH);
         }
         const bool hot = gesture == Gesture::dragEnd || hoverEnd;
         g.setColour (look::accent.withAlpha (hot ? 1.0f : 0.7f));

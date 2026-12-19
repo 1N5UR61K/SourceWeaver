@@ -21,6 +21,10 @@ juce::String RowList::getTooltip()
     if (overEdge) return "Drag to make the names wider or narrower.";
     if (msHover == 1) return "Mute: this row stops playing (its steps stay). Right-click: unmute every row.";
     if (msHover == 2) return "Solo: only soloed rows play. Click several to solo them together. Right-click: unsolo every row.";
+    if (fxHoverRow >= 0)
+        return "FX: where this row's sound goes. 1 = into Recursive, 2 = into Recursive 2, 1+2 = into both (half each),\n"
+               "Dry = straight out, no effects. Click to step through them, right-click for the list.\n"
+               "On a selected row it sets all the selected rows.";
     if (overArm)
         return "Record into this row: arm it, then press Play. It records your audio input for one pass of the pattern\n"
                "(from its first step to its last), then cuts the take into one slice per step and plays it back.\n"
@@ -29,6 +33,31 @@ juce::String RowList::getTooltip()
     if (hoverRow >= 0 && ! proc.isSlotEmpty (hoverRow))
         return juce::String (hoverRow + 1) + ": " + proc.getSlotName (hoverRow) + "\n\n" + generalTip;
     return generalTip;
+}
+
+juce::Rectangle<float> RowList::fxTagBounds (int row) const
+{
+    if (! juce::isPositiveAndBelow (row, src::kNumRows) || ! proc.anyRecursiveOn() || proc.isSlotEmpty (row)) return {};
+    const float y = top + (float) row * cell;
+    const float bh = juce::jlimit (8.0f, 14.0f, cell - 3.0f);
+    return juce::Rectangle<float> ((float) (getWidth() - kEdge - kFxWidth), y, (float) kFxWidth - 2.0f, bh)
+        .withCentre ({ (float) (getWidth() - kEdge - kFxWidth) + (float) (kFxWidth - 2) * 0.5f, y + (cell - 1.0f) * 0.5f });
+}
+
+void RowList::setFxRoute (int row, int route)
+{
+    auto rows = getSelectedRows();
+    if (std::find (rows.begin(), rows.end(), row) == rows.end()) rows = { row };
+    auto& eng = proc.getEngine();
+    for (int r : rows)
+    {
+        if (proc.isSlotEmpty (r)) continue;
+        auto set = eng.getSlotSettings (r);
+        set.fxRoute = juce::jlimit (0, 3, route);
+        eng.setSlotSettings (r, set);
+    }
+    if (onFxChanged) onFxChanged();
+    repaint();
 }
 
 void RowList::preListen (int row)
@@ -195,6 +224,21 @@ void RowList::paint (juce::Graphics& g)
             continue;
         }
         auto nameArea = area.withTrimmedLeft ((float) kLead + 26.0f);
+        if (const auto fx = fxTagBounds (row); ! fx.isEmpty())
+        {
+            // The FX tag: which Recursive this row plays into (Dry = no effects).
+            static const char* names[] = { "1", "2", "1+2", "Dry" };
+            const int route = juce::jlimit (0, 3, proc.getEngine().getSlotSettings (row).fxRoute);
+            const bool hot = fxHoverRow == row;
+            const auto colour = route == 3 ? look::textDim : look::brass;
+            if (route == 3) { g.setColour (hot ? look::textDim : look::lineBar.brighter (0.15f)); g.drawRoundedRectangle (fx, 2.0f, 1.0f); }
+            else { g.setColour (colour.withAlpha (hot ? 0.45f : 0.28f)); g.fillRoundedRectangle (fx, 2.0f); }
+            g.setColour (route == 3 ? (hot ? look::text : look::textDim) : look::text);
+            g.setFont (look::captionFont (juce::jlimit (7.0f, 9.5f, fx.getHeight() - 2.0f)));
+            g.drawText (names[route], fx, juce::Justification::centred, false);
+            g.setFont (juce::FontOptions (fontH));
+            nameArea.setRight (fx.getX() - 3.0f);
+        }
         const auto role = proc.getDrumRole (row);
         const bool midiRow = proc.rowSendsMidi (row);
         if (! empty && role != src::DrumRole::none)   // only on rows with a sample (empty MIDI rows stay clean)
@@ -238,6 +282,25 @@ void RowList::mouseDown (const juce::MouseEvent& e)
     const int row = rowAt (e.position.y);
     if (row < 0) return;
 
+    if (fxTagBounds (row).expanded (1.0f, 2.0f).contains (e.position))
+    {
+        const int route = juce::jlimit (0, 3, proc.getEngine().getSlotSettings (row).fxRoute);
+        if (! e.mods.isPopupMenu())
+        {
+            setFxRoute (row, (route + 1) % 4);
+            return;
+        }
+        juce::PopupMenu m;
+        m.addSectionHeader ("Row " + juce::String (row + 1) + ": FX");
+        m.addItem (1, "1: into Recursive", true, route == 0);
+        m.addItem (2, "2: into Recursive 2", true, route == 1);
+        m.addItem (3, "1+2: into both (half each)", true, route == 2);
+        m.addItem (4, "Dry: no effects", true, route == 3);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(),
+                         [safe = juce::Component::SafePointer<RowList> (this), row] (int r)
+                         { if (safe != nullptr && r > 0) safe->setFxRoute (row, r - 1); });
+        return;
+    }
     if (e.position.x < (float) (2 * kMSWidth))
     {
         auto& eng = proc.getEngine();
@@ -364,12 +427,19 @@ void RowList::mouseMove (const juce::MouseEvent& e)
         msHoverRow = ms != 0 ? row : -1;
         repaint();
     }
+    const int fxRow = (! edge && row >= 0 && fxTagBounds (row).expanded (1.0f, 2.0f).contains (e.position)) ? row : -1;
+    if (fxRow != fxHoverRow)
+    {
+        fxHoverRow = fxRow;
+        setMouseCursor (fxRow >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+        repaint();
+    }
     const bool arm = ! edge && row >= 0 && e.position.x >= (float) (2 * kMSWidth) && e.position.x < (float) kLead;
     if (arm != overArm || (arm && row != armHover))
     {
         overArm = arm;
         armHover = arm ? row : -1;
-        setMouseCursor ((arm || ms != 0) ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+        setMouseCursor ((arm || ms != 0 || fxRow >= 0) ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
         repaint();
     }
     if (row != hoverRow)
@@ -403,6 +473,7 @@ void RowList::mouseExit (const juce::MouseEvent&)
     overArm = false;
     armHover = -1;
     msHover = 0; msHoverRow = -1;
+    fxHoverRow = -1;
     setMouseCursor (juce::MouseCursor::NormalCursor);
     hoverRow = -1;
     if (onHover) onHover (-1);

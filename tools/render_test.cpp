@@ -765,6 +765,25 @@ void testPatternLength (double sr)
            "pattern length 12: wraps every 12 steps, steps after the end are kept but silent (" + std::to_string (o.size()) + " hits)");
 }
 
+void testQuarterLength (double sr)
+{
+    // 4.5 steps: the last step (column 5) is cut to half; the loop wraps every 4.5 steps.
+    Engine e;
+    e.prepare (sr, 512);
+    e.setSample (0, makeSample (sr, 0.002, 1, genMarker));
+    e.setPatternQuarters (18);
+    e.getPattern().set (0, 0, on());
+    e.getPattern().set (0, 4, on());   // the cut step still plays (for half a step)
+    e.setPlaying (true);
+    const double sps = e.getSamplesPerStep();
+    const auto o = onsets (render (e, (long long) std::ceil (sps * 13.4), 333));
+    const std::vector<double> want { 0.0, 4.0, 4.5, 8.5, 9.0, 13.0 };
+    bool exact = o.size() == want.size() && e.getPatternLength() == 5 && std::abs (e.getPatternSteps() - 4.5) < 1e-9;
+    for (size_t k = 0; k < o.size() && exact; ++k)
+        exact = std::llabs (o[k] - (long long) std::ceil (want[k] * sps - 1e-6)) <= 1;
+    check (exact, "pattern length 4.5 steps: the last step is cut to half, the loop wraps every 4.5 steps (" + std::to_string (o.size()) + " hits)");
+}
+
 void testPatternSwitch (double sr)
 {
     Engine e;
@@ -1347,6 +1366,7 @@ int main (int argc, char** argv)
 
     std::printf ("Phase 4\n");
     testPatternLength (sr);
+    testQuarterLength (sr);
     testPatternSwitch (sr);
     testHostSync (sr);
 

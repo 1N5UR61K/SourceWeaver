@@ -277,8 +277,69 @@ plugin test (`SourceweaverPluginTest <input folder> <output folder>`). `plugin/`
   step in every column: that was the "it always draws at the Speed" bug).
 - Sub-steps are now 24 per column (halves, quarters, eighths and triplets), and a step's hits can be longer than
   a column. Older projects open as they were.
-- **64 steps** are back: through the plus beside the grid, Grid 32 / 64 (Ctrl+Shift+G), or by setting Steps past 32.
+- **64 steps** are back: Grid 32 / 64 (Ctrl+Shift+G), or by setting Steps past 32. The grid opens at 32.
 - The grid fills its room and **scrolls sideways** when the columns don't fit (64 steps, Recursive and Modulation open).
   **Ctrl + mouse wheel** zooms (Ctrl+0 = square cells); the plain wheel scrolls.
 - Mutate in Offset mode now also moves Timing (notches) and Length (cells).
 - Weave buttons: Mutate, Pattern, Curve, Function. Longer output slider. No drum-role letters on empty rows.
+
+## Update 7 (2026-12-15): two Recursives and Recursive Mod
+
+- The **plus** beside the grid stays, whatever the number of steps (with 64 steps it used to vanish, so Recursive
+  couldn't be added again). 64 steps are no longer in its menu: set Steps past 32, or Ctrl+Shift+G.
+- Sourceweaver **opens bigger** (1590 x 1250, or as big as the screen allows): full-size grid, and no plus until
+  you widen the window.
+- **Recursive 2:** with Recursive out of the void, a plus appears beside it. It adds a second Recursive with its own
+  five modules and its own knobs.
+- **FX per row** (Sound panel, while a Recursive is out): **1**, **2**, **1+2** (half into each) or **Dry** (around
+  both). Every row starts on 1, so older projects sound the same. A row set to a Recursive that isn't out plays dry.
+  The dry rows are delayed to stay in time with the effects.
+- **Recursive Mod** replaces the MODULATION button: a plus under the racks adds it. Its 8 modulators and its matrix
+  move the knobs of both Recursives (Recursive 2's targets are under "Recursive 2: ..." in the target menu).
+  Right-clicking a knob to modulate it brings Recursive Mod out by itself. It leaves with the last Recursive.
+- Exports (WET, stems, drag-out) use the same routing. Each Recursive's Morphic has its own wavetable.
+
+## Update 8 (2026-12-16): interface tuning
+
+- **The grid follows Steps one column at a time:** past 32 steps it grows by one column per step (33 steps = 33
+  columns, up to 64) and shrinks back the same way, giving its room back to the plus and the Recursives. Steps past
+  the end are kept, just hidden. Below 32 steps the grid stays 32 wide (the rest is shaded).
+- **FX tag on every row** with a sample (while a Recursive is out): a small 1 / 2 / 1+2 / Dry box at the end of
+  the row name. Click to step through, right-click for the list; on a selected row it sets all selected rows.
+- **Mono** (Tools) now also applies to **Pattern** and **Curve**: one step per column (the loudest new one wins).
+  Their window title says "(Mono)" while it is on.
+- **Morphic** looks and plays like Recursive's: all 15 waves (Supersaw, FM, Sync, Fold, Formant, Harmonics, Chord,
+  Noise, Phase Dist added) with the **Wave Shape** knob; the scope stays, and the second screen draws the wave (or
+  the wavetable in depth, with the playing wave lit). Click it for the spectrum.
+- **Recursive Mod layout:** the modulators sit in its card under the racks, the mod matrix gets its own column at
+  the far right. On a smaller window the matrix column goes first; the MATRIX button then shows it in the module
+  page's place.
+- **Recursive's latest fixes:** the modulators' synced Rate is the same knob as in Free, stepping through the note
+  values; with MIDI Pitch on, MIDI notes play Morphic's synth and strike Plangent even with no audio coming in.
+
+## Update 9 (2026-12-19): any module in any slot, user scales (from Recursive v1.1 / v1.2)
+- **Any module in any slot:** click a module's name on a Recursive card (the small arrow) and pick another module
+  for that slot. You can have, say, two Morphics and no Erosion, or five Sediments in a row. Each copy has its own
+  knobs, its own wavetable (Morphic) and its own targets in the mod matrix (listed by chain position, e.g.
+  "1  Morphic"). Works in both Recursives; saved with the project. Old projects open unchanged.
+- **User scales:** every Scale menu (Morphic, Plangent) now ends with **User 1** and **User 2**. Pick one and a
+  **Notes** button appears beside the menu: click it for a one-octave keyboard, light the notes you want (C = the
+  Pitch / Root note), or start from "Copy a scale...". The two user scales are shared by every Morphic and Plangent
+  in both Recursives and are saved with the project. User 1 starts as Major, User 2 as Minor.
+- **(Recursive v1.3) Morphic FM waves:** the wave list adds **FM Stack**, **FM Bell** and **FM Duo** (Wave Shape =
+  how deep the FM goes). In Synth mode the **Algorithm** knob picks the FM type for every FM wave: left third Expo,
+  middle Linear, right third Thru-Zero (the knob's name says which). Tips under the mouse now explain each wave.
+- **(Recursive v1.3) Step Mod Random:** a **Random** button with a menu (Free / Walk / Gates / Melodic) next to the
+  Step Mod knobs fills the steps for you. Snap rounds them to 12 levels.
+- **(Recursive v1.4) Morphic's Algorithm knob in Synth mode** now has a job on more waves; its name shows which:
+  Square **Sub** (an octave-down square), Supersaw **Mix**, Fold **Symmetry**, Formant **Width**, Harmonics
+  **Odd / Even**, Chord **voicing** (Close, 1st / 2nd Inversion, Open), Phase Dist **PD Saw / Pulse / Reso**.
+  Timbre at 0% is now the pure wave (the fold fades in). The wave menu lists FM Stack, FM Bell and FM Duo right
+  under FM (old projects keep their wave).
+- **(Recursive v1.5) Magma:** the resonance only self-oscillates at the very top (100%); below that it rings and dies
+  away. New **ENVELOPE** (Attack, Decay, Sustain, Release, Env Amount up to 5 octaves) opens the cutoff on every
+  note the sequencer plays (or on audio hits when no MIDI comes in). The follower's knobs sit under **ENVELOPE
+  FOLLOWER**. Magma's colour is now orange-red.
+- **(Recursive v1.5) Modulators: "Note retrig"** switch beside Timing (LFO, AD, Shape, Step Mod). Off (default) = the
+  modulator keeps running, free or in tempo, whatever notes play; on = every note restarts it (still in tempo when
+  synced). Before, every sequencer note restarted them; now they only do with this switch on.

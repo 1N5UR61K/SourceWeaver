@@ -172,6 +172,7 @@ Engine::Engine()
         patTempo[(size_t) p].store (kDefaultTempo);
         patQuantize[(size_t) p].store (getDefaultQuantizeIndex());
         patLength[(size_t) p].store (kDefaultSteps);
+        patQuarters[(size_t) p].store (kDefaultSteps * 4);
         patLoopStart[(size_t) p].store (0);
     }
     for (int r = 0; r < kNumRows; ++r)
@@ -211,6 +212,7 @@ void Engine::prepare (double newSampleRate, int)
     lastSamplesPerStep = 0.0;
     rng = randomSeed;
 
+    if (bothL.empty()) { bothL.assign (2048, 0.0f); bothR.assign (2048, 0.0f); }
     stretchLimit = sampleRate > 50000.0 ? kMaxStretchVoices / 2 : kMaxStretchVoices;
     // Time-stretchers for Independent mode (all memory is reserved here, not on the audio thread).
     if (stretchers.empty())
@@ -251,7 +253,22 @@ int Engine::getLoopStart (int p) const
 
 void Engine::setPatternLength (int p, int steps)
 {
-    patLength[(size_t) clampIndex (p)].store (clampT (steps, 1, kNumSteps));
+    setPatternQuarters (p, 4 * clampT (steps, 1, kNumSteps));
+}
+
+void Engine::setPatternQuarters (int p, int quarters)
+{
+    const auto i = (size_t) clampIndex (p);
+    const int q = clampT (quarters, 1, 4 * kNumSteps);
+    patQuarters[i].store (q);
+    patLength[i].store ((q + 3) / 4);
+}
+
+double Engine::stepFraction (int col) const noexcept
+{
+    const int q = patQuarters[(size_t) playIdx].load (std::memory_order_relaxed);
+    const int rest = q % 4;
+    return (rest != 0 && col == (q + 3) / 4 - 1) ? (double) rest / 4.0 : 1.0;
 }
 
 void Engine::selectPattern (int index)
@@ -292,6 +309,7 @@ void Engine::setSlotSettings (int slot, const SlotSettings& s)
     a.gainDb.store (clampT (s.gainDb, kMinGainDb, kMaxGainDb));
     a.slices.store (clampT (s.slices, 0, kNumSteps));
     a.subHitsContinue.store (s.subHitsContinue);
+    a.fxRoute.store (clampT (s.fxRoute, 0, (int) fxRouteCount - 1));
 }
 
 SlotSettings Engine::getSlotSettings (int slot) const
@@ -310,6 +328,7 @@ SlotSettings Engine::getSlotSettings (int slot) const
     s.gainDb = a.gainDb.load();
     s.slices = a.slices.load();
     s.subHitsContinue = a.subHitsContinue.load();
+    s.fxRoute = a.fxRoute.load();
     return s;
 }
 
@@ -927,13 +946,40 @@ void Engine::renderStretchVoice (Voice& v, float* L, float* R, int n) noexcept
     }
 }
 
-void Engine::renderVoices (float* L, float* R, int n) noexcept
+void Engine::renderVoices (float* L, float* R, int n, int at) noexcept
 {
+    auto render = [this] (Voice& v, float* l, float* r, int len)
+    {
+        if (v.stretch >= 0) renderStretchVoice (v, l, r, len);
+        else                renderTapeVoice (v, l, r, len);
+    };
     for (auto& v : voices)
     {
         if (v.sample == nullptr) continue;
-        if (v.stretch >= 0) renderStretchVoice (v, L, R, n);
-        else                renderTapeVoice (v, L, R, n);
+        const int route = (! sending || v.chokeGroup == kAuditionGroup || v.slot < 0 || v.slot >= kNumSlots)
+                              ? (int) fxRouteDry : slotSettings[(size_t) v.slot].fxRoute.load (std::memory_order_relaxed);
+        if (route == fxRoute1 || route == fxRoute2)
+            render (v, sendL[route] + at, sendR[route] + at, n);
+        else if (route == fxRouteBoth)
+        {
+            // Rendered once, then half into each Recursive (both untouched = the row at its own level).
+            const int chunk = (int) bothL.size();
+            for (int pos = 0; pos < n; pos += chunk)
+            {
+                const int len = std::min (chunk, n - pos);
+                std::fill (bothL.begin(), bothL.begin() + len, 0.0f);
+                std::fill (bothR.begin(), bothR.begin() + len, 0.0f);
+                render (v, bothL.data(), bothR.data(), len);
+                for (int b = 0; b < 2; ++b)
+                    for (int k = 0; k < len; ++k)
+                    {
+                        sendL[b][at + pos + k] += 0.5f * bothL[(size_t) k];
+                        sendR[b][at + pos + k] += 0.5f * bothR[(size_t) k];
+                    }
+            }
+        }
+        else
+            render (v, L, R, n);
     }
 }
 
@@ -1014,26 +1060,35 @@ void Engine::handleTransport (int numSamples) noexcept
 void Engine::resyncToBeat (double beats, double sps) noexcept
 {
     const double stepBeats = getNoteLength (patQuantize[(size_t) playIdx].load (std::memory_order_relaxed)).beats;
-    const int len = std::max (1, patLength[(size_t) playIdx].load (std::memory_order_relaxed));
-    const int start = getLoopStart (playIdx), loopLen = std::max (1, len - start);   // beat 0 = the loop's first step
-    const double pos = beats / stepBeats;
-    const auto idx = (long long) std::floor (pos);
-    const double fracSamples = (pos - (double) idx) * sps;
-    const auto wrap = [start, loopLen] (long long v) { long long m = v % loopLen; return start + (int) (m < 0 ? m + loopLen : m); };
+    const double steps = std::max (0.25, patQuarters[(size_t) playIdx].load (std::memory_order_relaxed) / 4.0);
+    const int start = getLoopStart (playIdx);
+    const double loopLen = std::max (0.25, steps - (double) start);   // beat 0 = the loop's first step (may end on a quarter step)
+    const int lastCol = std::max (start, (int) std::ceil (steps - 1.0e-9) - 1);
+    double pos = std::fmod (beats / stepBeats, loopLen);
+    if (pos < 0.0) pos += loopLen;
+    const int idx = std::min ((int) std::floor (pos), lastCol - start);
+    const int col = start + idx;
+    const double into = (pos - (double) idx) * sps;            // samples since this step began
+    const double stepLen = stepFraction (col) * sps;
 
     for (auto& r : ratchets) r.active = false;
-    if (fracSamples < 0.5 || fracSamples > sps - 0.5)
+    if (into < 0.5)
     {
         // Right on a step: it fires on this block's first sample.
-        const long long fireIdx = fracSamples < 0.5 ? idx : idx + 1;
-        column = wrap (fireIdx - 1);
+        column = col > start ? col - 1 : lastCol;
+        samplesToNextStep = 0.0;
+    }
+    else if (into > stepLen - 0.5)
+    {
+        // Right at the end of this step: the next one fires now.
+        column = col;
         samplesToNextStep = 0.0;
     }
     else
     {
         // In the middle of a step: wait for the next one (the current one's start was missed).
-        column = wrap (idx);
-        samplesToNextStep = sps - fracSamples;
+        column = col;
+        samplesToNextStep = stepLen - into;
         playheadColumn.store (column, std::memory_order_relaxed);
     }
 }
@@ -1044,6 +1099,13 @@ void Engine::process (float* L, float* R, int n) noexcept
 
     std::fill (L, L + n, 0.0f);
     std::fill (R, R + n, 0.0f);
+    sending = sendL[0] != nullptr && sendR[0] != nullptr && sendL[1] != nullptr && sendR[1] != nullptr && ! bothL.empty();
+    if (sending)
+        for (int b = 0; b < 2; ++b)
+        {
+            std::fill (sendL[b], sendL[b] + n, 0.0f);
+            std::fill (sendR[b], sendR[b] + n, 0.0f);
+        }
 
     if (midiOutDone) { numMidiOut = 0; midiOutDone = false; }
     segmentOffset = 0;
@@ -1112,6 +1174,9 @@ void Engine::process (float* L, float* R, int n) noexcept
                 int next = column + 1;
                 if (next >= patLength[(size_t) playIdx].load (std::memory_order_relaxed)) next = getLoopStart (playIdx);
                 const bool passStart = next == getLoopStart (playIdx);
+                // A cut last step (the length ends on a quarter step): its sub-hits past the cut don't play.
+                if (passStart && stepFraction (column) < 1.0)
+                    for (auto& r : ratchets) r.active = false;
                 if (passStart)
                 {
                     const int want = selectedPattern.load (std::memory_order_relaxed);
@@ -1137,7 +1202,7 @@ void Engine::process (float* L, float* R, int n) noexcept
                     if (std::abs (b - std::round (b)) < 1.0e-6) { beatStartOffset = i; beatStartColumn = next; }
                 }
                 fireColumn (column, sps);
-                samplesToNextStep += sps;
+                samplesToNextStep += sps * stepFraction (column);
             }
             for (int row = 0; row < kNumRows; ++row)
             {
@@ -1177,7 +1242,7 @@ void Engine::process (float* L, float* R, int n) noexcept
         for (const auto& h : held)
             if (h.on) seg = std::min (seg, (int) std::max<long long> (1, h.remaining));
 
-        renderVoices (L + i, R + i, seg);
+        renderVoices (L + i, R + i, seg, i);
         if (wasPlaying)
         {
             freeBeats += (double) seg * effectiveTempo / (60.0 * sampleRate);
@@ -1200,6 +1265,20 @@ void Engine::process (float* L, float* R, int n) noexcept
 
     // Master volume (smoothed) -> soft safety limiter.
     const float target = clampT (masterVolume.load (std::memory_order_relaxed), 0.0f, 1.0f);
+    if (sending)
+    {
+        // The sends get the same volume; the limiter waits for the final mix (limit()).
+        for (int k = 0; k < n; ++k)
+        {
+            smoothedMaster = target + (smoothedMaster - target) * masterCoeff;
+            L[k] *= smoothedMaster;
+            R[k] *= smoothedMaster;
+            for (int b = 0; b < 2; ++b) { sendL[b][k] *= smoothedMaster; sendR[b][k] *= smoothedMaster; }
+        }
+        sendL[0] = sendL[1] = sendR[0] = sendR[1] = nullptr;
+        sending = false;
+    }
+    else
     for (int k = 0; k < n; ++k)
     {
         smoothedMaster = target + (smoothedMaster - target) * masterCoeff;
@@ -1220,5 +1299,19 @@ void Engine::process (float* L, float* R, int n) noexcept
     int count = 0;
     for (auto& v : voices) count += v.sample != nullptr ? 1 : 0;
     activeVoices.store (count, std::memory_order_relaxed);
+}
+
+void Engine::limit (float* L, float* R, int n) noexcept
+{
+    for (int k = 0; k < n; ++k)
+    {
+        float l = std::isfinite (L[k]) ? L[k] : 0.0f;
+        float r = std::isfinite (R[k]) ? R[k] : 0.0f;
+        const float peak = std::max (std::fabs (l), std::fabs (r));
+        limiterEnv = peak > limiterEnv ? peak : peak + (limiterEnv - peak) * limiterRelease;
+        const float g = limiterEnv > kLimiterThreshold ? kLimiterThreshold / limiterEnv : 1.0f;
+        L[k] = l * g;
+        R[k] = r * g;
+    }
 }
 } // namespace src

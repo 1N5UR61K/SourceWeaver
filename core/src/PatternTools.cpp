@@ -432,3 +432,25 @@ std::vector<std::pair<int, int>> lineCells (int r0, int c0, int r1, int c1)
     return out;
 }
 } // namespace src
+
+//==============================================================================
+void src::keepOnePerColumn (CellGrid& g, const CellGrid& base, int col, int cols)
+{
+    const int c0 = std::clamp (col, 0, kNumSteps), c1 = std::clamp (col + cols, 0, kNumSteps);
+    for (int c = c0; c < c1; ++c)
+    {
+        float best = -1.0f;
+        std::vector<int> loudest;
+        for (int r = 0; r < kNumRows; ++r)
+        {
+            const auto& v = g[(size_t) cellIndex (r, c)];
+            if (! v.active || v == base[(size_t) cellIndex (r, c)]) continue;   // only new steps compete
+            if (v.volume > best + 1.0e-6f) { best = v.volume; loudest.clear(); }
+            if (v.volume > best - 1.0e-6f) loudest.push_back (r);
+        }
+        if (loudest.empty()) continue;
+        const int keep = loudest[loudest.size() / 2];
+        for (int r = 0; r < kNumRows; ++r)
+            if (r != keep) g[(size_t) cellIndex (r, c)] = {};
+    }
+}

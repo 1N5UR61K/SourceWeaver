@@ -282,7 +282,7 @@ void SourceweaverProcessor::applyLearnTarget (LearnTarget t, float v)
             break;
         case LearnTarget::tempo:   engine.setTempo (std::round ((40.0f + v * 200.0f) * 2.0f) / 2.0f); break;   // 40-240
         case LearnTarget::grid:    engine.setQuantizeIndex (src::speedNoteIndexAt ((int) std::lround (v * (float) (src::getNumNoteLengths() - 1)))); break;
-        case LearnTarget::steps:   engine.setPatternLength (1 + (int) std::lround (v * (float) (gridColumns - 1))); break;
+        case LearnTarget::steps:   engine.setPatternLength (1 + (int) std::lround (v * (float) (src::kNumSteps - 1))); break;
         case LearnTarget::volume:  engine.setMasterVolume (v); break;
         case LearnTarget::pattern: selectPattern (juce::jmin (src::kNumPatterns - 1, (int) (v * (float) src::kNumPatterns))); break;
         case LearnTarget::bank:    setMidiBank (v >= 0.5f ? 1 : 0); break;
@@ -388,7 +388,7 @@ juce::String SourceweaverProcessor::suggestedExportName (int pattern) const
 juce::String SourceweaverProcessor::renderPattern (int pattern, const ExportOptions& opt, juce::AudioBuffer<float>& out)
 {
     pattern = juce::jlimit (0, src::kNumPatterns - 1, pattern);
-    if (opt.fx == ExportOptions::Fx::wetOnly && recursiveOn.load())
+    if (opt.fx == ExportOptions::Fx::wetOnly && anyRecursiveOn())
     {
         // The wet stem: everything you hear (each module at its own dry/wet) minus the dry pattern.
         // Both renders use the same random seed and the effects' latency is removed, so they line up exactly.
@@ -422,40 +422,54 @@ juce::String SourceweaverProcessor::renderPattern (int pattern, const ExportOpti
     const float bpm = engine.isUsingHostTempo() ? engine.getEffectiveTempo() : engine.getTempo (pattern);
     off->setTempo (0, bpm);
     off->setQuantizeIndex (0, engine.getQuantizeIndex (pattern));
-    off->setPatternLength (0, engine.getPatternLength (pattern));
+    off->setPatternQuarters (0, engine.getPatternQuarters (pattern));
     off->setLoopStart (0, engine.getLoopStart (pattern));
     off->setMasterVolume (engine.getMasterVolume());
     off->setSyncToHost (false);
     off->setRandomSeed (0x5eed);
 
-    // Recursive's effects (wet / wet only): a copy of the chain with the same knobs, after the sequencer.
-    std::unique_ptr<mmfx::Chain> fx;
-    std::unique_ptr<recursive::Modulation> fxMod;   // its own modulators, started from the top like the pattern
+    // Recursive's effects (wet / wet only): a copy of each Recursive with the same knobs, after the sequencer.
+    // Each row plays into its own Recursive (its FX route); the rest goes around them, delayed by their latency.
+    std::array<std::unique_ptr<mmfx::Chain>, kUnits> fx;
+    std::unique_ptr<recursive::Modulation> fxMod;   // Recursive Mod's own copy, started from the top like the pattern
     int fxLatency = 0;
-    if (opt.fx != ExportOptions::Fx::dry && recursiveOn.load())
+    const bool withFx = opt.fx != ExportOptions::Fx::dry && anyRecursiveOn();
+    if (withFx)
     {
-        fx = std::make_unique<mmfx::Chain>();
-        fxMod = std::make_unique<recursive::Modulation> (apvts);
-        fxMod->prepare (opt.sampleRate);
-        for (int i = 0; i < kMods; ++i) fxMod->setData (i, modData[(size_t) i]);
-        applyRecursiveParams (apvts, *fx, getRecursiveOrder());
-        fx->prepare (opt.sampleRate, block);
-        fx->warps.wavetable.store (wtOwned.get());   // Morphic's wavetable (it stays put while we render)
-        fxLatency = fx->latency();
-        std::vector<float> z ((size_t) block, 0.0f), z2 ((size_t) block, 0.0f);
-        fx->process (z.data(), z2.data(), block, {});   // settles the module order before the first note
-        fx->reset();
+        if (modOn.load())
+        {
+            fxMod = std::make_unique<recursive::Modulation> (apvts);
+            fxMod->prepare (opt.sampleRate);
+            for (int i = 0; i < kMods; ++i) fxMod->setData (i, modData[(size_t) i]);
+        }
+        for (int u = 0; u < kUnits; ++u)
+        {
+            if (! recursiveOn[(size_t) u].load()) continue;
+            auto& c = fx[(size_t) u];
+            c = std::make_unique<mmfx::Chain>();
+            applyRecursiveParams (unitRaw[(size_t) u], *c, getRecursiveOrder (u), getRecursiveTypes (u));
+            c->prepare (opt.sampleRate, block);
+            for (int sl = 0; sl < mmfx::Chain::kSlots; ++sl)   // each Morphic's wavetable (it stays put while we render)
+                c->warpsAt[sl].wavetable.store (wtOwned[wtIndex (u, sl)].get());
+            fxLatency = c->latency();
+            std::vector<float> z ((size_t) block, 0.0f), z2 ((size_t) block, 0.0f);
+            c->process (z.data(), z2.data(), block, {});   // settles the module order before the first note
+            c->reset();
+        }
     }
     std::array<bool, 128> held {};
     int heldCount = 0;
     float lastNote = 48.0f;
     bool midiSeen = false;
     double fxPos = 0.0;
+    std::array<std::vector<float>, 4> sends;
+    for (auto& v : sends) v.assign ((size_t) block, 0.0f);
+    std::vector<float> aroundL, aroundR;   // the rows that go around the effects (not delayed yet)
 
     off->setPlaying (true);
 
     // One pass of the loop (from its start to the end).
-    const auto frames = (long long) std::llround ((engine.getPatternLength (pattern) - engine.getLoopStart (pattern)) * off->getSamplesPerStep());
+    const auto frames = (long long) std::llround ((engine.getPatternSteps (pattern) - engine.getLoopStart (pattern)) * off->getSamplesPerStep());
     if (frames <= 0) return "The pattern has no length.";
     const auto maxTail = (long long) (kMaxTailSeconds * opt.sampleRate);
 
@@ -465,61 +479,98 @@ juce::String SourceweaverProcessor::renderPattern (int pattern, const ExportOpti
         const auto from = (long long) L.size();
         L.resize ((size_t) (from + count));
         R.resize ((size_t) (from + count));
+        if (withFx) { aroundL.resize ((size_t) (from + count)); aroundR.resize ((size_t) (from + count)); }
         for (long long p = from; p < from + count; p += block)
         {
             const int n = (int) std::min<long long> (block, from + count - p);
-            off->process (L.data() + p, R.data() + p, n);
-            if (fx != nullptr)
+            if (! withFx)
             {
-                mmfx::ProcessContext ctx;
-                for (int k = 0; k < off->getNumMidiOut(); ++k)
+                off->process (L.data() + p, R.data() + p, n);
+                continue;
+            }
+            off->setSends (sends[0].data(), sends[1].data(), sends[2].data(), sends[3].data());
+            off->process (aroundL.data() + p, aroundR.data() + p, n);
+            float* bl[kUnits] = { sends[0].data(), sends[2].data() };
+            float* br[kUnits] = { sends[1].data(), sends[3].data() };
+            mmfx::ProcessContext ctx;
+            for (int k = 0; k < off->getNumMidiOut(); ++k)
+            {
+                const auto& e = off->getMidiOut()[k];
+                const int note = e.data1 & 127;
+                if ((e.status & 0xf0) == 0x90 && e.data2 > 0)
                 {
-                    const auto& e = off->getMidiOut()[k];
-                    const int note = e.data1 & 127;
-                    if ((e.status & 0xf0) == 0x90 && e.data2 > 0)
-                    {
-                        if (! held[(size_t) note]) { held[(size_t) note] = true; ++heldCount; }
-                        lastNote = (float) note;
-                        midiSeen = true;
-                        ctx.noteOn = true;
-                    }
-                    else if ((e.status & 0xf0) == 0x80 || (e.status & 0xf0) == 0x90)
-                    {
-                        if (held[(size_t) note]) { held[(size_t) note] = false; --heldCount; }
-                    }
+                    if (! held[(size_t) note]) { held[(size_t) note] = true; ++heldCount; }
+                    lastNote = (float) note;
+                    midiSeen = true;
+                    ctx.noteOn = true;
                 }
-                ctx.gate = heldCount > 0;
-                ctx.note = lastNote;
-                ctx.midiActive = midiSeen;
-                ctx.bpm = bpm;
-                ctx.playing = true;
-                ctx.ppq = fxPos;
-                if (fxMod->anyOn())
+                else if ((e.status & 0xf0) == 0x80 || (e.status & 0xf0) == 0x90)
                 {
-                    // The modulators move the knobs every 64 samples, as when it plays.
-                    for (int o = 0, len = 0; o < n; o += len)
-                    {
-                        len = juce::jmin (64, n - o);
-                        mmfx::ProcessContext c = ctx;
-                        if (o > 0) c.noteOn = false;
-                        c.ppq = fxPos + (double) o * bpm / (60.0 * opt.sampleRate);
-                        mmfx::ModClock mc;
-                        mc.running = true;
-                        mc.bpm = bpm;
-                        mc.ppq = c.ppq;
-                        fxMod->run (len, mc, (ctx.noteOn && o == 0) || (p == 0 && o == 0), false);
-                        applyRecursiveParams (apvts, *fx, getRecursiveOrder(), fxMod.get());
-                        fxMod->listen (L.data() + p + o, R.data() + p + o, len);
-                        fx->process (L.data() + p + o, R.data() + p + o, len, c);
-                    }
+                    if (held[(size_t) note]) { held[(size_t) note] = false; --heldCount; }
                 }
-                else
+            }
+            ctx.gate = heldCount > 0;
+            ctx.note = lastNote;
+            ctx.midiActive = midiSeen;
+            ctx.bpm = bpm;
+            ctx.playing = true;
+            ctx.ppq = fxPos;
+            const bool modding = fxMod != nullptr && fxMod->anyOn();
+            const int step = modding ? 64 : n;   // the modulators move the knobs every 64 samples, as when it plays
+            for (int o = 0, len = 0; o < n; o += len)
+            {
+                len = juce::jmin (step, n - o);
+                mmfx::ProcessContext c = ctx;
+                if (o > 0) c.noteOn = false;
+                c.ppq = fxPos + (double) o * bpm / (60.0 * opt.sampleRate);
+                if (modding)
                 {
-                    fx->process (L.data() + p, R.data() + p, n, ctx);
+                    mmfx::ModClock mc;
+                    mc.running = true;
+                    mc.bpm = bpm;
+                    mc.ppq = c.ppq;
+                    fxMod->run (len, mc, ctx.noteOn && o == 0, p == 0 && o == 0, false);
+                    float lsum[64], rsum[64];   // the envelope followers hear everything, before the effects
+                    for (int i = 0; i < len; ++i)
+                    {
+                        lsum[i] = aroundL[(size_t) (p + o + i)] + sends[0][(size_t) (o + i)] + sends[2][(size_t) (o + i)];
+                        rsum[i] = aroundR[(size_t) (p + o + i)] + sends[1][(size_t) (o + i)] + sends[3][(size_t) (o + i)];
+                    }
+                    fxMod->listen (lsum, rsum, len);
                 }
-                fxPos += (double) n * bpm / (60.0 * opt.sampleRate);
+                for (int u = 0; u < kUnits; ++u)
+                    if (fx[(size_t) u] != nullptr)
+                    {
+                        if (modding) applyRecursiveParams (unitRaw[(size_t) u], *fx[(size_t) u], getRecursiveOrder (u), getRecursiveTypes (u), fxMod.get());
+                        fx[(size_t) u]->process (bl[u] + o, br[u] + o, len, c);
+                    }
+            }
+            fxPos += (double) n * bpm / (60.0 * opt.sampleRate);
+            // The effects' outputs; the rows of a Recursive that isn't there go around with the dry ones.
+            for (int i = 0; i < n; ++i)
+            {
+                float wl = 0.0f, wr = 0.0f;
+                for (int u = 0; u < kUnits; ++u)
+                {
+                    if (fx[(size_t) u] != nullptr) { wl += bl[u][i]; wr += br[u][i]; }
+                    else { aroundL[(size_t) (p + i)] += bl[u][i]; aroundR[(size_t) (p + i)] += br[u][i]; }
+                }
+                L[(size_t) (p + i)] = wl;
+                R[(size_t) (p + i)] = wr;
             }
         }
+    };
+    // With the effects: the rows around them arrive late by the latency (like the live sound), then the limiter.
+    auto mixAround = [&]
+    {
+        if (! withFx) return;
+        const auto total = (long long) L.size();
+        for (long long i = total - 1; i >= 0; --i)
+        {
+            const long long src = i - fxLatency;
+            if (src >= 0) { L[(size_t) i] += aroundL[(size_t) src]; R[(size_t) i] += aroundR[(size_t) src]; }
+        }
+        off->limit (L.data(), R.data(), (int) total);
     };
 
     long long start = fxLatency, length = frames;   // the effects arrive late by their latency: skip it
@@ -537,6 +588,9 @@ juce::String SourceweaverProcessor::renderPattern (int pattern, const ExportOpti
             tail += block;
             float peak = 0.0f;
             for (auto i = from; i < (long long) L.size(); ++i) peak = std::max ({ peak, std::abs (L[(size_t) i]), std::abs (R[(size_t) i]) });
+            if (withFx)
+                for (auto i = from; i < (long long) L.size(); ++i)
+                    peak = std::max ({ peak, std::abs (aroundL[(size_t) i]), std::abs (aroundR[(size_t) i]) });
             quietFor = peak < 1.0e-4f ? quietFor + block : 0;
         }
         length = (long long) L.size() - fxLatency - std::max (0LL, quietFor - (long long) (0.05 * opt.sampleRate));
@@ -549,6 +603,7 @@ juce::String SourceweaverProcessor::renderPattern (int pattern, const ExportOpti
         start = frames + fxLatency;
     }
 
+    mixAround();
     out.setSize (2, (int) length);
     out.copyFrom (0, 0, L.data() + start, (int) length);
     out.copyFrom (1, 0, R.data() + start, (int) length);
@@ -585,7 +640,7 @@ juce::String SourceweaverProcessor::exportMidi (int pattern, const juce::File& f
     const double stepBeats = src::getNoteLength (engine.getQuantizeIndex (pattern)).beats;
     const int length = engine.getPatternLength (pattern);
     const int loopStart = engine.getLoopStart (pattern);   // the file starts at the loop start
-    const double endTick = (length - loopStart) * stepBeats * ppq;
+    const double endTick = (engine.getPatternSteps (pattern) - loopStart) * stepBeats * ppq;   // (may end on a quarter step)
 
     juce::MidiMessageSequence conductor;
     auto name = juce::MidiMessage::textMetaEvent (3, suggestedExportName (pattern));
@@ -701,7 +756,7 @@ juce::String SourceweaverProcessor::exportWavWithFx (int pattern, ExportOptions 
                                                      const juce::File& file, juce::StringArray& written)
 {
     using Fx = ExportOptions::Fx;
-    opt.fx = recursiveOn.load() && fxMode == 1 ? Fx::wet : Fx::dry;
+    opt.fx = anyRecursiveOn() && fxMode == 1 ? Fx::wet : Fx::dry;
     if (! stems)
     {
         opt.onlyRow = -1;
@@ -733,7 +788,7 @@ juce::StringArray SourceweaverProcessor::makeDragWavFiles (int pattern, juce::St
 {
     const auto dir = getUserFolder ("Output");
     const auto name = suggestedExportName (pattern);
-    const int mode = recursiveOn.load() ? exportFxMode : 0;
+    const int mode = anyRecursiveOn() ? exportFxMode : 0;
     const auto tag = mode == 1 ? juce::String (" wet") : juce::String();
     auto file = dir.getChildFile (name + tag + ".wav");
     if (exportStems)

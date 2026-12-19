@@ -17,7 +17,29 @@ SourceweaverProcessor::SourceweaverProcessor()
       apvts (*this, nullptr, "RECURSIVE", params::createLayout())
 {
     const auto order = mmfx::Chain::defaultOrder();
-    for (int i = 0; i < mmfx::Chain::kSlots; ++i) recursiveOrder[(size_t) i].store (order[(size_t) i]);
+    for (auto& o : recursiveOrder)
+        for (int i = 0; i < mmfx::Chain::kSlots; ++i) o[(size_t) i].store (order[(size_t) i]);
+    for (auto& t : recursiveTypes)
+        for (int i = 0; i < mmfx::Chain::kSlots; ++i) t[(size_t) i].store (i);
+    // Each Recursive's knobs by their plain IDs ("r2_drv_drive" is Recursive 2's "drv_drive"), and every
+    // slot's knobs per module type ("s1_wrp_algo" = slot 1's Morphic "wrp_algo"; Morphic's own slot: "wrp_algo").
+    for (auto* prm : getParameters())
+        if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (prm))
+        {
+            const auto id = r->getParameterID();
+            const int unit = id.startsWith ("r2_") ? 1 : 0;
+            const auto plain = unit == 1 ? id.substring (3) : id;
+            auto* raw = apvts.getRawParameterValue (id);
+            auto& u = unitRaw[(size_t) unit];
+            u.raw[plain.toStdString()] = raw;
+            if (id.startsWith ("usr"))   // the user scales are shared: both Recursives read them
+                unitRaw[1].raw[id.toStdString()] = raw;
+            const auto base = params::baseParamId (plain);
+            const int t = params::typeOfParam (base);
+            if (t < 0 || base.endsWith ("_on") || base.endsWith ("_mix")) continue;
+            for (int sl = 0; sl < mmfx::Chain::kSlots; ++sl)
+                if (params::slotParamId (sl, t, base) == plain) u.slot[(size_t) sl][(size_t) t][base.toStdString()] = raw;
+        }
     formats.registerBasicFormats();
     loadPreferences();
     startTimerHz (30);
@@ -41,7 +63,15 @@ void SourceweaverProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     fxMaxBlock = juce::jlimit (64, 2048, samplesPerBlock);
     fxScratch.assign ((size_t) fxMaxBlock, 0.0f);
     pullRecursiveParams();
-    chain.prepare (takeRate, fxMaxBlock);
+    for (auto& c : chains) c.prepare (takeRate, fxMaxBlock);
+    // The sends: room for any block the host may send (bigger blocks just go through without them).
+    const int sendSize = juce::jmax (8192, samplesPerBlock);
+    for (auto& b : sendBuf) b.assign ((size_t) sendSize, 0.0f);
+    fxLatency = chains[0].latency();
+    for (auto& d : dryDelay) d.assign ((size_t) (fxLatency + sendSize + 1), 0.0f);
+    dryDelayPos = 0;
+    fxListen[0].assign ((size_t) fxMaxBlock, 0.0f);
+    fxListen[1].assign ((size_t) fxMaxBlock, 0.0f);
     modulation.prepare (takeRate);
     fxNotesHeld = 0;
     fxHeld.fill (false);
@@ -90,6 +120,7 @@ void SourceweaverProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     // Controllers go to a queue for the message thread.
     const int n = buffer.getNumSamples();
     int done = 0;
+    fxSplit = anyRecursiveOn() && buffer.getNumChannels() >= 2 && n <= (int) sendBuf[0].size();
     midiOutBuffer.clear();
 
     // Keep the audio input before the sequencer writes its output over the same buffer.
@@ -142,7 +173,7 @@ void SourceweaverProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     renderSegment (buffer, done, n - done, hp);
     for (int ch = 2; ch < buffer.getNumChannels(); ++ch) buffer.clear (ch, 0, n);
     for (const auto meta : midiOutBuffer) fxMidi (meta.getMessage());   // the sequencer's own notes play Recursive too
-    if (recursiveOn.load (std::memory_order_relaxed)) processRecursive (buffer, n, hp);
+    if (fxSplit || anyRecursiveOn()) processRecursive (buffer, n, hp);   // (fxSplit: the sends hold this block's rows)
     midi.clear();   // the input was used above; what goes out is the sequencer's notes
     midi.addEvents (midiOutBuffer, 0, n, 0);
     recordInput (buffer, n);
@@ -212,6 +243,8 @@ void SourceweaverProcessor::renderSegment (juce::AudioBuffer<float>& buffer, int
     if (channels >= 2)
     {
         engine.setHostPosition (hostAt (start));
+        if (fxSplit)   // Recursive in the void: each row into its own Recursive (or around them)
+            engine.setSends (sendBuf[0].data() + start, sendBuf[1].data() + start, sendBuf[2].data() + start, sendBuf[3].data() + start);
         engine.process (buffer.getWritePointer (0) + start, buffer.getWritePointer (1) + start, len);
         collectMidiOut (start);
         for (int k = 0; k < engine.getNumClicks() && numPendingClicks < (int) pendingClicks.size(); ++k)
@@ -660,6 +693,7 @@ juce::ValueTree SourceweaverProcessor::slotToTree (int slot, const juce::File& s
     t.setProperty ("voiceMode", s.voiceMode == src::VoiceMode::overlap ? "overlap" : "cut", nullptr);
     t.setProperty ("maxNotes", s.overlapVoices, nullptr);
     t.setProperty ("subHits", s.subHitsContinue ? "continue" : "restart", nullptr);
+    t.setProperty ("fx", s.fxRoute, nullptr);   // which Recursive the row plays into (0 = 1, 1 = 2, 2 = both, 3 = dry)
     t.setProperty ("fadeIn", s.fadeInMs, nullptr);
     t.setProperty ("fadeOut", s.fadeOutMs, nullptr);
     t.setProperty ("start", s.start, nullptr);
@@ -681,6 +715,7 @@ void SourceweaverProcessor::loadSlotFromTree (const juce::ValueTree& t, const ju
     s.voiceMode = t.getProperty ("voiceMode").toString() == "overlap" ? src::VoiceMode::overlap : src::VoiceMode::cut;
     s.overlapVoices = t.getProperty ("maxNotes", 4);
     s.subHitsContinue = t.getProperty ("subHits").toString() == "continue";   // older projects: restart, as they sounded
+    s.fxRoute = juce::jlimit (0, (int) src::fxRouteCount - 1, (int) t.getProperty ("fx", 0));   // older projects: Recursive 1
     s.fadeInMs = t.getProperty ("fadeIn", 0.0f);
     s.fadeOutMs = t.getProperty ("fadeOut", 0.0f);
     s.start = t.getProperty ("start", 0.0f);
@@ -823,7 +858,7 @@ juce::String SourceweaverProcessor::loadPatternTree (int p, const juce::ValueTre
     engine.setTempo (p, (float) t.getProperty ("tempo", src::kDefaultTempo));
     const int q = src::findNoteLength (t.getProperty ("grid", "1/16").toString().toRawUTF8());
     engine.setQuantizeIndex (p, q >= 0 ? q : src::getDefaultQuantizeIndex());
-    engine.setPatternLength (p, juce::jmin (gridColumns, (int) t.getProperty ("length", src::kDefaultSteps)));
+    engine.setPatternLength (p, (int) t.getProperty ("length", src::kDefaultSteps));   // (whole steps: a "quarters" length from 16 Dec rounds up)
     engine.setLoopStart (p, (int) t.getProperty ("loopStart", 0));
 
     src::CellGrid grid {};
@@ -920,7 +955,7 @@ juce::String SourceweaverProcessor::loadProjectTree (const juce::ValueTree& t, c
     engine.setSyncToHost ((bool) t.getProperty ("syncToHost", true));
     sliceToGrid = (SliceToGrid) juce::jlimit (0, 3, (int) t.getProperty ("sliceToGrid", 0));
     loadMappings (t.getChildWithName ("MidiMap"));   // a project without mappings keeps the current ones
-    gridColumns = (int) t.getProperty ("gridColumns", src::kDefaultSteps) > src::kDefaultSteps ? src::kNumSteps : src::kDefaultSteps;
+    gridColumns = juce::jlimit (src::kDefaultSteps, src::kNumSteps, (int) t.getProperty ("gridColumns", src::kDefaultSteps));
     src::setGridColumns (gridColumns);
     const int oldDrawGrid = src::findNoteLength (t.getProperty ("drawGrid", "").toString().toRawUTF8());
     {
@@ -1062,12 +1097,12 @@ double SourceweaverProcessor::drawGridColumns() const
     return src::getNoteLength (drawGridIndex).beats / 0.25;
 }
 
-void SourceweaverProcessor::setGridColumns (int columns)
+void SourceweaverProcessor::setGridColumns (int columns, bool trim)
 {
-    gridColumns = columns > src::kDefaultSteps ? src::kNumSteps : src::kDefaultSteps;   // 32 or 64 columns
+    gridColumns = juce::jlimit (src::kDefaultSteps, src::kNumSteps, columns);   // 32 to 64 columns (one per step past 32)
     src::setGridColumns (gridColumns);
     // Back to 32: patterns that were longer end at the edge again (their steps are kept).
-    for (int p = 0; p < src::kNumPatterns; ++p)
+    for (int p = 0; p < src::kNumPatterns && trim; ++p)
     {
         if (engine.getPatternLength (p) > gridColumns) engine.setPatternLength (p, gridColumns);
         engine.setLoopStart (p, engine.getLoopStart (p));

@@ -17,6 +17,7 @@ Modulation::Modulation (juce::AudioProcessorValueTreeState& s)
                                raw ("rndph"), raw ("atk"), raw ("rel"), raw ("thresh"), raw ("gain"), raw ("model"), raw ("speed"),
                                raw ("curve"), raw ("skew"), raw ("oneshot"), raw ("steps"), raw ("slope"), raw ("slamt"), raw ("macro") };
         bipRaw[(size_t) m] = raw ("bip");
+        retrigRaw[(size_t) m] = raw ("retrig");
         boxes[(size_t) m].publish (mmfx::ModData {});
     }
     for (int r = 0; r < params::kModRows; ++r)
@@ -75,7 +76,7 @@ float Modulation::polarised (int m) const noexcept
     return v;
 }
 
-void Modulation::run (int len, const mmfx::ModClock& clock, bool retrigger, bool paused) noexcept
+void Modulation::run (int len, const mmfx::ModClock& clock, bool noteOn, bool restart, bool paused) noexcept
 {
     // 1. The modulators (their own knobs can be modulated too: last step's values).
     for (int m = 0; m < params::kMods; ++m)
@@ -110,7 +111,10 @@ void Modulation::run (int len, const mmfx::ModClock& clock, bool retrigger, bool
         if (boxes[(size_t) m].fetch (scratch)) mod.setData (scratch);
         // Stopped: hold still (the envelope follower still listens, the Macro still turns).
         if (paused && p.type != mmfx::Modulator::ENV && p.type != mmfx::Modulator::MACRO) continue;
-        mod.tick (len, clock, retrigger);
+        // A note restarts the cycle only with Note retrig on (a one-shot Shape always: it is played by notes).
+        const bool byNote = noteOn && ((retrigRaw[(size_t) m] != nullptr && retrigRaw[(size_t) m]->load (std::memory_order_relaxed) > 0.5f)
+                                       || (p.type == mmfx::Modulator::SHAPE && p.oneShot));
+        mod.tick (len, clock, restart || byNote, byNote && ! restart);
     }
 
     // 2. The matrix: add every row's amount x modulator onto its target (in the knob's 0..1 range).

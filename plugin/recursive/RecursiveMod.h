@@ -23,7 +23,9 @@ public:
     /** The envelope followers listen to the chain's input. */
     void listen (const float* l, const float* r, int n) noexcept;
     /** Advance the modulators by len samples and work out every target's modulated value. */
-    void run (int len, const mmfx::ModClock& clock, bool retrigger, bool paused) noexcept;
+    /** noteOn = a MIDI note started (restarts only modulators with Note retrig on, or a one-shot Shape);
+        restart = the transport (re)started (restarts all). */
+    void run (int len, const mmfx::ModClock& clock, bool noteOn, bool restart, bool paused) noexcept;
     /** Forget the modulated values (every knob back to its own setting). */
     void clear() noexcept;
     bool active() const noexcept { return numOverrides > 0; }
@@ -55,7 +57,8 @@ private:
     mmfx::ModData scratch;
     std::array<ModRaw, params::kMods> modRaw {};
     std::array<RowRaw, params::kModRows> rowRaw {};
-    std::array<std::atomic<float>*, params::kMods> bipRaw {};   // Unipolar / Bipolar switches
+    std::array<std::atomic<float>*, params::kMods> bipRaw {};
+    std::array<std::atomic<float>*, params::kMods> retrigRaw {};   // Note retrig switches (Recursive v1.5)   // Unipolar / Bipolar switches
     float polarised (int m) const noexcept;                     // a modulator's output after its switch: 0..1 or -1..1
     std::vector<juce::RangedAudioParameter*> destParams;   // params::modDestinations() (nullptr = not in Sourceweaver)
     std::vector<std::atomic<float>*> destRaw;

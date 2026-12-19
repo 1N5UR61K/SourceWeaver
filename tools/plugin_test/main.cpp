@@ -1009,8 +1009,28 @@ int main (int argc, char** argv)
             proc.setGridColumns (32);
             se.resized();
             check (eng.getPatternLength() == 32, "grid: back to 32 ends longer patterns at 32");
-            se.getLengthBoxForTest().setValue (40);
-            check (proc.getGridColumns() == 64 && eng.getPatternLength() == 40, "grid: Steps past 32 widens it to 64");
+            {
+                // The grid follows Steps one column at a time past 32 (and shrinks back); steps past the end are kept.
+                auto& box = se.getLengthBoxForTest();
+                auto colsAt = [&] (int steps) { box.setValue (steps); se.resized(); return proc.getGridColumns() == juce::jmax (32, steps) && grid.getColumns() == juce::jmax (32, steps); };
+                const bool grow = colsAt (33) && colsAt (40) && colsAt (63) && colsAt (64);
+                eng.getPattern().set (0, 38, { true, 0.7f });
+                const int wAt40 = (colsAt (40), grid.getWidth());
+                const bool shrink = colsAt (39) && grid.getWidth() <= wAt40 && colsAt (32) && colsAt (12);
+                const bool kept = eng.getPattern().get (0, 38).active;
+                // Whole steps only (Shift too).
+                box.setValue (32);
+                const auto now2 = juce::Time::getCurrentTime();
+                juce::MouseEvent ev (juce::Desktop::getInstance().getMainMouseSource(), {}, juce::ModifierKeys (juce::ModifierKeys::shiftModifier),
+                                     0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &box, &box, now2, {}, now2, 0, false);
+                box.mouseWheelMove (ev, { 0.0f, 0.5f, false, false, false });
+                const bool whole = eng.getPatternLength() == 33 && eng.getPatternQuarters() == 33 * 4 && proc.getGridColumns() == 33;
+                check (grow && shrink && kept && whole,
+                       "grid: Steps past 32 grows the grid one column per step (33, 40, 63, 64) and shrinks it back step by step; "
+                       "steps past the end kept; whole steps only");
+                eng.getPattern().set (0, 38, {});
+                colsAt (64);
+            }
             // Zoom (Ctrl + wheel) and sideways scrolling; the loop bar follows the scroll.
             const float w0 = grid.getCellWidth();
             const auto mid = grid.getLocalBounds().getCentre().toFloat();
@@ -1106,6 +1126,19 @@ int main (int argc, char** argv)
         check (! proc.isRecursiveOn() && se.getRackForTest() == nullptr && se.voidShownForTest(), "Recursive: hidden to begin with, the void shows on a big window");
         ed->setSize (1270, 800);
         check (! se.voidShownForTest(), "Layout: on a small window there is no void (and no plus)");
+        {
+            // The opening size (owner's screenshot, 15 Dec): full-size grid, no plus until the window is widened.
+            std::unique_ptr<juce::AudioProcessorEditor> fresh (proc.createEditor());
+            fresh->setSize (1590, 1250);
+            auto& fe = dynamic_cast<SourceweaverEditor&> (*fresh);
+            check (! fe.voidShownForTest(), "Layout: at the opening size there is no plus beside the grid");
+            auto img = fresh->createComponentSnapshot (fresh->getLocalBounds());
+            juce::PNGImageFormat png;
+            auto f = out.getChildFile ("window_default.png");
+            f.deleteFile();
+            juce::FileOutputStream os (f);
+            png.writeImageToStream (img, os);
+        }
         ed->setSize (1900, 1050);
         se.showSecretMenuForTest (2);
         check (proc.isRecursiveOn() && se.getRackForTest() != nullptr && se.getRackForTest()->getWidth() > 200
@@ -1235,20 +1268,31 @@ int main (int argc, char** argv)
                    && ! se.getModPanelForTest()->getScreenBounds().intersects (se.getModulePageForTest()->getScreenBounds()),
                "Recursive modulation: the MODULATION panel shows beside the module page (both at once)");
         {
-            // The matrix sits in the rack, under the MODULATION button; on a big window MOD PAGE is not needed.
+            // The modulators sit in Recursive Mod's card, under the rack; the matrix has its own column at the far
+            // right on a big window (so MATRIX is not needed).
             auto* mx = se.getModMatrixForTest();
-            check (mx != nullptr && mx->getParentComponent() == se.getRackForTest() && mx->getHeight() > 120
-                       && ! se.getModPageButtonForTest().isVisible(),
-                   "Recursive modulation: the matrix shows in the rack under MODULATION (" + juce::String (mx != nullptr ? mx->getHeight() : 0) + " px tall)");
-            // A smaller window: no column for the modulators, so MOD PAGE shows them in the module page's place.
+            auto* mp = se.getModPanelForTest();
+            auto* card = se.getModCardForTest();
+            auto shown = [e = (juce::Component*) ed.get()] (juce::Component* c)
+            {
+                for (; c != nullptr && c != e; c = c->getParentComponent())
+                    if (! c->isVisible()) return false;
+                return c == e;
+            };
+            const auto pageB = se.getModulePageForTest()->getScreenBounds();
+            check (mx != nullptr && mp != nullptr && card != nullptr && card->isParentOf (mp) && mp->getWidth() > 380
+                       && card->getY() >= se.getRackForTest()->getBottom() && proc.isModOn()
+                       && se.modShownForTest() && shown (mx) && mx->getScreenBounds().getX() > pageB.getRight() - 2
+                       && mx->getHeight() > 300 && ! se.getModPageButtonForTest().isVisible(),
+                   "Recursive Mod: the modulators show in its card under the rack, the matrix in the far-right column ("
+                       + juce::String (mp != nullptr ? mp->getWidth() : 0) + " / " + juce::String (mx != nullptr ? mx->getHeight() : 0) + " px)");
+            // A smaller window: the matrix's column goes first; MATRIX shows it in the module page's place.
             ed->setSize (1500, 900);
-            const bool rackShown = se.getRackForTest()->isVisible();
-            const bool pageBtn = se.getModPageButtonForTest().isVisible();
+            const bool rackShown = se.getRackForTest()->isVisible() && shown (mp);
+            const bool pageBtn = se.getModPageButtonForTest().isVisible() && ! se.modShownForTest();
             se.getModPageButtonForTest().triggerClick();
             juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
-            const bool modsInPage = se.modShownForTest() == false && se.getModPanelForTest()->isVisible()
-                                    && se.getModPanelForTest()->getParentComponent() != nullptr
-                                    && se.pageShownForTest() && se.getModPanelForTest()->getWidth() > 200;
+            const bool matrixInPage = se.modShownForTest() == false && shown (mx) && se.pageShownForTest() && mx->getWidth() > 200;
             {
                 auto img = ed->createComponentSnapshot (ed->getLocalBounds());
                 juce::PNGImageFormat png;
@@ -1259,8 +1303,8 @@ int main (int argc, char** argv)
             }
             se.getRackForTest()->select (2);   // clicking a module goes back to its page
             const bool backToModule = se.getModulePageForTest() != nullptr && ! se.getModPageButtonForTest().getToggleState();
-            check (rackShown && pageBtn && modsInPage && backToModule,
-                   "Recursive modulation: on a smaller window MOD PAGE shows the modulators in the module page's place, a module click goes back");
+            check (rackShown && pageBtn && matrixInPage && backToModule,
+                   "Recursive Mod: on a smaller window the matrix column goes first (modulators stay); MATRIX shows the matrix in the module page's place");
             ed->setSize (1900, 1050);
             se.getRackForTest()->select (1);
         }
@@ -1471,6 +1515,115 @@ int main (int argc, char** argv)
             check (sound && proc.wavetableName().contains ("WT"),
                    "Morphic: Square and Wavetable (from a row's sound: " + proc.wavetableName() + ") play " + err);
         }
+        // Recursive v1.3: the three FM waves play in Synth mode with each FM type (Algorithm thirds).
+        {
+            bool ok = true;
+            juce::String peaks;
+            for (int carrier : { 15, 16, 17 })
+                for (float algo : { 0.1f, 0.5f, 0.9f })
+                {
+                    setPlain ("wrp_carrier", (float) carrier);
+                    setPlain ("wrp_mode", 1.0f);   // Synth
+                    setPlain ("wrp_algo", algo);
+                    eng.setPlaying (true);
+                    float pk = 0.0f;
+                    bool fin = true;
+                    for (int b = 0; b < 60; ++b)
+                    {
+                        io.clear();
+                        proc.processBlock (io, midi);
+                        for (int i = 0; i < 512; ++i) { fin = fin && std::isfinite (io.getSample (0, i)); pk = juce::jmax (pk, std::abs (io.getSample (0, i))); }
+                    }
+                    eng.setPlaying (false);
+                    ok = ok && fin && pk > 0.001f && pk < 4.0f;
+                    peaks << juce::String (pk, 2) << " ";
+                }
+            setPlain ("wrp_carrier", 4.0f);
+            setPlain ("wrp_mode", 2.0f);
+            setPlain ("wrp_algo", 0.3f);
+            check (ok, "Morphic: FM Stack, FM Bell and FM Duo play with expo, linear and through-zero FM (peaks " + peaks + ")");
+        }
+        // Recursive v1.5: Magma's ADSR opens the cutoff on the sequencer's notes (or hits); the resonance stays tame below 100%.
+        {
+            setPlain ("flt_on", 1.0f);
+            setPlain ("flt_cutoff", 200.0f);
+            setPlain ("flt_res", 0.9f);
+            setPlain ("flt_edec", 200.0f);
+            bool fin = true;
+            auto sweep = [&] (float amount)   // highest cutoff reached over a few notes
+            {
+                setPlain ("flt_eamt", amount);
+                eng.setPlaying (true);
+                float hi = 0.0f;
+                for (int b = 0; b < 200; ++b)
+                {
+                    io.clear();
+                    proc.processBlock (io, midi);
+                    hi = juce::jmax (hi, proc.getChain (0).filter.displayCutoff.load());
+                    for (int i = 0; i < 512; ++i) fin = fin && std::isfinite (io.getSample (0, i));
+                }
+                eng.setPlaying (false);
+                return hi;
+            };
+            const float lo = sweep (0.0f), hi = sweep (1.0f);
+            se.showModulePageForTest (1, 0);
+            {
+                auto img = se.createComponentSnapshot (se.getLocalBounds());
+                juce::PNGImageFormat png;
+                auto pf = out.getChildFile ("window_magma.png");
+                pf.deleteFile();
+                juce::FileOutputStream os (pf);
+                png.writeImageToStream (img, os);
+            }
+            setPlain ("flt_eamt", 0.0f);
+            setPlain ("flt_res", 0.2f);
+            setPlain ("flt_cutoff", 8000.0f);
+            setPlain ("flt_on", 0.0f);
+            const auto& dd = params::modDestinations();
+            const bool targets = std::find (dd.begin(), dd.end(), juce::String ("r2_s3_flt_eamt")) != dd.end();
+            check (fin && hi > lo * 4.0f && targets && proc.getChain (0).filter.params.adsrDecayMs > 100.0f,
+                   "Magma: the ADSR opens the cutoff on the notes (highest " + juce::String (lo, 0) + " Hz without it, " + juce::String (hi, 0) + " Hz with it)");
+        }
+        // Recursive v1.4: in Synth the Algorithm knob has a job on more waves (Square = Sub, Harmonics = Odd / Even, ...),
+        // and the wave menu lists the FM family under FM (linked by id, not by position).
+        {
+            auto playPeakDiff = [&] (int carrier)
+            {
+                setPlain ("wrp_carrier", (float) carrier);
+                setPlain ("wrp_mode", 1.0f);
+                std::vector<float> a[2];
+                for (int k = 0; k < 2; ++k)
+                {
+                    setPlain ("wrp_algo", k == 0 ? 0.05f : 0.95f);
+                    eng.setPlaying (true);
+                    for (int b = 0; b < 40; ++b)
+                    {
+                        io.clear();
+                        proc.processBlock (io, midi);
+                        if (b >= 30) for (int i = 0; i < 512; ++i) a[k].push_back (io.getSample (0, i));
+                    }
+                    eng.setPlaying (false);
+                }
+                double rmsA = 0, rmsB = 0;
+                for (size_t i = 0; i < a[0].size(); ++i) { rmsA += a[0][i] * a[0][i]; rmsB += a[1][i] * a[1][i]; }
+                return std::abs (std::sqrt (rmsA) - std::sqrt (rmsB)) / juce::jmax (1.0e-6, std::sqrt (rmsA) + std::sqrt (rmsB));
+            };
+            const double sub = playPeakDiff (4), harm = playPeakDiff (11);
+            setPlain ("wrp_carrier", 4.0f);
+            setPlain ("wrp_mode", 2.0f);
+            setPlain ("wrp_algo", 0.3f);
+            se.showModulePageForTest (2, 0);
+            juce::ComboBox* waves = nullptr;
+            if (auto* page = se.getModulePageForTest())
+                for (auto* c : page->getChildren())
+                    if (auto* cb = dynamic_cast<juce::ComboBox*> (c); cb != nullptr && cb->getNumItems() == 18) waves = cb;
+            const bool order = waves != nullptr && waves->getItemId (8) == 16 && waves->getItemText (8) == "FM Stack"
+                               && waves->getSelectedId() == 5;   // Square (value 4) still selected by id
+            check (sub > 0.01 && harm > 0.01 && order,
+                   "Morphic: Algorithm changes Square (Sub) and Harmonics (Odd / Even) in Synth; the wave menu lists FM Stack under FM ("
+                       + juce::String (sub, 3) + ", " + juce::String (harm, 3) + ", menu "
+                       + (waves == nullptr ? juce::String ("none") : juce::String (waves->getItemId (8)) + " " + waves->getItemText (8) + " sel " + juce::String (waves->getSelectedId())) + ")");
+        }
         se.getRackForTest()->select (2);
         {
             // Lay the Modulation panel out again (the app's timer does this), then the switch shows on the picture.
@@ -1540,6 +1693,237 @@ int main (int argc, char** argv)
                    + juce::String (proc.getModData (0).steps[3]) + " / " + proc.wavetableName() + ")");
         se.showSecretMenuForTest (2);
         check (! proc.isRecursiveOn() && se.getRackForTest() == nullptr, "Recursive: sent back into the void");
+        // With 64 columns the plus must stay, so Recursive can always be called (and called back) out of the void.
+        proc.setGridColumns (64);
+        se.resized();
+        check (se.voidShownForTest(), "64 columns: the void and its plus still show on a big window");
+        se.showSecretMenuForTest (2);
+        check (proc.isRecursiveOn() && se.getRackForTest() != nullptr, "64 columns: Recursive can be added");
+        se.showSecretMenuForTest (2);
+        check (! proc.isRecursiveOn() && se.voidShownForTest(), "64 columns: after removing Recursive the plus comes back");
+        se.showSecretMenuForTest (2);
+        check (proc.isRecursiveOn() && se.getRackForTest() != nullptr, "64 columns: Recursive can be added again");
+        se.showSecretMenuForTest (2);
+        proc.setGridColumns (32);
+        proc.newProject();
+    }
+
+    // 14b. Recursive 2 and Recursive Mod (Dec 2026): a second rack beside the first, rows choose 1 / 2 / both / dry.
+    {
+        proc.newProject();
+        auto& eng = proc.getEngine();
+        proc.prepareToPlay (48000.0, 512);
+        std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
+        ed->setSize (2560, 1300);
+        auto& se = dynamic_cast<SourceweaverEditor&> (*ed);
+        check (! se.plus2ShownForTest() && ! se.modPlusShownForTest() && ! se.getSoundPanelForTest().fxShownForTest(),
+               "Recursive 2: no extra pluses (and no FX choice) before Recursive is out");
+        se.showSecretMenuForTest (2);
+        check (proc.isRecursiveOn() && se.plus2ShownForTest() && se.modPlusShownForTest() && se.getSoundPanelForTest().fxShownForTest(),
+               "Recursive 2: with Recursive out, a plus beside it (Recursive 2), a plus under it (Recursive Mod), FX in the Sound panel");
+        se.showSecretMenuForTest (3);
+        auto* r1 = se.getRackForTest();
+        auto* r2 = se.getRack2ForTest();
+        check (proc.isRecursiveOn (1) && r1 != nullptr && r2 != nullptr && r2->isVisible() && r2->getX() >= r1->getRight()
+                   && ! se.plus2ShownForTest() && se.modPlusShownForTest(),
+               "Recursive 2: the plus beside Recursive adds Recursive 2 next to it");
+        se.showSecretMenuForTest (4);
+        auto* card = se.getModCardForTest();
+        check (proc.isModOn() && card != nullptr && card->isVisible() && card->getY() >= r1->getBottom() && ! se.modPlusShownForTest()
+                   && se.getModPanelForTest() != nullptr,
+               "Recursive Mod: the plus under the racks adds Recursive Mod (its card under them, the modulators beside the page)");
+        // Recursive 2's module page, its knobs carry the r2_ IDs (for modulation and the rings).
+        r2->select (1);
+        auto* page = se.getModulePageForTest();
+        bool r2Ids = page != nullptr && page->getUnit() == 1;
+        if (page != nullptr)
+        {
+            std::function<void (juce::Component*)> walk = [&] (juce::Component* c)
+            {
+                if (dynamic_cast<juce::Slider*> (c) != nullptr && c->getComponentID().isNotEmpty())
+                    r2Ids = r2Ids && c->getComponentID().startsWith ("r2_");
+                for (auto* k : c->getChildren()) walk (k);
+            };
+            walk (page);
+        }
+        check (r2Ids, "Recursive 2: its module page drives its own knobs (r2_...)");
+        {
+            auto img = ed->createComponentSnapshot (ed->getLocalBounds());
+            juce::PNGImageFormat png;
+            auto pf = out.getChildFile ("window_recursive2.png");
+            pf.deleteFile();
+            juce::FileOutputStream os (pf);
+            png.writeImageToStream (img, os);
+        }
+
+        // The routing, checked offline (exports): Recursive 1 = Magma low-pass at 200 Hz, Recursive 2 = every module off.
+        proc.loadIntoSlot (0, in.getChildFile ("long.wav"));
+        for (int c = 0; c < 32; c += 2) eng.getPattern().set (0, c, { true, 0.9f });
+        auto setP = [&] (const char* id, float plain) { auto* p = proc.apvts.getParameter (id); p->setValueNotifyingHost (p->convertTo0to1 (plain)); };
+        setP ("flt_on", 1.0f); setP ("flt_cutoff", 200.0f); setP ("flt_mix", 1.0f);
+        using Fx = SourceweaverProcessor::ExportOptions::Fx;
+        auto diff = [] (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b)
+        {
+            double d = 0.0;
+            const int n = juce::jmin (a.getNumSamples(), b.getNumSamples());
+            for (int i = 0; i < n; ++i) d += std::abs (a.getSample (0, i) - b.getSample (0, i));
+            return d / juce::jmax (1, n);
+        };
+        auto render = [&] (Fx fx)
+        {
+            SourceweaverProcessor::ExportOptions o;
+            o.fx = fx;
+            juce::AudioBuffer<float> b;
+            proc.renderPattern (eng.getSelectedPattern(), o, b);
+            return b;
+        };
+        auto route = [&] (int r) { auto set = eng.getSlotSettings (0); set.fxRoute = r; eng.setSlotSettings (0, set); };
+        const auto dry = render (Fx::dry);
+        route (src::fxRoute1);   const auto via1 = render (Fx::wet);
+        route (src::fxRoute2);   const auto via2 = render (Fx::wet);
+        route (src::fxRouteDry); const auto viaDry = render (Fx::wet);
+        route (src::fxRouteBoth); const auto viaBoth = render (Fx::wet);
+        check (dry.getMagnitude (0, dry.getNumSamples()) > 0.01f && diff (via1, dry) > 1.0e-3,
+               "FX routes: a row on 1 goes through Recursive 1 (filtered: " + juce::String (diff (via1, dry), 5) + ")");
+        check (diff (via2, dry) < 1.0e-4 && diff (viaDry, dry) < 1.0e-4,
+               "FX routes: on 2 (all modules off) or Dry it comes out untouched and in time ("
+                   + juce::String (diff (via2, dry), 6) + " / " + juce::String (diff (viaDry, dry), 6) + ")");
+        check (diff (viaBoth, via1) > 1.0e-4 && diff (viaBoth, dry) > 1.0e-4,
+               "FX routes: 1+2 is half through each (between the two)");
+        route (src::fxRoute1);
+        proc.setRecursiveOn (false, 0);
+        const auto noR1 = render (Fx::wet);
+        check (diff (noR1, dry) < 1.0e-4, "FX routes: rows on 1 play dry while Recursive 1 is away");
+        proc.setRecursiveOn (true, 0);
+
+        // Live: Recursive 2 plays its rows, with no bad numbers; the latency is reported.
+        route (src::fxRoute2);
+        setP ("r2_drv_on", 1.0f);
+        eng.setPlaying (true);
+        juce::AudioBuffer<float> io (2, 512);
+        juce::MidiBuffer midi;
+        bool finite = true;
+        float peak = 0.0f;
+        for (int b = 0; b < 200; ++b)
+        {
+            io.clear();
+            proc.processBlock (io, midi);
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < 512; ++i) { finite = finite && std::isfinite (io.getSample (ch, i)); peak = juce::jmax (peak, std::abs (io.getSample (ch, i))); }
+        }
+        check (finite && peak > 0.01f && peak <= 1.0f && proc.getLatencySamples() == proc.getChain (1).latency(),
+               "Recursive 2: plays its rows live (peak " + juce::String (peak, 2) + ", latency " + juce::String (proc.getLatencySamples()) + ")");
+
+        // Recursive Mod moves Recursive 2's knobs too.
+        const auto& dests = params::modDestinations();
+        const int cutoff2 = (int) (std::find (dests.begin(), dests.end(), juce::String ("r2_flt_cutoff")) - dests.begin());
+        setP ("r2_flt_on", 1.0f);
+        setP ("mod1_type", 1.0f);   // LFO
+        setP ("mod1_sync", 0.0f);
+        setP ("mod1_rate", 8.0f);
+        proc.setModRow (0, 1, cutoff2 + 1, 0.8f);
+        float lo = 1.0e9f, hi = 0.0f;
+        for (int b = 0; b < 100; ++b)
+        {
+            io.clear();
+            proc.processBlock (io, midi);
+            lo = juce::jmin (lo, proc.getChain (1).filter.params.cutoffHz);
+            hi = juce::jmax (hi, proc.getChain (1).filter.params.cutoffHz);
+        }
+        eng.setPlaying (false);
+        check (cutoff2 < (int) dests.size() && hi > lo * 1.5f,
+               "Recursive Mod: an LFO sweeps Recursive 2's cutoff (" + juce::String (lo, 0) + " .. " + juce::String (hi, 0) + " Hz)");
+
+        // Each Morphic has its own wavetable.
+        {
+            juce::String err;
+            const bool made = proc.wavetableFromRow (0, err, 1);
+            check (made && proc.wavetableName (1).contains ("WT") && proc.wavetableName (0).isEmpty()
+                       && proc.getChain (1).warps.wavetable.load() != nullptr && proc.getChain (0).warps.wavetable.load() == nullptr,
+                   "Recursive 2: its Morphic gets its own wavetable (" + proc.wavetableName (1) + "), Recursive 1's stays as it was");
+        }
+        // Any module in any slot (Recursive v1.1): Recursive 2's first slot (Erosion's) holds a Morphic with its own knobs.
+        {
+            const int lat0 = proc.getLatencySamples();
+            proc.setRecursiveType (1, 0, mmfx::MODULE_WARPS);
+            setP ("r2_s1_wrp_algo", 0.9f);
+            setP ("r2_drv_on", 1.0f);
+            juce::String err;
+            const bool wt = proc.wavetableFromRow (0, err, 1, 0);
+            bool finite = true;
+            for (int b = 0; b < 40; ++b)
+            {
+                io.clear();
+                proc.processBlock (io, midi);
+                for (int ch = 0; ch < 2; ++ch)
+                    for (int i = 0; i < 512; ++i) finite = finite && std::isfinite (io.getSample (ch, i));
+            }
+            auto& c1 = proc.getChain (1);
+            check (c1.type (0) == mmfx::MODULE_WARPS && std::abs (c1.warpsAt[0].params.algorithm - 0.9f) < 1.0e-3f
+                       && std::abs (c1.warps.params.algorithm - 0.9f) > 0.1f && proc.getChain (0).type (0) == mmfx::MODULE_DRIVE
+                       && wt && c1.warpsAt[0].wavetable.load() != nullptr && proc.wavetableName (1, 0).contains ("WT")
+                       && finite && proc.getLatencySamples() == lat0 && lat0 == c1.latency(),
+                   "any module in any slot: Recursive 2's slot 1 plays a Morphic with its own knobs and wavetable (latency stays "
+                       + juce::String (lat0) + ")");
+            const auto& d2 = params::modDestinations();
+            const bool inList = std::find (d2.begin(), d2.end(), juce::String ("r2_s1_wrp_algo")) != d2.end()
+                                && std::find (d2.begin(), d2.end(), juce::String ("s3_drv_drive")) != d2.end();
+            se.getRack2ForTest()->select (0);
+            auto* page = se.getModulePageForTest();
+            bool pageIds = false;
+            if (page != nullptr)
+                for (auto* c : page->getChildren())
+                    pageIds = pageIds || c->getComponentID() == "r2_s1_wrp_algo";
+            check (inList && page != nullptr && page->getType() == mmfx::MODULE_WARPS && pageIds,
+                   "any module in any slot: the slot's page shows Morphic's knobs (its own copies), and the matrix can target them");
+            {
+                auto img = ed->createComponentSnapshot (ed->getLocalBounds());
+                juce::PNGImageFormat png;
+                auto pf = out.getChildFile ("window_slot_types.png");
+                pf.deleteFile();
+                juce::FileOutputStream os (pf);
+                png.writeImageToStream (img, os);
+            }
+        }
+        // User scales (Recursive v1.2): User 1 / User 2 in any Scale menu play the notes picked on the keyboard.
+        {
+            setP ("usr1_notes", (float) 0x91);        // root, major third, fifth
+            setP ("r2_s1_wrp_scale", (float) mmfx::Scales::kUser1);
+            setP ("rng_scale", (float) mmfx::Scales::kUser2);
+            for (int b = 0; b < 2; ++b) { io.clear(); proc.processBlock (io, midi); }
+            const auto d = mmfx::Scales::get (proc.getChain (1).warpsAt[0].params.scale);
+            const bool notes = d.len == 3 && d.deg[0] == 0 && d.deg[1] == 4 && d.deg[2] == 7;
+            const bool minor = proc.getChain (0).rings.params.scale == mmfx::Scales::fromMask (mmfx::Scales::kUser2Default);
+            auto* page = se.getModulePageForTest();
+            if (page != nullptr) page->resized();
+            bool notesButton = false;
+            if (page != nullptr)
+                for (auto* c : page->getChildren())
+                    if (auto* tb = dynamic_cast<juce::TextButton*> (c); tb != nullptr && tb->getButtonText() == "Notes")
+                        notesButton = tb->isVisible();
+            check (notes && minor && notesButton && juce::String (mmfx::Scales::name (mmfx::Scales::kUser1)) == "User 1",
+                   "user scales: User 1 plays its picked notes (C E G) in Recursive 2's slot-1 Morphic, User 2 starts as Minor; Notes button on the page");
+        }
+        // Saved with the project: both Recursives, Recursive Mod, each row's FX choice.
+        const auto f = out.getChildFile ("two recursives.srcproj");
+        proc.saveToFile (proc.projectToTree (f), f);
+        proc.newProject();
+        const bool fresh = ! proc.isRecursiveOn (1) && ! proc.isModOn() && eng.getSlotSettings (0).fxRoute == 0;
+        proc.loadFile (f);
+        check (fresh && proc.isRecursiveOn (0) && proc.isRecursiveOn (1) && proc.isModOn() && eng.getSlotSettings (0).fxRoute == src::fxRoute2
+                   && proc.apvts.getParameter ("r2_drv_on")->getValue() > 0.5f
+                   && proc.wavetableName (1).contains ("WT") && proc.wavetableName (0).isEmpty()
+                   && proc.getRecursiveType (1, 0) == mmfx::MODULE_WARPS && proc.getRecursiveType (0, 0) == mmfx::MODULE_DRIVE
+                   && proc.wavetableName (1, 0).contains ("WT")
+                   && juce::roundToInt (proc.apvts.getRawParameterValue ("usr1_notes")->load()) == 0x91,
+               "Recursive 2: saved with the project (both Recursives, Recursive Mod, the rows' FX, its own wavetables, the slot's Morphic)");
+        se.showSecretMenuForTest (2);   // Recursive 1 away: Recursive 2 stays, alone
+        check (! proc.isRecursiveOn (0) && proc.isRecursiveOn (1) && se.getRackForTest() == nullptr && se.getRack2ForTest() != nullptr
+                   && se.getModCardForTest() != nullptr,
+               "Recursive 2: stays when Recursive 1 leaves (with Recursive Mod)");
+        se.showSecretMenuForTest (3);
+        check (! proc.anyRecursiveOn() && ! proc.isModOn() && se.getModCardForTest() == nullptr && se.voidShownForTest(),
+               "Recursive Mod leaves with the last Recursive; the void's plus is back");
         proc.newProject();
     }
 

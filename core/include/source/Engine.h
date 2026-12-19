@@ -66,7 +66,12 @@ struct SlotSettings
     int       slices = 0;                      // > 0: the sample is cut into this many equal slices, one per step
     bool      subHitsContinue = false;         // sub-steps: false = each hit restarts the sound; true = each hit plays
                                                // the sound from where it would be at that moment (gate-like)
+    int       fxRoute = 0;                     // which Recursive this row plays into (see FxRoute)
 };
+
+/** Where a row's sound goes when Recursive is in the void: Recursive 1, Recursive 2, both (half into each),
+    or around them (dry). Only used when process() is given send buses (setSends). */
+enum FxRoute { fxRoute1 = 0, fxRoute2 = 1, fxRouteBoth = 2, fxRouteDry = 3, fxRouteCount = 4 };
 
 //==============================================================================
 /** What a row does when one of its steps plays. Auto = its sample if it has one, otherwise a MIDI note
@@ -172,6 +177,12 @@ public:
     //--- audio thread ---------------------------------------------------------
     /** Overwrites left/right with numSamples of output. */
     void process (float* left, float* right, int numSamples) noexcept;
+    /** For the next process() call only: rows are split by their FX route. Left/right get the dry rows (and
+        the auditions); send 1 / 2 get the rows for Recursive 1 / 2 (each also overwritten). All three get the
+        master volume, but no limiter: call limit() on the final mix. */
+    void setSends (float* l1, float* r1, float* l2, float* r2) noexcept { sendL[0] = l1; sendR[0] = r1; sendL[1] = l2; sendR[1] = r2; }
+    /** The safety limiter on its own (after the sends have been mixed back). */
+    void limit (float* left, float* right, int numSamples) noexcept;
 
     //--- transport (any thread) -----------------------------------------------
     /** The Play button. (With "sync to host", the DAW's play also starts the sequencer.) */
@@ -215,7 +226,16 @@ public:
     void  setQuantizeIndex (int pattern, int index);
     int   getQuantizeIndex (int pattern) const { return patQuantize[(size_t) clampIndex (pattern)].load(); }
     void  setPatternLength (int pattern, int steps);
+    /** The number of columns the pattern uses (its length rounded up to a whole step). */
     int   getPatternLength (int pattern) const { return patLength[(size_t) clampIndex (pattern)].load(); }
+    /** The exact length in quarter steps (4 = one step): the last step can be cut to 1/4, 1/2 or 3/4. */
+    void  setPatternQuarters (int pattern, int quarters);
+    int   getPatternQuarters (int pattern) const { return patQuarters[(size_t) clampIndex (pattern)].load(); }
+    void  setPatternQuarters (int quarters)  { setPatternQuarters (selectedPattern.load(), quarters); }
+    int   getPatternQuarters() const         { return getPatternQuarters (selectedPattern.load()); }
+    /** The length in steps (e.g. 31.75). */
+    double getPatternSteps (int pattern) const { return getPatternQuarters (pattern) / 4.0; }
+    double getPatternSteps() const         { return getPatternSteps (selectedPattern.load()); }
 
     //--- following the DAW ----------------------------------------------------
     /** On: use the DAW's tempo, and its play/stop and position whenever it plays. */
@@ -289,6 +309,7 @@ public:
     /** The pattern being played, its length and its step size (audio thread). */
     int    getPlayingIndex() const noexcept       { return playIdx; }
     int    getPlayingLength() const noexcept      { return patLength[(size_t) playIdx].load (std::memory_order_relaxed); }
+    double getPlayingSteps() const noexcept       { return patQuarters[(size_t) playIdx].load (std::memory_order_relaxed) / 4.0; }
     double getPlayingSamplesPerStep() const noexcept { return playingSamplesPerStep(); }
 
     //--- info -----------------------------------------------------------------
@@ -366,12 +387,15 @@ private:
         std::atomic<float> fadeInMs { 0.0f }, fadeOutMs { 0.0f }, start { 0.0f }, end { 1.0f }, gainDb { 0.0f };
         std::atomic<int>   slices { 0 };
         std::atomic<bool>  subHitsContinue { false };
+        std::atomic<int>   fxRoute { 0 };
     };
 
     static int clampIndex (int i) { return i < 0 ? 0 : (i >= kNumPatterns ? kNumPatterns - 1 : i); }
     void handleTransport (int numSamples) noexcept;
     /** Puts the playhead where `beats` (quarter notes from the pattern's start) falls at the current speed. */
     void resyncToBeat (double beats, double sps) noexcept;
+    /** How much of a step this column of the playing pattern lasts: 1, or 1/4..3/4 for a cut last step. */
+    double stepFraction (int col) const noexcept;
     double playingSamplesPerStep() const noexcept;
     void fireColumn (int column, double samplesPerStep) noexcept;
     void triggerCell (int row, const CellValue& c, double stretchFactor, long long gate, bool gateOneShots = false,
@@ -385,7 +409,10 @@ private:
     void freeVoice (Voice& v) noexcept;
     Voice* allocateVoice() noexcept;
     int  allocateStretcher() noexcept;
-    void renderVoices (float* left, float* right, int numSamples) noexcept;
+    void renderVoices (float* left, float* right, int numSamples, int at) noexcept;
+    float* sendL[2] {}, *sendR[2] {};             // setSends(): only for the current process() call
+    bool sending = false;
+    std::vector<float> bothL, bothR;              // a row going into both Recursives (rendered once, split)
     void renderTapeVoice (Voice& v, float* left, float* right, int numSamples) noexcept;
     void renderStretchVoice (Voice& v, float* left, float* right, int numSamples) noexcept;
     void fillStretchInput (Voice& v, StretchSlot& s, int frames) noexcept;
@@ -418,7 +445,8 @@ private:
     std::array<Pattern, kNumPatterns> patterns;
     std::array<std::atomic<float>, kNumPatterns> patTempo;
     std::array<std::atomic<int>,   kNumPatterns> patQuantize;
-    std::array<std::atomic<int>,   kNumPatterns> patLength;
+    std::array<std::atomic<int>,   kNumPatterns> patLength;     // columns used (= ceil (quarters / 4))
+    std::array<std::atomic<int>,   kNumPatterns> patQuarters;   // exact length, in quarter steps
     std::array<std::atomic<int>,   kNumPatterns> patLoopStart;
     std::atomic<int>  selectedPattern { 0 };
     std::atomic<int>  playingPatternPublic { 0 };

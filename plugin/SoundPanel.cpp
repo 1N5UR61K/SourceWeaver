@@ -181,6 +181,27 @@ SoundPanel::SoundPanel (SourceweaverProcessor& p) : proc (p), wave (p)
                  "Continue: every sub-hit plays the sound from where it would be at that moment, so the hits\n"
                  "chop up one running sound (like a gate) instead of restarting it. Switching a row to Loop sets this too.");
 
+    fxLabel.setText ("FX", juce::dontSendNotification);
+    fxLabel.setColour (juce::Label::textColourId, look::textDim);
+    addChildComponent (fxLabel);
+    {
+        static const char* tips[] = {
+            "FX 1: this row plays into Recursive.",
+            "FX 2: this row plays into Recursive 2 (add it with the plus beside Recursive). Without Recursive 2, the row plays dry.",
+            "FX 1+2: this row plays into both Recursives, half into each.",
+            "Dry: this row goes around the Recursives, untouched." };
+        for (size_t k = 0; k < fxButtons.size(); ++k)
+        {
+            auto& b = fxButtons[k];
+            b.setClickingTogglesState (true);
+            b.setRadioGroupId (2005);
+            b.setTooltip (tips[k]);
+            b.setConnectedEdges ((k > 0 ? juce::Button::ConnectedOnLeft : 0) | (k < 3 ? juce::Button::ConnectedOnRight : 0));
+            b.onClick = [this] { push (Field::fx); };
+            addChildComponent (b);
+        }
+    }
+
     setupSlider (overlapCount, overlapLabel, "Max notes", 1, src::kMaxOverlapVoices, 1, 0, "",
                  "How many notes of this row can ring at once in Overlap mode (the oldest stops first).");
     setupSlider (gain, gainLabel, "Gain", src::kMinGainDb, src::kMaxGainDb, 0.1, 0, " dB",
@@ -318,6 +339,8 @@ void SoundPanel::refresh()
     (set.pitchMode == src::PitchMode::independent ? independent : tape).setToggleState (true, juce::dontSendNotification);
     (set.voiceMode == src::VoiceMode::overlap ? overlap : cut).setToggleState (true, juce::dontSendNotification);
     (set.subHitsContinue ? continueHits : restartHits).setToggleState (true, juce::dontSendNotification);
+    fxButtons[(size_t) juce::jlimit (0, 3, set.fxRoute)].setToggleState (true, juce::dontSendNotification);
+    if (proc.anyRecursiveOn() != fxRowShown) resized();
     overlapCount.setValue (set.overlapVoices, juce::dontSendNotification);
     overlapCount.setEnabled (set.voiceMode == src::VoiceMode::overlap);
     gain.setValue (set.gainDb, juce::dontSendNotification);
@@ -341,6 +364,8 @@ void SoundPanel::updateEnabled()
     const bool sample = proc.getEngine().rowPlaysSample (slot) && ! proc.isSlotEmpty (slot);
     for (juce::Component* c : { (juce::Component*) &oneShot, (juce::Component*) &loop, (juce::Component*) &tape,
                                 (juce::Component*) &restartHits, (juce::Component*) &continueHits, (juce::Component*) &subHitsLabel,
+                                (juce::Component*) &fxLabel, (juce::Component*) &fxButtons[0], (juce::Component*) &fxButtons[1],
+                                (juce::Component*) &fxButtons[2], (juce::Component*) &fxButtons[3],
                                 (juce::Component*) &independent, (juce::Component*) &gain, (juce::Component*) &fadeIn,
                                 (juce::Component*) &fadeOut, (juce::Component*) &playbackLabel, (juce::Component*) &pitchLabel,
                                 (juce::Component*) &gainLabel, (juce::Component*) &fadeInLabel, (juce::Component*) &fadeOutLabel })
@@ -416,6 +441,10 @@ void SoundPanel::push (Field field)
                 set.subHitsContinue = set.loop;
                 break;
             case Field::subHits:      set.subHitsContinue = continueHits.getToggleState(); break;
+            case Field::fx:
+                for (int k = 0; k < 4; ++k)
+                    if (fxButtons[(size_t) k].getToggleState()) set.fxRoute = k;
+                break;
             case Field::pitch:        set.pitchMode = independent.getToggleState() ? src::PitchMode::independent : src::PitchMode::tape; break;
             case Field::voices:       set.voiceMode = overlap.getToggleState() ? src::VoiceMode::overlap : src::VoiceMode::cut; break;
             case Field::overlapCount: set.overlapVoices = (int) overlapCount.getValue(); break;
@@ -464,6 +493,18 @@ void SoundPanel::resized()
     choiceRow (pitchLabel, tape, independent);
     choiceRow (voicesLabel, cut, overlap);
     choiceRow (subHitsLabel, restartHits, continueHits);
+    fxRowShown = proc.anyRecursiveOn();
+    fxLabel.setVisible (fxRowShown);
+    for (auto& b : fxButtons) b.setVisible (fxRowShown);
+    if (fxRowShown)
+    {
+        auto row = area.removeFromTop (26);
+        fxLabel.setBounds (row.removeFromLeft (64));
+        const int w = row.getWidth() / 4;
+        for (size_t k = 0; k < fxButtons.size(); ++k)
+            fxButtons[k].setBounds (k < 3 ? row.removeFromLeft (w) : row);
+        area.removeFromTop (6);
+    }
 
     auto sliderRow = [&area] (juce::Label& l, juce::Slider& s)
     {

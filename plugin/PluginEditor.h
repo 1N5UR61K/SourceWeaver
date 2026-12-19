@@ -23,6 +23,8 @@ public:
     double getValue() const { return value; }
     void   setDefaultValue (double v) { defaultValue = v; }
     void   setRange (double lo, double hi) { minV = lo; maxV = hi; setValue (value, juce::dontSendNotification); }
+    /** Values land on whole units (dragging, scrolling, typing); with Shift held, on `fineUnit` (0 = off). */
+    void   setSnap (double unit, double fineUnit) { snapUnit = unit; snapFine = fineUnit; }
 
     std::function<void()> onValueChange;
 
@@ -38,7 +40,8 @@ private:
     juce::String format (double v) const;
 
     double minV, maxV, coarse, fine;
-    double value = 0.0, defaultValue = 0.0, dragStart = 0.0;
+    double value = 0.0, defaultValue = 0.0, dragStart = 0.0, rawDrag = 0.0, snapUnit = 0.0, snapFine = 0.0;
+    double snapped (double v, bool fine) const;
     float  anchorY = 0.0f;
     bool   dragged = false;
 };
@@ -130,7 +133,7 @@ public:
     SourceweaverProcessor& processor() { return proc; }
     void showHint (const juce::String& text);
     /** Redraws the modulation bands on the knobs now (while a modulation amount is being dragged). */
-    void refreshModRings() { if (rack != nullptr) updateModRings(); }
+    void refreshModRings() { if (rack != nullptr || rack2 != nullptr) updateModRings(); }
     RowList& getRowList() { return rowList; }   // for the headless test
     LoopBar& getLoopBar() { return loopBar; }
     KeyCommandSet& getCommandsForTest() { return commands; }
@@ -202,7 +205,7 @@ private:
     juce::Label lengthLabel;
     NumberBox lengthBox { 1, src::kNumSteps, 0.15, 0.05 };
     juce::TextButton syncButton { "Sync" }, fileButton { "File" };
-    int shownPattern = -1;
+    int shownPattern = -1, shownLength = -1;
     bool shownHostTempo = false;
     void refreshPatternControls();
     void showFileMenu();
@@ -255,21 +258,32 @@ private:
     juce::Image backdrop;                      // the textured wall behind everything
     juce::Rectangle<int> sigilArea;
     VoidPad voidPad, brandPad { false };
-    // Recursive, when it has been called out of the void.
-    std::unique_ptr<recursive::Rack> rack;
+    VoidPad plus2Pad, modPad;                    // beside the rack: a second Recursive; under it: Recursive Mod
+    // Recursive (and Recursive 2), when they have been called out of the void.
+    std::unique_ptr<recursive::Rack> rack, rack2;
     std::unique_ptr<recursive::ModulePage> modulePage;
-    std::unique_ptr<ModPanel> modPanel;          // Recursive's Modulation panel (rack: MODULATION), beside the module page
-    std::unique_ptr<ModPanel> modMatrix;         // the mod matrix, inside the rack under MODULATION
-    juce::TextButton modPageButton { "MOD PAGE" };   // shows the modulators in the module page's place
+    std::unique_ptr<recursive::ModCard> modCard; // Recursive Mod, under the racks: MATRIX and the modulators
+    std::unique_ptr<ModPanel> modPanel;          // Recursive Mod's modulators, in its card (modCardView)
+    std::unique_ptr<ModPanel> modMatrix;         // the mod matrix: far-right column, or the module page's place
+    juce::Viewport modCardView;                  // scrolls the modulators inside the card
+    std::unique_ptr<recursive::Rack> makeRack (int unit);
+    recursive::Rack* rackFor (int unit) { return unit == 1 ? rack2.get() : rack.get(); }
+    juce::TextButton modPageButton { "MATRIX" };   // shows the mod matrix in the module page's place
     bool modPageOpen = false, modColumnShown = false;
     juce::Viewport pageView, modView;
     void showModulation (bool show);
     void closeModulation();
     void updateModRings();                       // knobs show where the modulators push them
     void syncRecursive();               // shows / hides the rack to match the processor
-    void showModulePage (int moduleId); // -1 = back to the Sound panel
+    void showModulePage (int moduleId, int unit = 0); // -1 = back to the Sound panel
 public:
     recursive::Rack* getRackForTest() { return rack.get(); }
+    recursive::Rack* getRack2ForTest() { return rack2.get(); }
+    recursive::ModCard* getModCardForTest() { return modCard.get(); }
+    bool plus2ShownForTest() const { return plus2Pad.isVisible(); }
+    bool modPlusShownForTest() const { return modPad.isVisible(); }
+    void showModulePageForTest (int moduleId, int unit) { showModulePage (moduleId, unit); }
+    SoundPanel& getSoundPanelForTest() { return soundPanel; }
     bool voidShownForTest() const { return voidPad.isVisible(); }
     bool modShownForTest() const { return modView.isVisible(); }
     bool pageShownForTest() const { return pageView.isVisible(); }
@@ -282,6 +296,8 @@ public:
     void showSecretMenuForTest (int choice) { applySecret (choice); }
 private:
     void applySecret (int choice);
+    void fitGridToLength();   // 64 columns only while the pattern is longer than 32 steps
+    void toggleGridWidth();   // 32 <-> 64 columns (Ctrl+Shift+G)
     int shownGridColumns = -1;
 
     RowList rowList;

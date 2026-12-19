@@ -37,7 +37,7 @@ void SourceweaverEditor::nudgeLoop (int dStart, int dEnd)
     }
     if (end > e.getPatternLength()) { e.setPatternLength (end); e.setLoopStart (s); }
     else                            { e.setLoopStart (s); e.setPatternLength (end); }
-    lengthBox.setValue (e.getPatternLength(), juce::dontSendNotification);
+    lengthBox.setValue (e.getPatternSteps(), juce::dontSendNotification);
     grid.repaint();
     loopBar.repaint();
 }
@@ -116,7 +116,7 @@ void SourceweaverEditor::registerCommands()
     //--- Grid
     c.add ("grid.guide", "Grid", "Guide on / off", { key ('G') }, [this] { pressButton (guideButton); });
     c.add ("grid.clear", "Grid", "Clear the grid", { key (KP::backspaceKey, ctrl) }, [this] { if (clearGridButton.onClick) clearGridButton.onClick(); });
-    c.add ("grid.width64", "Grid", "Grid 32 / 64 columns", { key ('G', ctrl | shift) }, [this] { applySecret (1); });
+    c.add ("grid.width64", "Grid", "Grid 32 / 64 columns", { key ('G', ctrl | shift) }, [this] { toggleGridWidth(); });
     c.add ("grid.zoomIn", "Grid", "Zoom in", { key ('=', ctrl | shift) }, [this] { grid.setZoom (grid.getZoom() * 1.25f); });
     c.add ("grid.zoomOut", "Grid", "Zoom out", { key ('-', ctrl | shift) }, [this] { grid.setZoom (grid.getZoom() / 1.25f); });
     c.add ("grid.zoomReset", "Grid", "Zoom back to square cells", { key ('0', ctrl) }, [this] { grid.setZoom (1.0f); });

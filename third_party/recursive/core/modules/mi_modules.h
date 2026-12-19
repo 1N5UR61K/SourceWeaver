@@ -6,6 +6,8 @@
 #include <memory>
 #include "module.h"
 #include "../common/wavetable.h"
+#include "../common/osc_shapes.h"
+#include "modal_bank.h"
 #include "../common/rate_adapter.h"
 #include "../common/trigger.h"
 
@@ -14,11 +16,14 @@ namespace mmfx {
 // ---------------------------------------------------------------- Warps ----
 class WarpsModule : public Module {
  public:
-  // Square and Wavetable are our own oscillators (fed to the cross-mod as its carrier).
+  // Square, Wavetable and everything after are our own oscillators (osc_shapes.h; fed to the
+  // cross-mod as its carrier). Append-only (saved in projects).
   enum Carrier { CARRIER_SINE = 0, CARRIER_TRIANGLE, CARRIER_SAW, CARRIER_SIDECHAIN, CARRIER_SQUARE, CARRIER_WAVETABLE };
+  static bool ownCarrier(int c) { return c >= CARRIER_SQUARE && c < OSC_COUNT; }
   struct Params {
     float pulseWidth = 0.5f;   // Square: 0.05 .. 0.95
     float wtPos = 0.0f;        // Wavetable: which frame, 0..1
+    float shape = 0.5f;        // Wave Shape for the newer waves (supersaw detune, FM index, ...)
     float algorithm = 0.25f;   // 0..1 morph: xfade, fold, ring mods, xor, compare, spectral, vocoder
     float timbre = 0.5f;       // 0..1
     int carrier = CARRIER_SINE;
@@ -50,19 +55,24 @@ class WarpsModule : public Module {
   // The wavetable for CARRIER_WAVETABLE (owned by the caller, swapped from the message thread).
   std::atomic<const Wavetable*> wavetable { nullptr };
   std::atomic<bool> wavetableBusy { false };  // audio thread is reading it (the owner waits before freeing)
+  // What the oscillator is playing right now (after modulation and smoothing), for the display.
+  std::atomic<float> livePw { 0.5f }, liveWtPos { 0.0f }, liveShape { 0.5f };
 
   struct Impl;
  private:
   std::unique_ptr<Impl> impl_;
   int latency_ = 0;
-  void renderSynth(const float* inL, const float* inR, float* outL, float* outR, int n, float root);
-  float oscillator(int shape, double& phase, double inc, const Wavetable* wt) const;
+  // midiGate: MIDI Pitch is on and a note is held (plays the voice with no audio in);
+  // midiOn: a note started this block (steps the note pattern).
+  void renderSynth(const float* inL, const float* inR, float* outL, float* outR, int n, float root,
+                   bool midiGate, bool midiOn);
+
   // Synth voice state.
   double sr_ = 48000.0;
   ScaleWalker walker_;
   float heldNote_ = -1.0f;
-  double phase_ = 0.0, xPhase_ = 0.0;  // synth voice / own cross-mod carrier
-  Smoother pw_, wtPos_;
+  OscVoice voice_, xVoice_;  // synth voice / own cross-mod carrier
+  Smoother pw_, wtPos_, shape_, timbre_, alt_;
   float level_ = 0.0f;   // fast input level follower
   float gain_ = 0.0f;    // voice volume (attack / release)
   Smoother wX_, wS_;     // cross-mod / synth crossfade weights
@@ -72,7 +82,8 @@ class WarpsModule : public Module {
 // ---------------------------------------------------------------- Rings ----
 class RingsModule : public Module {
  public:
-  enum Model { MODAL = 0, SYMPATHETIC, STRING, FM_VOICE, SYMPATHETIC_QUANTIZED, STRING_REVERB, MODEL_COUNT };
+  // MODAL_BANK (v1.0.5) is our own modal resonator (modal_bank.h); the others run the original engine.
+  enum Model { MODAL = 0, SYMPATHETIC, STRING, FM_VOICE, SYMPATHETIC_QUANTIZED, STRING_REVERB, MODAL_BANK, MODEL_COUNT };
   enum Exciter { EXCITER_INPUT = 0, EXCITER_INTERNAL };
   struct Params {
     int model = MODAL;
@@ -94,6 +105,10 @@ class RingsModule : public Module {
     float trigThresholdDb = -30.0f;
     float trigSensitivity = 0.5f; // 0..1
     float trigHoldMs = 60.0f;
+    // Modal Bank
+    int materialA = ModalBank::BELL, materialB = ModalBank::GLASS;
+    float morph = 0.0f;
+    float partials = 32.0f;
   } params;
   enum Trigger { TRIG_MIDI = 0, TRIG_AUDIO, TRIG_BOTH };
 
@@ -105,6 +120,8 @@ class RingsModule : public Module {
   void process(float* l, float* r, int n, const ProcessContext& ctx) override;
 
   OnsetTrigger detector;  // public so the UI can show hits
+  ModalBank bank;         // public so the UI can show its modes
+  std::atomic<bool> bankShown { false };  // the Modal Bank is what you hear
 
   struct Impl;
  private:
@@ -112,6 +129,11 @@ class RingsModule : public Module {
   int latency_ = 0;
   ScaleWalker walker_;
   float heldNote_ = -1.0f;  // note chosen by the last audio hit (-1 = none yet)
+  double sr_ = 48000.0;
+  float inLevel_ = 0.0f;    // input level follower: MIDI strikes pluck by themselves when the input is quiet
+  Smoother wR_, wB_;        // original engine / Modal Bank crossfade
+  StereoDelay bankDelay_;   // keeps the bank aligned with the original engine's latency
+  float lastRoot_ = -1.0f;
 };
 
 }  // namespace mmfx

@@ -74,57 +74,33 @@ void WarpsModule::prepare(double sr, int maxBlock) {
   wS_.init(sr, 20.0f, sy ? 1.0f : 0.0f);
   pw_.init(sr, 15.0f, params.pulseWidth);
   wtPos_.init(sr, 15.0f, params.wtPos);
+  shape_.init(sr, 15.0f, params.shape);
+  timbre_.init(sr, 25.0f, params.timbre);
+  alt_.init(sr, 25.0f, params.algorithm);
   reset();
 }
 
 void WarpsModule::reset() {
   for (int c = 0; c < 2; ++c) { impl_->eng[c].init(); impl_->ad[c].reset(); }
   detector.reset(); walker_.reset(); synthDelay_.reset();
-  heldNote_ = -1.0f; phase_ = 0.0; xPhase_ = 0.0; level_ = gain_ = 0.0f;
-}
-
-// One sample of an oscillator shape (band-limited where it matters). Advances phase.
-float WarpsModule::oscillator(int shape, double& phase, double inc, const Wavetable* wt) const {
-  phase += inc;
-  if (phase >= 1.0) phase -= std::floor(phase);
-  const float p = float(phase);
-  const float t = float(inc);
-  // polyBLEP: smooths a jump of size 2 at phase 0 (the correction for a rising edge).
-  auto blep = [t](float x) {
-    if (x < t) { const float u = x / t; return u + u - u * u - 1.0f; }
-    if (x > 1.0f - t) { const float u = (x - 1.0f) / t; return u * u + u + u + 1.0f; }
-    return 0.0f;
-  };
-  switch (shape) {
-    case CARRIER_TRIANGLE: return 4.0f * std::fabs(p - 0.5f) - 1.0f;
-    case CARRIER_SAW: return 2.0f * p - 1.0f - blep(p);
-    case CARRIER_SQUARE: {
-      const float pw = pw_.value;
-      float y = p < pw ? 1.0f : -1.0f;
-      y += blep(p);                         // rising edge at 0
-      float q = p - pw; if (q < 0.0f) q += 1.0f;
-      y -= blep(q);                         // falling edge at pw
-      return y;
-    }
-    case CARRIER_WAVETABLE:
-      if (wt != nullptr) return wt->sample(phase, wtPos_.value, inc);
-      return std::sin(6.2831853f * p);
-    default: return std::sin(6.2831853f * p);
-  }
+  heldNote_ = -1.0f; voice_.reset(); xVoice_.reset(); level_ = gain_ = 0.0f;
 }
 
 // The synth voice: an oscillator whose volume follows the input, and whose note
 // can step through a scale on every detected hit. Runs at the host rate.
-void WarpsModule::renderSynth(const float* inL, const float* inR, float* outL, float* outR, int n, float root) {
+void WarpsModule::renderSynth(const float* inL, const float* inR, float* outL, float* outR, int n, float root,
+                              bool midiGate, bool midiOn) {
   const float atk = float(1.0 - std::exp(-1.0 / (0.001 * std::max(0.5f, params.attackMs) * sr_)));
   const float rel = float(1.0 - std::exp(-1.0 / (0.001 * std::max(5.0f, params.releaseMs) * sr_)));
   const float fAtk = float(1.0 - std::exp(-1.0 / (0.001 * 1.0 * sr_)));
   const float fRel = float(1.0 - std::exp(-1.0 / (0.001 * 30.0 * sr_)));
   const float thr = params.trigThresholdDb;
-  const float drive = 1.0f + 4.0f * params.timbre * params.timbre;  // Timbre = wavefold amount
+  const float timbreTarget = std::max(0.0f, std::min(1.0f, params.timbre));  // Timbre = wavefold amount (smoothed per sample)
   const int shape = params.carrier == CARRIER_SIDECHAIN ? CARRIER_SINE : params.carrier;
   const Wavetable* wt = wavetable.load();
   constexpr int kChunk = 32;
+  // A MIDI note also steps the note pattern (the hit detector still does too).
+  if (midiOn) heldNote_ = walker_.next(params.noteMode, params.scale, root, params.octaves, params.variation);
   for (int off = 0; off < n; off += kChunk) {
     const int len = std::min(kChunk, n - off);
     float vel = 0.0f;
@@ -137,13 +113,24 @@ void WarpsModule::renderSynth(const float* inL, const float* inR, float* outL, f
       const float x = std::max(std::fabs(inL[i]), std::fabs(inR[i]));
       level_ += (x > level_ ? fAtk : fRel) * (x - level_);
       const float db = 20.0f * std::log10(level_ + 1e-9f);
-      const float target = std::max(0.0f, std::min(1.0f, (db - thr) / 24.0f));
+      // A held MIDI note (MIDI Pitch on) opens the voice fully, with or without audio coming in.
+      const float target = midiGate ? 1.0f : std::max(0.0f, std::min(1.0f, (db - thr) / 24.0f));
       gain_ += (target > gain_ ? atk : rel) * (target - gain_);
 
       pw_.next(std::max(0.05f, std::min(0.95f, params.pulseWidth)));
       wtPos_.next(std::max(0.0f, std::min(1.0f, params.wtPos)));
-      const float osc = oscillator(shape, phase_, inc, wt);
-      const float y = std::sin(1.5707963f * osc * drive) * 0.5f * gain_;
+      shape_.next(std::max(0.0f, std::min(1.0f, params.shape)));
+      const float tb = timbre_.next(timbreTarget);
+      alt_.next(std::max(0.0f, std::min(1.0f, params.algorithm)));
+      const float drive = 1.0f + 4.0f * tb * tb;
+      voice_.fmLaw = params.mode == MODE_SYNTH ? fmLawFromKnob(params.algorithm) : FM_LEGACY;  // v1.3: Synth: Algorithm = FM type
+      voice_.alt = params.mode == MODE_SYNTH ? alt_.value : -1.0f;  // v1.4: the other waves' Algorithm job
+      const float osc = voice_.next(shape, inc, shape_.value, pw_.value, wtPos_.value, wt);
+      // (A square is flat: folding it only changes its level, down to silence at Timbre ~50%. So it skips the fold.)
+      // v1.4: Timbre 0% = the wave as it is (the fold used to bend even a sine); the fold fades in over the first 25%.
+      const float folded = std::sin(1.5707963f * osc * (shape == CARRIER_SQUARE ? 1.0f : drive));
+      const float fmix = shape == CARRIER_SQUARE ? 1.0f : std::min(1.0f, tb * 4.0f);
+      const float y = (osc + (folded - osc) * fmix) * 0.5f * gain_;
       outL[i] = y; outR[i] = y;
     }
   }
@@ -153,7 +140,7 @@ void WarpsModule::process(float* l, float* r, int n, const ProcessContext& ctx) 
   wavetableBusy.store(true, std::memory_order_seq_cst);
   struct Done { std::atomic<bool>& b; ~Done() { b.store(false, std::memory_order_release); } } done { wavetableBusy };
   // Square / Wavetable: our own oscillator is the cross-mod carrier (fed in like a sidechain).
-  const bool ownCarrier = params.carrier == CARRIER_SQUARE || params.carrier == CARRIER_WAVETABLE;
+  const bool ownCarrier = WarpsModule::ownCarrier(params.carrier);
   const bool external = (params.carrier == CARRIER_SIDECHAIN && ctx.sideL != nullptr) || ownCarrier;
   float note = params.pitch;
   if (params.followMidi && ctx.midiActive) note = ctx.note + (params.pitch - 48.0f);
@@ -163,7 +150,8 @@ void WarpsModule::process(float* l, float* r, int n, const ProcessContext& ctx) 
   const float root = note;
   float* sL = impl_->sL.data();
   float* sR = impl_->sR.data();
-  renderSynth(l, r, sL, sR, n, root);
+  const bool midi = params.followMidi && ctx.midiActive;
+  renderSynth(l, r, sL, sR, n, root, midi && (ctx.gate || ctx.noteOn), midi && ctx.noteOn);
   for (int i = 0; i < n; ++i) synthDelay_.process(sL[i], sR[i]);
   // In the synth modes the stepped scale note also tunes the cross-mod oscillator.
   if (params.mode != MODE_CROSSMOD && params.noteMode != ScaleWalker::FIXED && heldNote_ >= 0.0f)
@@ -186,7 +174,7 @@ void WarpsModule::process(float* l, float* r, int n, const ProcessContext& ctx) 
     float* car = impl_->car.data();
     const double inc = 440.0 * std::pow(2.0, (double(note) - 69.0) / 12.0) / sr_;
     const Wavetable* wt = wavetable.load();
-    for (int i = 0; i < n; ++i) car[i] = 0.8f * oscillator(params.carrier, xPhase_, inc, wt);
+    for (int i = 0; i < n; ++i) car[i] = 0.8f * xVoice_.next(params.carrier, inc, shape_.value, pw_.value, wtPos_.value, wt);
     side[0] = side[1] = car;
   }
   for (int c = 0; c < 2; ++c) {
@@ -203,6 +191,10 @@ void WarpsModule::process(float* l, float* r, int n, const ProcessContext& ctx) 
     I.ad[c].process(I.eng[c], A, B, n);
     for (int i = 0; i < n; ++i) io[c][i] = A[i];
   }
+
+  livePw.store(pw_.value, std::memory_order_relaxed);
+  liveWtPos.store(wtPos_.value, std::memory_order_relaxed);
+  liveShape.store(shape_.value, std::memory_order_relaxed);
 
   // Blend cross-mod and synth voice (smoothed, so mode changes don't click).
   const float tx = params.mode == MODE_SYNTH ? 0.0f : (params.mode == MODE_BOTH ? 0.75f : 1.0f);
