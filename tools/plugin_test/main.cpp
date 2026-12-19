@@ -1515,6 +1515,34 @@ int main (int argc, char** argv)
             check (sound && proc.wavetableName().contains ("WT"),
                    "Morphic: Square and Wavetable (from a row's sound: " + proc.wavetableName() + ") play " + err);
         }
+        // Recursive v1.3: the three FM waves play in Synth mode with each FM type (Algorithm thirds).
+        {
+            bool ok = true;
+            juce::String peaks;
+            for (int carrier : { 15, 16, 17 })
+                for (float algo : { 0.1f, 0.5f, 0.9f })
+                {
+                    setPlain ("wrp_carrier", (float) carrier);
+                    setPlain ("wrp_mode", 1.0f);   // Synth
+                    setPlain ("wrp_algo", algo);
+                    eng.setPlaying (true);
+                    float pk = 0.0f;
+                    bool fin = true;
+                    for (int b = 0; b < 60; ++b)
+                    {
+                        io.clear();
+                        proc.processBlock (io, midi);
+                        for (int i = 0; i < 512; ++i) { fin = fin && std::isfinite (io.getSample (0, i)); pk = juce::jmax (pk, std::abs (io.getSample (0, i))); }
+                    }
+                    eng.setPlaying (false);
+                    ok = ok && fin && pk > 0.001f && pk < 4.0f;
+                    peaks << juce::String (pk, 2) << " ";
+                }
+            setPlain ("wrp_carrier", 4.0f);
+            setPlain ("wrp_mode", 2.0f);
+            setPlain ("wrp_algo", 0.3f);
+            check (ok, "Morphic: FM Stack, FM Bell and FM Duo play with expo, linear and through-zero FM (peaks " + peaks + ")");
+        }
         se.getRackForTest()->select (2);
         {
             // Lay the Modulation panel out again (the app's timer does this), then the switch shows on the picture.

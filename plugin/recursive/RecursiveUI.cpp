@@ -710,6 +710,12 @@ ModulePage::ModulePage (SourceweaverProcessor& p, int id, int u)
             auto live = [rOn] (std::atomic<float>& v, std::atomic<float>* knob)
             { return [rOn, &v, knob] { return rOn->load() > 0.5f ? v.load() : knob->load(); }; };
             ov->carrier = [rCarrier] { return juce::roundToInt (rCarrier->load()); };
+            // Recursive v1.3: in Synth mode the Algorithm knob picks the FM type of the FM waves.
+            ov->fmLaw = [rMode = p.apvts.getRawParameterValue (pid ("wrp_mode")), rAlgo = p.apvts.getRawParameterValue (pid ("wrp_algo"))]
+            {
+                if (juce::roundToInt (rMode->load()) != 1) return (int) mmfx::FM_LEGACY;
+                return (int) mmfx::fmLawFromKnob (rAlgo->load());
+            };
             ov->pw = live (wm.livePw, p.apvts.getRawParameterValue (pid ("wrp_pw")));
             ov->wtPos = live (wm.liveWtPos, p.apvts.getRawParameterValue (pid ("wrp_wtpos")));
             ov->shape = live (wm.liveShape, p.apvts.getRawParameterValue (pid ("wrp_shape")));
@@ -837,9 +843,28 @@ void ModulePage::timerCallback()
         const int mode = val ("wrp_mode"), notes = val ("wrp_notes"), carrier = val ("wrp_carrier");
         hitActive = mode != 0;
         dim ([&] (const juce::String& id) { return params::metamorphActive (id, mode, notes, carrier); });
+        {   // Recursive v1.3: in Synth with an FM wave the Algorithm knob picks the FM type: its label says which.
+            juce::String algoLabel = "Algorithm";
+            if (mode == 1 && mmfx::oscIsFm (carrier))
+            {
+                static const char* laws[] = { "Expo FM", "Linear FM", "Thru-Zero FM" };
+                const float a = apv.getRawParameterValue (params::unitId (unit, params::slotParamId (moduleId, type, "wrp_algo")))->load();
+                algoLabel = laws[juce::jlimit (0, 2, (int) mmfx::fmLawFromKnob (a))];
+            }
+            for (auto& c : controls)
+                if (c->id == "wrp_algo" && c->label != nullptr && c->label->getText() != algoLabel) c->label->setText (algoLabel, juce::dontSendNotification);
+        }
         if (carrier * 10 + mode != shownCarrier)
         {
             shownCarrier = carrier * 10 + mode;
+            for (auto& c : controls)   // Recursive v1.3: tips that follow the mode and the wave
+            {
+                juce::String tip = params::morphicTip (c->id, mode, carrier);
+                if (tip.isEmpty() && (c->id == "wrp_shape" || c->id == "wrp_timbre" || c->id == "wrp_algo")) tip = params::tooltip (c->id);
+                if (tip.isEmpty()) continue;
+                if (c->slider != nullptr) c->slider->setTooltip (tip);
+                if (c->label != nullptr) c->label->setTooltip (tip);
+            }
             const bool wt = carrier == 5;
             // Wave Shape, Pulse Width and WT Position share one place (as in Recursive): the one this wave uses shows.
             const juce::String shown = carrier == 4 ? "wrp_pw" : wt ? "wrp_wtpos" : "wrp_shape";

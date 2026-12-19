@@ -113,6 +113,9 @@ class ModSlotEditor : public juce::Component, private juce::Timer {
   std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> aPol;
   std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> aRnd, aSnap;
   juce::TextButton presetBtn { "Curves..." }, revBtn { "Reverse" }, leftBtn { "< Shift" }, rightBtn { "Shift >" };
+  // Recursive v1.3: Step Mod randomizer (Free / Walk / Gates / Melodic).
+  juce::TextButton rndBtn { "Random" };
+  juce::ComboBox rndAlgo;
   std::vector<juce::Component*> visibleNow;
 };
 

@@ -60,3 +60,6 @@
 - User scales: global `usr1_notes` / `usr2_notes` (AudioParameterInt 0..4095, shared by both units: also put in unit 1's
   `UnitRaw::raw`), resolved in `applyRecursiveParams` (`scaleOf`). `ScaleKeys` (RecursiveUI.cpp) in a CallOutBox from the
   page's "Notes" button (`placeScaleNotes`). No undo (Sourceweaver has no undo for Recursive knobs).
+- Recursive v1.3 (106c610) ported: `osc_shapes.h` (FM Stack/Bell/Duo = 15..17, `oscIsFm`, `fmLawFromKnob`), `warps_module.cpp`,
+  `wrp_carrier` appended, `params::morphicTip`, metamorphActive keeps Algorithm for FM waves, OscView `fmLaw`, Algorithm
+  relabel in ModulePage timer, Step Mod Random (`rndBtn`/`rndAlgo`). Skipped: sampler clock / TempoBox / Play button.

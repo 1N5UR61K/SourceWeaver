@@ -326,3 +326,8 @@ plugin test (`SourceweaverPluginTest <input folder> <output folder>`). `plugin/`
   **Notes** button appears beside the menu: click it for a one-octave keyboard, light the notes you want (C = the
   Pitch / Root note), or start from "Copy a scale...". The two user scales are shared by every Morphic and Plangent
   in both Recursives and are saved with the project. User 1 starts as Major, User 2 as Minor.
+- **(Recursive v1.3) Morphic FM waves:** the wave list adds **FM Stack**, **FM Bell** and **FM Duo** (Wave Shape =
+  how deep the FM goes). In Synth mode the **Algorithm** knob picks the FM type for every FM wave: left third Expo,
+  middle Linear, right third Thru-Zero (the knob's name says which). Tips under the mouse now explain each wave.
+- **(Recursive v1.3) Step Mod Random:** a **Random** button with a menu (Free / Walk / Gates / Melodic) next to the
+  Step Mod knobs fills the steps for you. Snap rounds them to 12 levels.
